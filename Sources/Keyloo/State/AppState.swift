@@ -1,0 +1,740 @@
+import AppKit
+import Combine
+import Foundation
+import KeylooCore
+import KeylooEngine
+import UniformTypeIdentifiers
+
+public struct KeylooPreferences: Codable, Equatable {
+    public var launchAtLogin: Bool = false
+    public var showMenuBarIcon: Bool = true
+    public var hideMainWindowOnClose: Bool = true
+    public var enableMouseWiggleAbort: Bool = true
+    public var insertWaitThresholdEnabled: Bool = false
+    public var insertWaitThresholdSeconds: Double = 2.0
+
+    public var quickLauncherHotkey: Keystroke = Keystroke(key: .space, modifiers: [.option, .command])
+    public var quickRecordHotkey: Keystroke = Keystroke(key: .r, modifiers: [.control, .option, .command])
+    public var runLastRecordedHotkey: Keystroke = Keystroke(key: .l, modifiers: [.control, .option, .command])
+    public var repeatLastRecordedHotkey: Keystroke = Keystroke(key: .p, modifiers: [.control, .option, .command])
+}
+
+@MainActor
+public final class AppState: ObservableObject {
+    @Published public var macros: [Macro] = []
+    @Published public var selectedMacroID: UUID?
+    @Published public var searchQuery: String = ""
+    @Published public var lastRecordedMacroID: UUID?
+    @Published public var preferences: KeylooPreferences = KeylooPreferences()
+
+    @Published public var isQuickLauncherVisible: Bool = false
+    @Published public var isRepeatSheetVisible: Bool = false
+    @Published public var repeatTargetMacroID: UUID?
+    @Published public var isRecordingHotkey: Bool = false
+    @Published public var availableShortcuts: [String] = []
+
+    @Published public var statusMessage: String?
+    @Published public var alertTitle: String?
+    @Published public var alertMessage: String?
+
+    @Published public var activeAppWhenLauncherOpened: AppReference?
+    @Published public var activeWebsiteWhenLauncherOpened: String?
+
+    public let permissions = PermissionsManager()
+    public let enhancedAX = EnhancedAXModeManager()
+    public let eventMonitor = SystemEventMonitor()
+    public let shortcutRecognizer = GlobalShortcutRecognizer()
+    public let wiggleDetector = MouseWiggleDetector()
+    public let recorder = MacroRecorder()
+    public let runner = MacroRunner()
+    public let persistence: MacroStorePersistence
+    public let undoRedo = UndoRedoManager<[Macro]>(maxHistory: 50)
+
+    public var onShowMainWindow: (() -> Void)?
+    public var onShowPreferences: (() -> Void)?
+    public var onShowQuickLauncher: (() -> Void)?
+    public var onHideQuickLauncher: (() -> Void)?
+    public var onShowHUD: (() -> Void)?
+    public var onHideHUD: (() -> Void)?
+    public var onStatusIconStateChanged: (() -> Void)?
+
+    private var recordingTargetMacroID: UUID?
+    private var cancellables = Set<AnyCancellable>()
+    private var toastTask: Task<Void, Never>?
+    private let preferencesKey = "app.keyloo.preferences.v1"
+
+    public init(persistence: MacroStorePersistence = MacroStorePersistence()) {
+        self.persistence = persistence
+        loadPreferences()
+        loadMacros()
+        setupEngine()
+        refreshShortcutsList()
+    }
+
+    public var selectedMacro: Macro? {
+        guard let id = selectedMacroID else { return nil }
+        return macros.first(where: { $0.id == id })
+    }
+
+    public var filteredMacros: [Macro] {
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        if q.isEmpty { return macros }
+        return macros.filter { macro in
+            macro.name.localizedCaseInsensitiveContains(q)
+                || (macro.keyboardShortcut?.displayString.localizedCaseInsensitiveContains(q) ?? false)
+                || macro.keyboardShortcutScope.displayName.localizedCaseInsensitiveContains(q)
+        }
+    }
+
+    public var globalActionDefinitions: [(name: String, keystroke: Keystroke)] {
+        [
+            ("Quick Launcher", preferences.quickLauncherHotkey),
+            ("Quick Record", preferences.quickRecordHotkey),
+            ("Run Last Recorded", preferences.runLastRecordedHotkey),
+            ("Repeat Last Recorded", preferences.repeatLastRecordedHotkey)
+        ]
+    }
+
+    public var canUndo: Bool { undoRedo.canUndo }
+    public var canRedo: Bool { undoRedo.canRedo }
+
+    // MARK: - Engine Setup
+
+    private func setupEngine() {
+        recorder.attach(to: eventMonitor)
+        recorder.insertWaitThresholdSeconds = preferences.insertWaitThresholdEnabled
+            ? preferences.insertWaitThresholdSeconds
+            : nil
+
+        enhancedAX.start()
+        permissions.startMonitoring()
+
+        eventMonitor.keyConsumer = { [weak self] keystroke, _ in
+            guard let self = self else { return false }
+            return self.shortcutRecognizer.handleKeystroke(keystroke)
+        }
+
+        eventMonitor.mouseMoveObserver = { [weak self] location, timestamp in
+            guard let self = self,
+                  self.preferences.enableMouseWiggleAbort,
+                  self.runner.isRunning else { return }
+            if self.wiggleDetector.recordMousePoint(location, timestamp: timestamp) {
+                Task { @MainActor [weak self] in
+                    self?.runner.abort()
+                    self?.showToast("Macro aborted (mouse wiggle)")
+                }
+            }
+        }
+
+        shortcutRecognizer.onMacroTriggered = { [weak self] macro in
+            Task { @MainActor [weak self] in
+                self?.runMacro(macro)
+            }
+        }
+
+        shortcutRecognizer.onDoubleEscapeAbort = { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                if self.runner.isRunning {
+                    self.runner.abort()
+                    self.showToast("Macro aborted (Esc × 2)")
+                } else if self.recorder.isRecording {
+                    self.stopRecording()
+                } else if self.recorder.isPickingElement {
+                    self.recorder.stopElementPicking()
+                    self.showToast("Element picking cancelled")
+                }
+            }
+        }
+
+        shortcutRecognizer.onCyborgEnterPressed = { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.runner.resumeCyborgWait()
+            }
+        }
+
+        runner.onRunLogAppended = { [weak self] macroID, log in
+            guard let self = self else { return }
+            if let idx = self.macros.firstIndex(where: { $0.id == macroID }) {
+                self.macros[idx].appendRunLog(log)
+                self.persistMacros()
+            }
+        }
+
+        // React to permission changes to start event tap automatically
+        permissions.$isAccessibilityTrusted
+            .removeDuplicates()
+            .sink { [weak self] trusted in
+                guard let self = self else { return }
+                if trusted {
+                    self.eventMonitor.start()
+                    self.syncHotkeys()
+                } else {
+                    self.eventMonitor.stop()
+                }
+            }
+            .store(in: &cancellables)
+
+        // React to recording/running state for HUD & menu bar icon
+        Publishers.CombineLatest3(recorder.$isRecording, runner.$isRunning, runner.$isWaitingForCyborg)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] isRec, isRun, isWait in
+                guard let self = self else { return }
+                self.eventMonitor.trackMouseMoves = isRun && self.preferences.enableMouseWiggleAbort
+                self.shortcutRecognizer.isWaitingForCyborgEnter = isWait
+                if isRec || isRun || isWait {
+                    self.onShowHUD?()
+                } else {
+                    self.onHideHUD?()
+                }
+                self.onStatusIconStateChanged?()
+            }
+            .store(in: &cancellables)
+
+        $isRecordingHotkey
+            .sink { [weak self] recording in
+                self?.shortcutRecognizer.suppressMacroTriggers = recording
+            }
+            .store(in: &cancellables)
+
+        $preferences
+            .dropFirst()
+            .sink { [weak self] prefs in
+                guard let self = self else { return }
+                self.savePreferences(prefs)
+                self.recorder.insertWaitThresholdSeconds = prefs.insertWaitThresholdEnabled
+                    ? prefs.insertWaitThresholdSeconds
+                    : nil
+                self.syncHotkeys()
+                self.onStatusIconStateChanged?()
+            }
+            .store(in: &cancellables)
+
+        syncHotkeys()
+        if permissions.isAccessibilityTrusted {
+            eventMonitor.start()
+        }
+    }
+
+    public func syncHotkeys() {
+        shortcutRecognizer.macros = macros
+        shortcutRecognizer.globalActions = [
+            RegisteredGlobalAction(
+                id: "quick-launcher",
+                name: "Quick Launcher",
+                keystroke: preferences.quickLauncherHotkey
+            ) { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.toggleQuickLauncher()
+                }
+            },
+            RegisteredGlobalAction(
+                id: "quick-record",
+                name: "Quick Record",
+                keystroke: preferences.quickRecordHotkey
+            ) { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.toggleQuickRecord()
+                }
+            },
+            RegisteredGlobalAction(
+                id: "run-last",
+                name: "Run Last Recorded",
+                keystroke: preferences.runLastRecordedHotkey
+            ) { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.runLastRecordedMacro()
+                }
+            },
+            RegisteredGlobalAction(
+                id: "repeat-last",
+                name: "Repeat Last Recorded",
+                keystroke: preferences.repeatLastRecordedHotkey
+            ) { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.promptRepeatLastRecordedMacro()
+                }
+            }
+        ]
+    }
+
+    // MARK: - Persistence
+
+    private func loadMacros() {
+        do {
+            macros = try persistence.load()
+            selectedMacroID = macros.first?.id
+        } catch {
+            macros = StarterMacros.defaults()
+            selectedMacroID = macros.first?.id
+            showAlert(title: "Could not load macros", message: error.localizedDescription)
+        }
+    }
+
+    public func persistMacros() {
+        do {
+            try persistence.save(macros)
+        } catch {
+            showToast("Save failed: \(error.localizedDescription)")
+        }
+        syncHotkeys()
+    }
+
+    private func mutateMacros(recordUndo: Bool = true, _ block: (inout [Macro]) -> Void) {
+        let previous = macros
+        var next = macros
+        block(&next)
+        if next != previous {
+            if recordUndo {
+                undoRedo.record(previousState: previous, newState: next)
+            }
+            macros = next
+            persistMacros()
+        }
+    }
+
+    public func undo() {
+        guard let restored = undoRedo.undo(currentState: macros) else { return }
+        macros = restored
+        if selectedMacroID != nil && !macros.contains(where: { $0.id == selectedMacroID }) {
+            selectedMacroID = macros.first?.id
+        }
+        persistMacros()
+        showToast("Undid last change")
+    }
+
+    public func redo() {
+        guard let restored = undoRedo.redo(currentState: macros) else { return }
+        macros = restored
+        if selectedMacroID == nil { selectedMacroID = macros.first?.id }
+        persistMacros()
+        showToast("Redid change")
+    }
+
+    private func loadPreferences() {
+        guard let data = UserDefaults.standard.data(forKey: preferencesKey),
+              let decoded = try? JSONDecoder().decode(KeylooPreferences.self, from: data) else {
+            return
+        }
+        preferences = decoded
+    }
+
+    private func savePreferences(_ prefs: KeylooPreferences) {
+        if let data = try? JSONEncoder().encode(prefs) {
+            UserDefaults.standard.set(data, forKey: preferencesKey)
+        }
+    }
+
+    // MARK: - Macro CRUD
+
+    @discardableResult
+    public func createMacro(name: String = "New Macro", actions: [MacroAction] = []) -> Macro {
+        let macro = Macro(name: name, actions: actions)
+        mutateMacros { list in
+            list.insert(macro, at: 0)
+        }
+        selectedMacroID = macro.id
+        return macro
+    }
+
+    public func duplicateMacro(_ macro: Macro) {
+        var copy = macro
+        copy.id = UUID()
+        copy.name = "\(macro.name) Copy"
+        copy.keyboardShortcut = nil
+        copy.runLogs = []
+        copy.actions = macro.actions.map { action in
+            var a = action
+            a.id = UUID()
+            return a
+        }
+        mutateMacros { list in
+            if let idx = list.firstIndex(where: { $0.id == macro.id }) {
+                list.insert(copy, at: idx + 1)
+            } else {
+                list.append(copy)
+            }
+        }
+        selectedMacroID = copy.id
+    }
+
+    public func deleteMacro(_ macro: Macro) {
+        mutateMacros { list in
+            list.removeAll { $0.id == macro.id }
+        }
+        if selectedMacroID == macro.id {
+            selectedMacroID = macros.first?.id
+        }
+    }
+
+    public func moveMacros(from source: IndexSet, to destination: Int) {
+        mutateMacros { list in
+            list.move(fromOffsets: source, toOffset: destination)
+        }
+    }
+
+    public func updateMacro(_ macro: Macro) {
+        mutateMacros { list in
+            if let idx = list.firstIndex(where: { $0.id == macro.id }) {
+                list[idx] = macro
+            }
+        }
+    }
+
+    public func selectNextMacro() {
+        let list = filteredMacros
+        guard !list.isEmpty else { return }
+        guard let id = selectedMacroID, let idx = list.firstIndex(where: { $0.id == id }) else {
+            selectedMacroID = list.first?.id
+            return
+        }
+        selectedMacroID = list[(idx + 1) % list.count].id
+    }
+
+    public func selectPreviousMacro() {
+        let list = filteredMacros
+        guard !list.isEmpty else { return }
+        guard let id = selectedMacroID, let idx = list.firstIndex(where: { $0.id == id }) else {
+            selectedMacroID = list.last?.id
+            return
+        }
+        selectedMacroID = list[(idx - 1 + list.count) % list.count].id
+    }
+
+    // MARK: - Action Editing
+
+    public func addAction(_ kind: MacroActionKind, to macroID: UUID) {
+        mutateMacros { list in
+            guard let idx = list.firstIndex(where: { $0.id == macroID }) else { return }
+            list[idx].actions.append(MacroAction(kind: kind))
+        }
+    }
+
+    public func updateAction(_ action: MacroAction, in macroID: UUID) {
+        mutateMacros { list in
+            guard let mIdx = list.firstIndex(where: { $0.id == macroID }),
+                  let aIdx = list[mIdx].actions.firstIndex(where: { $0.id == action.id }) else { return }
+            list[mIdx].actions[aIdx] = action
+        }
+    }
+
+    public func deleteAction(id actionID: UUID, from macroID: UUID) {
+        mutateMacros { list in
+            guard let idx = list.firstIndex(where: { $0.id == macroID }) else { return }
+            list[idx].actions.removeAll { $0.id == actionID }
+        }
+    }
+
+    public func moveActions(in macroID: UUID, from source: IndexSet, to destination: Int) {
+        mutateMacros { list in
+            guard let idx = list.firstIndex(where: { $0.id == macroID }) else { return }
+            list[idx].actions.move(fromOffsets: source, toOffset: destination)
+        }
+    }
+
+    public func convertTypedTextToPaste(actionID: UUID, in macroID: UUID) {
+        mutateMacros { list in
+            guard let mIdx = list.firstIndex(where: { $0.id == macroID }),
+                  let aIdx = list[mIdx].actions.firstIndex(where: { $0.id == actionID }),
+                  let converted = list[mIdx].actions[aIdx].convertedTypedTextToPaste() else { return }
+            list[mIdx].actions[aIdx] = converted
+        }
+    }
+
+    public func convertTypedTextToKeystrokes(actionID: UUID, in macroID: UUID) {
+        mutateMacros { list in
+            guard let mIdx = list.firstIndex(where: { $0.id == macroID }),
+                  let aIdx = list[mIdx].actions.firstIndex(where: { $0.id == actionID }),
+                  let expanded = list[mIdx].actions[aIdx].convertedTypedTextToKeystrokes() else { return }
+            list[mIdx].actions.remove(at: aIdx)
+            list[mIdx].actions.insert(contentsOf: expanded, at: aIdx)
+        }
+    }
+
+    public func convertClickToCoordinate(actionID: UUID, in macroID: UUID) {
+        mutateMacros { list in
+            guard let mIdx = list.firstIndex(where: { $0.id == macroID }),
+                  let aIdx = list[mIdx].actions.firstIndex(where: { $0.id == actionID }),
+                  let converted = list[mIdx].actions[aIdx].convertedClickToCoordinate() else { return }
+            list[mIdx].actions[aIdx] = converted
+        }
+    }
+
+    public func repickClickElement(actionID: UUID, in macroID: UUID) {
+        guard permissions.isAccessibilityTrusted else {
+            permissions.requestAccessibilityPrompt()
+            showToast("Grant Accessibility permission first")
+            return
+        }
+        eventMonitor.start()
+        showToast("Click the new target UI element (Esc × 2 to cancel)")
+        recorder.startElementPicking { [weak self] newKind in
+            guard let self = self, let newKind = newKind else { return }
+            self.mutateMacros { list in
+                guard let mIdx = list.firstIndex(where: { $0.id == macroID }),
+                      let aIdx = list[mIdx].actions.firstIndex(where: { $0.id == actionID }) else { return }
+                list[mIdx].actions[aIdx].kind = newKind
+            }
+            self.showToast("Updated click target")
+        }
+    }
+
+    // MARK: - Recording & Execution
+
+    public func startRecording(into macroID: UUID? = nil) {
+        guard permissions.isAccessibilityTrusted else {
+            permissions.requestAccessibilityPrompt()
+            showAlert(
+                title: "Accessibility Permission Required",
+                message: "Enable Keyloo in System Settings → Privacy & Security → Accessibility to record keyboard and mouse actions."
+            )
+            return
+        }
+        eventMonitor.start()
+        recordingTargetMacroID = macroID
+        recorder.startRecording()
+        showToast("Recording started — press Esc × 2 or click Stop when done")
+    }
+
+    public func stopRecording() {
+        guard recorder.isRecording else { return }
+        let result = recorder.stopRecording()
+
+        if let targetID = recordingTargetMacroID,
+           let idx = macros.firstIndex(where: { $0.id == targetID }) {
+            mutateMacros { list in
+                list[idx].actions.append(contentsOf: result.actions)
+                list[idx].startedRecordingAt = result.startedAt
+                list[idx].stoppedRecordingAt = result.stoppedAt
+            }
+            selectedMacroID = targetID
+            lastRecordedMacroID = targetID
+            showToast("Added \(result.actions.count) recorded step(s)")
+        } else {
+            let formatter = DateFormatter()
+            formatter.dateFormat = "HH:mm:ss"
+            let name = "Recorded Macro \(formatter.string(from: Date()))"
+            let macro = Macro(
+                name: name,
+                actions: result.actions,
+                startingAppBundleID: result.actions.first?.appScope?.bundleID,
+                startedRecordingAt: result.startedAt,
+                stoppedRecordingAt: result.stoppedAt
+            )
+            if macro.actions.isEmpty {
+                showToast("No actions recorded")
+                recordingTargetMacroID = nil
+                return
+            }
+            mutateMacros { list in
+                list.insert(macro, at: 0)
+            }
+            selectedMacroID = macro.id
+            lastRecordedMacroID = macro.id
+            showToast("Saved \"\(macro.name)\" (\(macro.actions.count) step(s))")
+            onShowMainWindow?()
+        }
+        recordingTargetMacroID = nil
+    }
+
+    public func toggleQuickRecord() {
+        if recorder.isRecording {
+            stopRecording()
+        } else {
+            startRecording(into: nil)
+        }
+    }
+
+    public func runMacro(_ macro: Macro, repeatCount: Int? = nil) {
+        if isQuickLauncherVisible {
+            hideQuickLauncher()
+        }
+        wiggleDetector.reset()
+        runner.launchInBackground(macro: macro, repeatCount: repeatCount, allMacros: macros)
+    }
+
+    public func runLastRecordedMacro() {
+        guard let id = lastRecordedMacroID,
+              let macro = macros.first(where: { $0.id == id }) else {
+            showToast("No recorded macro yet")
+            return
+        }
+        runMacro(macro)
+    }
+
+    public func promptRepeatMacro(_ macro: Macro) {
+        repeatTargetMacroID = macro.id
+        isRepeatSheetVisible = true
+        onShowMainWindow?()
+    }
+
+    public func promptRepeatLastRecordedMacro() {
+        guard let id = lastRecordedMacroID,
+              let macro = macros.first(where: { $0.id == id }) else {
+            showToast("No recorded macro yet")
+            return
+        }
+        promptRepeatMacro(macro)
+    }
+
+    // MARK: - Quick Launcher
+
+    public func toggleQuickLauncher() {
+        if isQuickLauncherVisible {
+            hideQuickLauncher()
+        } else {
+            showQuickLauncher()
+        }
+    }
+
+    public func showQuickLauncher() {
+        let front = NSWorkspace.shared.frontmostApplication
+        if let front = front, front.bundleIdentifier != Bundle.main.bundleIdentifier {
+            activeAppWhenLauncherOpened = AXElementInspector.appReference(from: front)
+            activeWebsiteWhenLauncherOpened = GlobalShortcutRecognizer.activeBrowserHost(for: front.bundleIdentifier)
+        }
+        isQuickLauncherVisible = true
+        onShowQuickLauncher?()
+    }
+
+    public func hideQuickLauncher() {
+        isQuickLauncherVisible = false
+        onHideQuickLauncher?()
+    }
+
+    public func runMacroFromLauncher(_ macro: Macro) {
+        let previousApp = activeAppWhenLauncherOpened
+        hideQuickLauncher()
+        if let bundleID = previousApp?.bundleID,
+           let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
+            running.activate(options: [.activateIgnoringOtherApps])
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                self.runMacro(macro)
+            }
+        } else {
+            runMacro(macro)
+        }
+    }
+
+    // MARK: - URL Scheme & Import/Export
+
+    public func handleIncomingURL(_ url: URL) {
+        if url.isFileURL && url.pathExtension.lowercased() == "keyloo" {
+            importBundle(from: url)
+            return
+        }
+        guard let command = MacroURLParser.parse(url) else { return }
+        let matched: Macro?
+        switch command.target {
+        case .id(let uuid):
+            matched = macros.first(where: { $0.id == uuid })
+        case .name(let name):
+            matched = macros.first(where: { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame })
+        }
+        guard let macro = matched else {
+            showToast("Macro not found for URL")
+            return
+        }
+        runMacro(macro, repeatCount: command.repeatCount)
+    }
+
+    public func copyRunURL(for macro: Macro) {
+        let url = MacroURLParser.makeRunURL(for: macro)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+        showToast("Copied \(url.absoluteString)")
+    }
+
+    public func exportMacros(_ list: [Macro], suggestedName: String) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "\(suggestedName).keyloo"
+        if let utType = UTType(filenameExtension: "keyloo") {
+            panel.allowedContentTypes = [utType]
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try persistence.exportBundle(MacroExportBundle(macros: list), to: url)
+            showToast("Exported \(list.count) macro(s)")
+        } catch {
+            showAlert(title: "Export Failed", message: error.localizedDescription)
+        }
+    }
+
+    public func promptImportBundle() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        if let utType = UTType(filenameExtension: "keyloo") {
+            panel.allowedContentTypes = [utType, .json]
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        importBundle(from: url)
+    }
+
+    public func importBundle(from url: URL) {
+        do {
+            let bundle = try persistence.loadBundle(from: url)
+            let installedIDs = Set(
+                NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
+                    + bundle.macros.flatMap(\.referencedAppBundleIDs).filter {
+                        NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil
+                    }
+            )
+            let plan = MacroImporter.prepareImport(
+                bundle: bundle,
+                existingMacros: macros,
+                installedBundleIDs: installedIDs,
+                globalActions: globalActionDefinitions
+            )
+            mutateMacros { list in
+                list.insert(contentsOf: plan.importedMacros, at: 0)
+            }
+            selectedMacroID = plan.importedMacros.first?.id
+
+            var notes: [String] = []
+            if !plan.hotkeyConflicts.isEmpty {
+                let names = Set(plan.hotkeyConflicts.map(\.macroName)).sorted().joined(separator: ", ")
+                notes.append("Hotkey conflicts detected in: \(names)")
+            }
+            if !plan.missingAppBundleIDs.isEmpty {
+                notes.append("Referenced apps not installed: \(plan.missingAppBundleIDs.joined(separator: ", "))")
+            }
+            if !notes.isEmpty {
+                showAlert(
+                    title: "Imported \(plan.importedMacros.count) Macro(s) with Warnings",
+                    message: notes.joined(separator: "\n\n")
+                )
+            } else {
+                showToast("Imported \(plan.importedMacros.count) macro(s)")
+            }
+        } catch {
+            showAlert(title: "Import Failed", message: error.localizedDescription)
+        }
+    }
+
+    public func refreshShortcutsList() {
+        Task {
+            let names = await AppleShortcutsService.listShortcuts()
+            self.availableShortcuts = names
+        }
+    }
+
+    // MARK: - Alerts & Toasts
+
+    public func showToast(_ message: String) {
+        toastTask?.cancel()
+        statusMessage = message
+        toastTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_600_000_000)
+            if !Task.isCancelled {
+                self.statusMessage = nil
+            }
+        }
+    }
+
+    public func showAlert(title: String, message: String) {
+        alertTitle = title
+        alertMessage = message
+    }
+}

@@ -1,0 +1,437 @@
+import KeylooCore
+import SwiftUI
+
+public struct MacroDetailView: View {
+    @ObservedObject var appState: AppState
+    public let macroID: UUID
+
+    @State private var showScopePicker = false
+    @State private var showRunHistory = false
+
+    public init(appState: AppState, macroID: UUID) {
+        self.appState = appState
+        self.macroID = macroID
+    }
+
+    private var macroBinding: Binding<Macro>? {
+        guard appState.macros.contains(where: { $0.id == macroID }) else { return nil }
+        return Binding(
+            get: {
+                guard let i = appState.macros.firstIndex(where: { $0.id == macroID }) else {
+                    return Macro(name: "")
+                }
+                return appState.macros[i]
+            },
+            set: { updated in
+                appState.updateMacro(updated)
+            }
+        )
+    }
+
+    public var body: some View {
+        if let binding = macroBinding {
+            let macro = binding.wrappedValue
+            let conflicts: [HotkeyConflict] = {
+                guard let sc = macro.keyboardShortcut else { return [] }
+                return HotkeyValidator.validate(
+                    sc,
+                    scope: macro.keyboardShortcutScope,
+                    forMacroID: macro.id,
+                    against: appState.macros,
+                    globalActions: appState.globalActionDefinitions
+                )
+            }()
+
+            VStack(spacing: 0) {
+                headerView(binding: binding, macro: macro, conflicts: conflicts)
+                Divider()
+                actionsListView(macro: macro)
+                Divider()
+                footerBar(macro: macro)
+            }
+            .background(Color(NSColor.windowBackgroundColor))
+        } else {
+            Text("Macro not found")
+                .foregroundColor(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func headerView(binding: Binding<Macro>, macro: Macro, conflicts: [HotkeyConflict]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 12) {
+                TextField("Macro Name", text: binding.name)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 22, weight: .bold))
+
+                Spacer()
+
+                Button {
+                    appState.runMacro(macro)
+                } label: {
+                    Label("Run", systemImage: "play.fill")
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color(red: 0.18, green: 0.50, blue: 0.93))
+                .controlSize(.regular)
+
+                Button {
+                    if appState.recorder.isRecording {
+                        appState.stopRecording()
+                    } else {
+                        appState.startRecording(into: macro.id)
+                    }
+                } label: {
+                    Label(
+                        appState.recorder.isRecording ? "Stop" : "Record",
+                        systemImage: appState.recorder.isRecording ? "stop.fill" : "record.circle"
+                    )
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundColor(appState.recorder.isRecording ? .white : Color(red: 1.0, green: 0.36, blue: 0.36))
+                }
+                .buttonStyle(.bordered)
+                .tint(appState.recorder.isRecording ? .red : nil)
+                .controlSize(.regular)
+
+                Menu {
+                    Button("Repeat Macro…") {
+                        appState.promptRepeatMacro(macro)
+                    }
+                    Button("Copy Run URL") {
+                        appState.copyRunURL(for: macro)
+                    }
+                    Button("Export Macro…") {
+                        appState.exportMacros([macro], suggestedName: macro.name)
+                    }
+                    Button("Duplicate Macro") {
+                        appState.duplicateMacro(macro)
+                    }
+                    Divider()
+                    Toggle(
+                        "Resize Windows Before Coordinate Clicks",
+                        isOn: binding.shouldResizeWindowsBeforeActions
+                    )
+                    Toggle(
+                        "Convert All Clicks to Coordinates",
+                        isOn: binding.shouldConvertAllClicksToCoordinate
+                    )
+                    Divider()
+                    Button("Delete Macro", role: .destructive) {
+                        appState.deleteMacro(macro)
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.system(size: 16))
+                }
+                .menuStyle(.borderlessButton)
+                .frame(width: 28)
+            }
+
+            HStack(spacing: 10) {
+                HStack(spacing: 6) {
+                    Text("Hotkey")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(.secondary)
+                    HotkeyRecorderView(keystroke: binding.keyboardShortcut) { isRec in
+                        appState.isRecordingHotkey = isRec
+                    }
+                }
+
+                Text("in")
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+
+                Button {
+                    showScopePicker.toggle()
+                } label: {
+                    HStack(spacing: 5) {
+                        scopeIcon(macro.keyboardShortcutScope)
+                        Text(macro.keyboardShortcutScope.displayName)
+                            .font(.system(size: 12, weight: .medium))
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundColor(.secondary)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(RoundedRectangle(cornerRadius: 7).fill(Color(NSColor.controlBackgroundColor)))
+                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color(NSColor.separatorColor), lineWidth: 0.8))
+                }
+                .buttonStyle(.plain)
+                .popover(isPresented: $showScopePicker, arrowEdge: .bottom) {
+                    ScopePickerPopover(scope: binding.keyboardShortcutScope)
+                }
+
+                Spacer()
+
+                if !macro.runLogs.isEmpty {
+                    Button {
+                        showRunHistory.toggle()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "clock.arrow.circlepath")
+                            Text("History (\(macro.runLogs.count))")
+                        }
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundColor(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .popover(isPresented: $showRunHistory, arrowEdge: .bottom) {
+                        runHistoryPopover(logs: macro.runLogs)
+                    }
+                }
+            }
+
+            if !conflicts.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(Array(conflicts.enumerated()), id: \.offset) { _, conflict in
+                        HStack(spacing: 5) {
+                            Image(systemName: conflict.isSevere ? "exclamationmark.triangle.fill" : "info.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundColor(conflict.isSevere ? .red : .orange)
+                            Text(conflict.message)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundColor(conflict.isSevere ? .red : .orange)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
+        .background(Color(NSColor.controlBackgroundColor).opacity(0.45))
+    }
+
+    private func actionsListView(macro: Macro) -> some View {
+        Group {
+            if macro.actions.isEmpty {
+                VStack(spacing: 12) {
+                    Image(systemName: "list.bullet.rectangle.portrait")
+                        .font(.system(size: 36))
+                        .foregroundColor(.secondary.opacity(0.6))
+                    Text("No steps yet")
+                        .font(.system(size: 15, weight: .semibold))
+                    Text("Click Record to capture your actions automatically, or add a step below.")
+                        .font(.system(size: 12))
+                        .foregroundColor(.secondary)
+                    HStack(spacing: 10) {
+                        Button("Record Steps") {
+                            appState.startRecording(into: macro.id)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        addStepMenu(macroID: macro.id)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List {
+                    ForEach(Array(macro.actions.enumerated()), id: \.element.id) { index, action in
+                        ActionRowView(
+                            appState: appState,
+                            macroID: macro.id,
+                            index: index,
+                            action: action
+                        )
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                        .listRowBackground(Color.clear)
+                    }
+                    .onMove { source, destination in
+                        appState.moveActions(in: macro.id, from: source, to: destination)
+                    }
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .padding(.vertical, 6)
+            }
+        }
+    }
+
+    private func footerBar(macro: Macro) -> some View {
+        HStack(spacing: 10) {
+            addStepMenu(macroID: macro.id)
+
+            Divider().frame(height: 16)
+
+            Button {
+                appState.undo()
+            } label: {
+                Image(systemName: "arrow.uturn.backward")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(!appState.canUndo)
+            .help("Undo (⌘Z)")
+
+            Button {
+                appState.redo()
+            } label: {
+                Image(systemName: "arrow.uturn.forward")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(!appState.canRedo)
+            .help("Redo (⇧⌘Z)")
+
+            Button {
+                appState.showQuickLauncher()
+            } label: {
+                Label("Launcher", systemImage: "magnifyingglass")
+                    .font(.system(size: 11, weight: .medium))
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .help("Open Quick Launcher (⌘K)")
+
+            Button {
+                appState.onShowPreferences?()
+            } label: {
+                Image(systemName: "gearshape")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .help("Settings (⌘,)")
+
+            Spacer()
+
+            Text("Abort: Esc × 2\(appState.preferences.enableMouseWiggleAbort ? " or wiggle mouse" : "")")
+                .font(.system(size: 11))
+                .foregroundColor(.secondary)
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
+        .background(Color(NSColor.controlBackgroundColor).opacity(0.45))
+    }
+
+    private func addStepMenu(macroID: UUID) -> some View {
+        Menu {
+            Section("Input") {
+                Button("Press Key") {
+                    appState.addAction(.systemKeystroke(Keystroke(key: .return, modifiers: [])), to: macroID)
+                }
+                Button("Type Text") {
+                    appState.addAction(.typedText(text: ""), to: macroID)
+                }
+                Button("Paste Text") {
+                    appState.addAction(.pasteText(text: "", strategy: .customText), to: macroID)
+                }
+                Button("Insert Date") {
+                    appState.addAction(.insertDate(format: .isoDate), to: macroID)
+                }
+            }
+            Section("Mouse & Menus") {
+                Button("Click Element / Coordinate") {
+                    appState.addAction(
+                        .systemClick(
+                            button: .left,
+                            clickCount: 1,
+                            modifiers: [],
+                            strategy: .screenRelative,
+                            elementTarget: nil,
+                            windowRelative: nil,
+                            screenPoint: CodablePoint(x: 400, y: 300),
+                            originalWindowSize: nil
+                        ),
+                        to: macroID
+                    )
+                }
+                Button("Click Menu Item") {
+                    appState.addAction(.menuItemClick(menuPath: ["File", "New Window"]), to: macroID)
+                }
+                Button("Click Menu Bar Item") {
+                    appState.addAction(.menuBarItemSelect(itemTitle: "", menuPath: []), to: macroID)
+                }
+                Button("Click Dock Item") {
+                    appState.addAction(.dockItemClick(itemName: "Finder", targetBundleID: "com.apple.finder"), to: macroID)
+                }
+            }
+            Section("Flow & Automation") {
+                Button("Wait") {
+                    appState.addAction(.manualWait(seconds: 1.0), to: macroID)
+                }
+                Button("Pause for User (Cyborg Wait)") {
+                    appState.addAction(.cyborgWait(prompt: "Finish this step, then press Return", continueOnEnter: true), to: macroID)
+                }
+                Button("Activate App") {
+                    let app = AppReference(bundleID: "com.apple.finder", name: "Finder")
+                    appState.addAction(.activateApp(app: app, windowTitle: nil), to: macroID)
+                }
+                Button("Open URL") {
+                    appState.addAction(.openURL(urlString: "https://example.com", browserBundleID: nil), to: macroID)
+                }
+            }
+            Section("Scripts & Sub-Macros") {
+                Button("Run AppleScript") {
+                    appState.addAction(.executeAppleScript(script: "display notification \"Hello!\" with title \"Keyloo\""), to: macroID)
+                }
+                Button("Run Apple Shortcut") {
+                    appState.refreshShortcutsList()
+                    appState.addAction(.executeAppleShortcut(shortcutName: appState.availableShortcuts.first ?? ""), to: macroID)
+                }
+                Button("Run Another Macro") {
+                    if let other = appState.macros.first(where: { $0.id != macroID }) {
+                        appState.addAction(.executeMacro(macroID: other.id), to: macroID)
+                    } else {
+                        appState.showToast("Create another macro first")
+                    }
+                }
+            }
+        } label: {
+            Label("Add Step", systemImage: "plus.circle.fill")
+                .font(.system(size: 12, weight: .medium))
+        }
+        .menuStyle(.borderedButton)
+        .fixedSize()
+    }
+
+    @ViewBuilder
+    private func scopeIcon(_ scope: ShortcutScope) -> some View {
+        switch scope {
+        case .global:
+            Image(systemName: "globe")
+                .font(.system(size: 11))
+                .foregroundColor(.accentColor)
+        case .app(let bundleID, _):
+            Image(nsImage: AppIconCache.shared.icon(forBundleID: bundleID))
+                .resizable()
+                .frame(width: 14, height: 14)
+        case .website:
+            Image(systemName: "link")
+                .font(.system(size: 11))
+                .foregroundColor(.accentColor)
+        }
+    }
+
+    private func runHistoryPopover(logs: [MacroRunLog]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Recent Runs")
+                .font(.system(size: 13, weight: .semibold))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(logs) { log in
+                        HStack(spacing: 8) {
+                            Image(systemName: log.succeeded ? "checkmark.circle.fill" : (log.aborted ? "stop.circle.fill" : "xmark.circle.fill"))
+                                .foregroundColor(log.succeeded ? .green : (log.aborted ? .orange : .red))
+                                .font(.system(size: 12))
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(log.startedAt, style: .time)
+                                    .font(.system(size: 11, weight: .medium))
+                                Text(log.errorMessage ?? "\(log.executedActionCount) steps · \(String(format: "%.2fs", log.durationSeconds))")
+                                    .font(.system(size: 10))
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(2)
+                            }
+                            Spacer()
+                        }
+                        .padding(6)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(Color(NSColor.controlBackgroundColor)))
+                    }
+                }
+            }
+            .frame(maxHeight: 240)
+        }
+        .padding(12)
+        .frame(width: 280)
+    }
+}

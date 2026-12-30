@@ -1,0 +1,299 @@
+import AppKit
+import KeylooCore
+import SwiftUI
+
+public final class QuickLauncherPanel: NSPanel {
+    private let appState: AppState
+    private var localKeyMonitor: Any?
+
+    public init(appState: AppState) {
+        self.appState = appState
+        super.init(
+            contentRect: NSRect(x: 0, y: 0, width: 580, height: 380),
+            styleMask: [.titled, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        titleVisibility = .hidden
+        titlebarAppearsTransparent = true
+        standardWindowButton(.closeButton)?.isHidden = true
+        standardWindowButton(.miniaturizeButton)?.isHidden = true
+        standardWindowButton(.zoomButton)?.isHidden = true
+
+        level = .floating
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        isMovableByWindowBackground = true
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+
+        let hosting = NSHostingController(rootView: QuickLauncherView(appState: appState))
+        contentViewController = hosting
+    }
+
+    public override var canBecomeKey: Bool { true }
+    public override var canBecomeMain: Bool { false }
+
+    public func positionAndFocus() {
+        if let screen = NSScreen.main {
+            let visible = screen.visibleFrame
+            let x = visible.midX - frame.width / 2
+            let y = visible.midY + visible.height * 0.12 - frame.height / 2
+            setFrameOrigin(NSPoint(x: x, y: y))
+        }
+        makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    public override func resignKey() {
+        super.resignKey()
+        if appState.isQuickLauncherVisible {
+            appState.hideQuickLauncher()
+        }
+    }
+}
+
+private struct QuickLauncherView: View {
+    @ObservedObject var appState: AppState
+    @State private var query: String = ""
+    @State private var selectedIndex: Int = 0
+    @FocusState private var isSearchFocused: Bool
+
+    private var results: [QuickLauncherResult] {
+        QuickLauncherMatcher.match(
+            query: query,
+            in: appState.macros,
+            activeAppBundleID: appState.activeAppWhenLauncherOpened?.bundleID,
+            activeWebsiteHost: appState.activeWebsiteWhenLauncherOpened
+        )
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // Search box
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundColor(Color(red: 0.18, green: 0.50, blue: 0.93))
+
+                TextField("Search macros by name or hotkey…", text: $query)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 18))
+                    .focused($isSearchFocused)
+                    .onSubmit {
+                        runSelected()
+                    }
+                    .onChange(of: query) { _ in
+                        selectedIndex = 0
+                    }
+
+                Button {
+                    appState.hideQuickLauncher()
+                } label: {
+                    Text("ESC")
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .foregroundColor(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(RoundedRectangle(cornerRadius: 4).fill(Color(NSColor.separatorColor).opacity(0.3)))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+
+            Divider()
+
+            if results.isEmpty {
+                VStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 28))
+                        .foregroundColor(.secondary.opacity(0.5))
+                    Text("No matching macros")
+                        .font(.system(size: 13))
+                        .foregroundColor(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 2) {
+                            ForEach(Array(results.enumerated()), id: \.element.id) { idx, item in
+                                launcherRow(item: item, isSelected: idx == selectedIndex)
+                                    .id(item.id)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        selectedIndex = idx
+                                        appState.runMacroFromLauncher(item.macro)
+                                    }
+                            }
+                        }
+                        .padding(8)
+                    }
+                    .onChange(of: selectedIndex) { newIdx in
+                        if newIdx >= 0 && newIdx < results.count {
+                            proxy.scrollTo(results[newIdx].id, anchor: .center)
+                        }
+                    }
+                }
+            }
+
+            Divider()
+
+            HStack(spacing: 14) {
+                if let app = appState.activeAppWhenLauncherOpened {
+                    HStack(spacing: 4) {
+                        Image(nsImage: AppIconCache.shared.icon(forBundleID: app.bundleID))
+                            .resizable()
+                            .frame(width: 13, height: 13)
+                        Text("Active: \(app.name)")
+                            .font(.system(size: 11))
+                            .foregroundColor(.secondary)
+                    }
+                }
+                Spacer()
+                Text("↑↓ Navigate   ↩ Run   ⎋ Close")
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(Color(NSColor.controlBackgroundColor).opacity(0.5))
+        }
+        .frame(width: 580, height: 380)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(.ultraThickMaterial)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Color.white.opacity(0.25), lineWidth: 0.8)
+        )
+        .onAppear {
+            query = ""
+            selectedIndex = 0
+            isSearchFocused = true
+        }
+        .background(
+            KeyHandlingBridge { event in
+                switch event.keyCode {
+                case KeyCode.downArrow.virtualKeyCode:
+                    if !results.isEmpty {
+                        selectedIndex = (selectedIndex + 1) % results.count
+                    }
+                    return true
+                case KeyCode.upArrow.virtualKeyCode:
+                    if !results.isEmpty {
+                        selectedIndex = (selectedIndex - 1 + results.count) % results.count
+                    }
+                    return true
+                case KeyCode.escape.virtualKeyCode:
+                    appState.hideQuickLauncher()
+                    return true
+                default:
+                    return false
+                }
+            }
+        )
+    }
+
+    private func launcherRow(item: QuickLauncherResult, isSelected: Bool) -> some View {
+        HStack(spacing: 12) {
+            ZStack {
+                if case .app(let bundleID, _) = item.macro.keyboardShortcutScope {
+                    Image(nsImage: AppIconCache.shared.icon(forBundleID: bundleID))
+                        .resizable()
+                        .frame(width: 24, height: 24)
+                } else {
+                    RoundedRectangle(cornerRadius: 6)
+                        .fill(Color(red: 0.18, green: 0.50, blue: 0.93).opacity(isSelected ? 0.30 : 0.14))
+                        .frame(width: 24, height: 24)
+                        .overlay(
+                            Image(systemName: "bolt.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundColor(isSelected ? .white : Color(red: 0.18, green: 0.50, blue: 0.93))
+                        )
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(item.macro.name)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(isSelected ? .white : .primary)
+                    if item.matchesCurrentContext {
+                        Text("CURRENT APP")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundColor(isSelected ? .white : Color(red: 0.18, green: 0.50, blue: 0.93))
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(isSelected ? Color.white.opacity(0.24) : Color(red: 0.18, green: 0.50, blue: 0.93).opacity(0.14)))
+                    }
+                }
+                Text("\(item.macro.actions.count) step(s) · \(item.macro.keyboardShortcutScope.displayName)")
+                    .font(.system(size: 11))
+                    .foregroundColor(isSelected ? .white.opacity(0.85) : .secondary)
+            }
+
+            Spacer()
+
+            if let sc = item.macro.keyboardShortcut {
+                Text(sc.displayString)
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundColor(isSelected ? .white : .secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(RoundedRectangle(cornerRadius: 5).fill(isSelected ? Color.white.opacity(0.22) : Color(NSColor.controlBackgroundColor)))
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 9)
+                .fill(isSelected ? Color(red: 0.18, green: 0.50, blue: 0.93) : Color.clear)
+        )
+    }
+
+    private func runSelected() {
+        let list = results
+        guard selectedIndex >= 0 && selectedIndex < list.count else { return }
+        appState.runMacroFromLauncher(list[selectedIndex].macro)
+    }
+}
+
+private struct KeyHandlingBridge: NSViewRepresentable {
+    let onKeyDown: (NSEvent) -> Bool
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        context.coordinator.install(onKeyDown: onKeyDown)
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.onKeyDown = onKeyDown
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator {
+        var onKeyDown: ((NSEvent) -> Bool)?
+        private var monitor: Any?
+
+        func install(onKeyDown: @escaping (NSEvent) -> Bool) {
+            self.onKeyDown = onKeyDown
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                if self?.onKeyDown?(event) == true {
+                    return nil
+                }
+                return event
+            }
+        }
+
+        deinit {
+            if let monitor = monitor {
+                NSEvent.removeMonitor(monitor)
+            }
+        }
+    }
+}

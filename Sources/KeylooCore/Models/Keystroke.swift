@@ -1,0 +1,225 @@
+import CoreGraphics
+import Foundation
+
+public struct ModifierFlags: OptionSet, Codable, Hashable, Sendable {
+    public let rawValue: Int
+
+    public init(rawValue: Int) {
+        self.rawValue = rawValue
+    }
+
+    public static let control  = ModifierFlags(rawValue: 1 << 0)
+    public static let option   = ModifierFlags(rawValue: 1 << 1)
+    public static let shift    = ModifierFlags(rawValue: 1 << 2)
+    public static let command  = ModifierFlags(rawValue: 1 << 3)
+    public static let function = ModifierFlags(rawValue: 1 << 4)
+
+    public init(cgEventFlags flags: CGEventFlags) {
+        var result: ModifierFlags = []
+        if flags.contains(.maskControl) { result.insert(.control) }
+        if flags.contains(.maskAlternate) { result.insert(.option) }
+        if flags.contains(.maskShift) { result.insert(.shift) }
+        if flags.contains(.maskCommand) { result.insert(.command) }
+        if flags.contains(.maskSecondaryFn) { result.insert(.function) }
+        self = result
+    }
+
+    public var cgEventFlags: CGEventFlags {
+        var flags: CGEventFlags = []
+        if contains(.control) { flags.insert(.maskControl) }
+        if contains(.option) { flags.insert(.maskAlternate) }
+        if contains(.shift) { flags.insert(.maskShift) }
+        if contains(.command) { flags.insert(.maskCommand) }
+        if contains(.function) { flags.insert(.maskSecondaryFn) }
+        return flags
+    }
+
+    /// Standard macOS modifier ordering: ⌃⌥⇧⌘ (plus fn if set).
+    public var displaySymbols: String {
+        var s = ""
+        if contains(.function) { s += "fn" }
+        if contains(.control) { s += "⌃" }
+        if contains(.option) { s += "⌥" }
+        if contains(.shift) { s += "⇧" }
+        if contains(.command) { s += "⌘" }
+        return s
+    }
+
+    /// Flags relevant to hotkey matching (ignores fn on arrows/function keys unless explicit).
+    public var hotkeyComparable: ModifierFlags {
+        self.intersection([.control, .option, .shift, .command])
+    }
+
+    public var hasNonShiftModifier: Bool {
+        contains(.command) || contains(.option) || contains(.control)
+    }
+}
+
+public struct Keystroke: Codable, Hashable, Sendable {
+    public var key: KeyCode
+    public var modifiers: ModifierFlags
+
+    public init(key: KeyCode, modifiers: ModifierFlags = []) {
+        self.key = key
+        self.modifiers = modifiers
+    }
+
+    public var displayString: String {
+        modifiers.displaySymbols + key.displaySymbol
+    }
+
+    public func matches(_ other: Keystroke) -> Bool {
+        key == other.key && modifiers.hotkeyComparable == other.modifiers.hotkeyComparable
+    }
+}
+
+public enum ShortcutScope: Codable, Hashable, Sendable {
+    case global
+    case app(bundleID: String, appName: String)
+    case website(host: String)
+
+    public var displayName: String {
+        switch self {
+        case .global:
+            return "Everywhere"
+        case .app(_, let appName):
+            return appName
+        case .website(let host):
+            return Self.normalizeHost(host)
+        }
+    }
+
+    public var isGlobal: Bool {
+        if case .global = self { return true }
+        return false
+    }
+
+    public static func normalizeHost(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let withoutScheme: String
+        if let url = URL(string: trimmed), let host = url.host, !host.isEmpty {
+            withoutScheme = host
+        } else {
+            withoutScheme = trimmed.components(separatedBy: "/").first ?? trimmed
+        }
+        return withoutScheme.hasPrefix("www.") ? String(withoutScheme.dropFirst(4)) : withoutScheme
+    }
+
+    /// Precedence rank: website (2) > app (1) > global (0).
+    public var specificity: Int {
+        switch self {
+        case .global: return 0
+        case .app: return 1
+        case .website: return 2
+        }
+    }
+
+    public func matchesContext(activeAppBundleID: String?, activeWebsiteHost: String?) -> Bool {
+        switch self {
+        case .global:
+            return true
+        case .app(let bundleID, _):
+            guard let active = activeAppBundleID else { return false }
+            return active.caseInsensitiveCompare(bundleID) == .orderedSame
+        case .website(let host):
+            guard let activeHost = activeWebsiteHost, !activeHost.isEmpty else { return false }
+            let target = Self.normalizeHost(host)
+            let current = Self.normalizeHost(activeHost)
+            return current == target || current.hasSuffix("." + target)
+        }
+    }
+
+    /// True if two scopes overlap directly as identical conflict buckets.
+    public func isSameBucket(as other: ShortcutScope) -> Bool {
+        switch (self, other) {
+        case (.global, .global):
+            return true
+        case (.app(let a, _), .app(let b, _)):
+            return a.caseInsensitiveCompare(b) == .orderedSame
+        case (.website(let a), .website(let b)):
+            return Self.normalizeHost(a) == Self.normalizeHost(b)
+        default:
+            return false
+        }
+    }
+}
+
+public enum HotkeyConflict: Equatable, Sendable {
+    case missingModifiers(character: String)
+    case duplicateMacro(macroName: String, scopeName: String)
+    case reservedGlobalAction(actionName: String)
+
+    public var message: String {
+        switch self {
+        case .missingModifiers(let character):
+            return "Heads up: this hotkey won't let you type \"\(character)\" while active."
+        case .duplicateMacro(let macroName, let scopeName):
+            return "Already used by \"\(macroName)\" (\(scopeName))."
+        case .reservedGlobalAction(let actionName):
+            return "Already assigned to \(actionName)."
+        }
+    }
+
+    public var isSevere: Bool {
+        switch self {
+        case .missingModifiers: return false
+        case .duplicateMacro, .reservedGlobalAction: return true
+        }
+    }
+}
+
+public enum HotkeyValidator {
+    public static func validate(
+        _ keystroke: Keystroke,
+        scope: ShortcutScope,
+        forMacroID macroID: UUID?,
+        against macros: [Macro],
+        globalActions: [(name: String, keystroke: Keystroke)]
+    ) -> [HotkeyConflict] {
+        var conflicts: [HotkeyConflict] = []
+
+        if !keystroke.modifiers.hasNonShiftModifier,
+           let char = keystroke.key.character(withShift: keystroke.modifiers.contains(.shift)) {
+            let trimmed = char == " " ? "Space" : char
+            conflicts.append(.missingModifiers(character: trimmed))
+        }
+
+        for reserved in globalActions where reserved.keystroke.matches(keystroke) {
+            conflicts.append(.reservedGlobalAction(actionName: reserved.name))
+        }
+
+        for macro in macros {
+            if let macroID = macroID, macro.id == macroID { continue }
+            guard let existing = macro.keyboardShortcut else { continue }
+            if existing.matches(keystroke) && macro.keyboardShortcutScope.isSameBucket(as: scope) {
+                conflicts.append(
+                    .duplicateMacro(
+                        macroName: macro.name,
+                        scopeName: macro.keyboardShortcutScope.displayName
+                    )
+                )
+            }
+        }
+
+        return conflicts
+    }
+
+    /// Resolves the highest-precedence macro matching a keystroke in the current context.
+    public static func resolveMacro(
+        for keystroke: Keystroke,
+        in macros: [Macro],
+        activeAppBundleID: String?,
+        activeWebsiteHost: String?
+    ) -> Macro? {
+        macros
+            .filter { macro in
+                guard let shortcut = macro.keyboardShortcut else { return false }
+                return shortcut.matches(keystroke)
+                    && macro.keyboardShortcutScope.matchesContext(
+                        activeAppBundleID: activeAppBundleID,
+                        activeWebsiteHost: activeWebsiteHost
+                    )
+            }
+            .max(by: { $0.keyboardShortcutScope.specificity < $1.keyboardShortcutScope.specificity })
+    }
+}
