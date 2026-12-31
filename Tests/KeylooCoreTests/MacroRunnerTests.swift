@@ -215,6 +215,6 @@ final class MacroRunnerTests: XCTestCase {
         let log = await runner.run(macro: macros[0], allMacros: macros)
         XCTAssertFalse(log.succeeded)
         XCTAssertFalse(log.aborted)
-        XCTAssertTrue(log.errorMessage?.contains("nesting depth") == true)
+        XCTAssertTrue(log.errorMessage?.contains("maximum nested macro depth") == true)
     }
 }

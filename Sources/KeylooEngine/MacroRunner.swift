@@ -558,6 +558,7 @@ public final class MacroRunner: ObservableObject {
                 }
                 var nextVisited = visited
                 nextVisited.insert(targetID)
+                executedCount += 1
                 try await executeSequence(
                     macro: nested,
                     lookup: lookup,
@@ -566,7 +567,6 @@ public final class MacroRunner: ObservableObject {
                     isRoot: false,
                     executedCount: &executedCount
                 )
-                executedCount += 1
 
             default:
                 try await executor.execute(
