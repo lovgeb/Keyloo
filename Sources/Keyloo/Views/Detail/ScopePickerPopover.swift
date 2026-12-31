@@ -1,9 +1,11 @@
 import KeylooCore
+import KeylooEngine
 import SwiftUI
 
 public struct ScopePickerPopover: View {
     @Binding var scope: ShortcutScope
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var iconCache = AppIconCache.shared
 
     @State private var websiteHost: String = ""
 
@@ -53,7 +55,7 @@ public struct ScopePickerPopover: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
-                    ForEach(AppIconCache.shared.installedApps(), id: \.bundleID) { app in
+                    ForEach(iconCache.installedApps(), id: \.bundleID) { app in
                         let isSelected: Bool = {
                             if case .app(let id, _) = scope { return id == app.bundleID }
                             return false
@@ -63,9 +65,7 @@ public struct ScopePickerPopover: View {
                             dismiss()
                         } label: {
                             HStack(spacing: 8) {
-                                Image(nsImage: AppIconCache.shared.icon(forBundleID: app.bundleID))
-                                    .resizable()
-                                    .frame(width: 18, height: 18)
+                                AppIconView(bundleID: app.bundleID, size: 18, iconCache: iconCache)
                                 Text(app.name)
                                     .font(.system(size: 12))
                                     .lineLimit(1)

@@ -4,6 +4,7 @@ import SwiftUI
 
 public struct ActionRowView: View {
     @ObservedObject var appState: AppState
+    @ObservedObject private var iconCache = AppIconCache.shared
     public let macroID: UUID
     public let index: Int
     public let action: MacroAction
@@ -50,9 +51,7 @@ public struct ActionRowView: View {
 
                     if let scope = action.appScope {
                         HStack(spacing: 4) {
-                            Image(nsImage: AppIconCache.shared.icon(forBundleID: scope.bundleID))
-                                .resizable()
-                                .frame(width: 12, height: 12)
+                            AppIconView(bundleID: scope.bundleID, size: 12, iconCache: iconCache)
                             Text(scope.name)
                                 .font(.system(size: 10, weight: .medium))
                                 .foregroundColor(.secondary)
@@ -333,12 +332,12 @@ public struct ActionRowView: View {
                 Picker("App", selection: Binding(
                     get: { app.bundleID },
                     set: { newID in
-                        let name = AppIconCache.shared.installedApps().first(where: { $0.bundleID == newID })?.name ?? newID
+                        let name = iconCache.installedApps().first(where: { $0.bundleID == newID })?.name ?? newID
                         updateKind(.activateApp(app: AppReference(bundleID: newID, name: name), windowTitle: windowTitle))
                     }
                 )) {
                     Text(app.name).tag(app.bundleID)
-                    ForEach(AppIconCache.shared.installedApps().filter { $0.bundleID != app.bundleID }, id: \.bundleID) { item in
+                    ForEach(iconCache.installedApps().filter { $0.bundleID != app.bundleID }, id: \.bundleID) { item in
                         Text(item.name).tag(item.bundleID)
                     }
                 }
@@ -508,7 +507,7 @@ public struct ActionRowView: View {
             .frame(maxWidth: 280)
 
         case .openURL(let urlString, let browserBundleID):
-            let browsers = AppIconCache.shared.installedWebBrowsers()
+            let browsers = iconCache.installedWebBrowsers()
             let trimmedBrowserID = browserBundleID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let isKnownBrowser = trimmedBrowserID.isEmpty
                 || browsers.contains(where: { $0.bundleID.caseInsensitiveCompare(trimmedBrowserID) == .orderedSame })
