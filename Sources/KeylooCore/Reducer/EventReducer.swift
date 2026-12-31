@@ -25,6 +25,54 @@ public struct ReducerOptions: Equatable, Sendable {
 }
 
 public enum EventReducer {
+    /// Classifies a single mouse click into the corresponding `MacroActionKind`.
+    /// Priority order: dock item -> menu bar item -> app menu item -> system click.
+    public static func classifyClick(
+        button: MouseButtonType,
+        modifiers: ModifierFlags = [],
+        screenPoint: CodablePoint,
+        windowFrame: CodableRect? = nil,
+        elementTarget: AXElementTarget? = nil,
+        menuPath: [String]? = nil,
+        menuBarItemTitle: String? = nil,
+        dockItemName: String? = nil,
+        dockTargetBundleID: String? = nil
+    ) -> MacroActionKind {
+        // Dock item click
+        if let dockName = dockItemName, !dockName.isEmpty {
+            return .dockItemClick(itemName: dockName, targetBundleID: dockTargetBundleID)
+        }
+
+        // Menu bar status item click
+        if let barTitle = menuBarItemTitle, !barTitle.isEmpty {
+            return .menuBarItemSelect(itemTitle: barTitle, menuPath: menuPath ?? [])
+        }
+
+        // App menu item click
+        if let path = menuPath, !path.isEmpty {
+            return .menuItemClick(menuPath: path)
+        }
+
+        let winRelative = windowFrame.map {
+            RelativePoint.from(screenPoint: screenPoint.cgPoint, windowFrame: $0.cgRect, baseCorner: .topLeft)
+        }
+        let winSize = windowFrame.map { CodableSize($0.cgRect.size) }
+        let strategy: ClickTargetStrategy = elementTarget != nil
+            ? .element
+            : (winRelative != nil ? .windowRelative : .screenRelative)
+
+        return .systemClick(
+            button: button,
+            clickCount: 1,
+            modifiers: modifiers,
+            strategy: strategy,
+            elementTarget: elementTarget,
+            windowRelative: winRelative,
+            screenPoint: screenPoint,
+            originalWindowSize: winSize
+        )
+    }
+
     public static func reduce(
         _ events: [RecordedRawEvent],
         options: ReducerOptions = ReducerOptions()
@@ -149,41 +197,21 @@ public enum EventReducer {
                 maybeInsertWait(at: event.timestamp, app: event.app)
                 flushTextBuffer()
 
-                // Dock item click
-                if let dockName = dockItemName, !dockName.isEmpty {
-                    lastClickMeta = nil
-                    actions.append(
-                        MacroAction(
-                            kind: .dockItemClick(itemName: dockName, targetBundleID: dockTargetBundleID),
-                            appScope: event.app
-                        )
-                    )
-                    lastEventTimestamp = event.timestamp
-                    continue
-                }
+                let kind = classifyClick(
+                    button: button,
+                    modifiers: modifiers,
+                    screenPoint: screenPoint,
+                    windowFrame: windowFrame,
+                    elementTarget: elementTarget,
+                    menuPath: menuPath,
+                    menuBarItemTitle: menuBarItemTitle,
+                    dockItemName: dockItemName,
+                    dockTargetBundleID: dockTargetBundleID
+                )
 
-                // Menu bar status item click
-                if let barTitle = menuBarItemTitle, !barTitle.isEmpty {
+                guard case .systemClick = kind else {
                     lastClickMeta = nil
-                    actions.append(
-                        MacroAction(
-                            kind: .menuBarItemSelect(itemTitle: barTitle, menuPath: menuPath ?? []),
-                            appScope: event.app
-                        )
-                    )
-                    lastEventTimestamp = event.timestamp
-                    continue
-                }
-
-                // App menu item click
-                if let path = menuPath, !path.isEmpty {
-                    lastClickMeta = nil
-                    actions.append(
-                        MacroAction(
-                            kind: .menuItemClick(menuPath: path),
-                            appScope: event.app
-                        )
-                    )
+                    actions.append(MacroAction(kind: kind, appScope: event.app))
                     lastEventTimestamp = event.timestamp
                     continue
                 }
@@ -224,29 +252,7 @@ public enum EventReducer {
                     continue
                 }
 
-                let winRelative = windowFrame.map {
-                    RelativePoint.from(screenPoint: screenPoint.cgPoint, windowFrame: $0.cgRect, baseCorner: .topLeft)
-                }
-                let winSize = windowFrame.map { CodableSize($0.cgRect.size) }
-                let strategy: ClickTargetStrategy = elementTarget != nil
-                    ? .element
-                    : (winRelative != nil ? .windowRelative : .screenRelative)
-
-                actions.append(
-                    MacroAction(
-                        kind: .systemClick(
-                            button: button,
-                            clickCount: 1,
-                            modifiers: modifiers,
-                            strategy: strategy,
-                            elementTarget: elementTarget,
-                            windowRelative: winRelative,
-                            screenPoint: screenPoint,
-                            originalWindowSize: winSize
-                        ),
-                        appScope: event.app
-                    )
-                )
+                actions.append(MacroAction(kind: kind, appScope: event.app))
                 lastClickMeta = (event.timestamp, button, screenPoint, event.app?.bundleID)
                 lastEventTimestamp = event.timestamp
             }

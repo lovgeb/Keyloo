@@ -134,32 +134,17 @@ public final class MacroRecorder: ObservableObject {
                 return
             }
 
-            let kind: MacroActionKind
-            if let dockName = inspection.dockItemName, !dockName.isEmpty {
-                kind = .dockItemClick(itemName: dockName, targetBundleID: inspection.dockTargetBundleID)
-            } else if let barTitle = inspection.menuBarItemTitle, !barTitle.isEmpty {
-                kind = .menuBarItemSelect(itemTitle: barTitle, menuPath: inspection.menuPath ?? [])
-            } else if let path = inspection.menuPath, !path.isEmpty {
-                kind = .menuItemClick(menuPath: path)
-            } else {
-                let winRel = inspection.windowFrame.map {
-                    RelativePoint.from(screenPoint: location, windowFrame: $0, baseCorner: .topLeft)
-                }
-                let winSize = inspection.windowFrame.map { CodableSize($0.size) }
-                let strategy: ClickTargetStrategy = inspection.elementTarget != nil
-                    ? .element
-                    : (winRel != nil ? .windowRelative : .screenRelative)
-                kind = .systemClick(
-                    button: button,
-                    clickCount: 1,
-                    modifiers: modifiers,
-                    strategy: strategy,
-                    elementTarget: inspection.elementTarget,
-                    windowRelative: winRel,
-                    screenPoint: CodablePoint(location),
-                    originalWindowSize: winSize
-                )
-            }
+            let kind = EventReducer.classifyClick(
+                button: button,
+                modifiers: modifiers,
+                screenPoint: CodablePoint(location),
+                windowFrame: inspection.windowFrame.map { CodableRect($0) },
+                elementTarget: inspection.elementTarget,
+                menuPath: inspection.menuPath,
+                menuBarItemTitle: inspection.menuBarItemTitle,
+                dockItemName: inspection.dockItemName,
+                dockTargetBundleID: inspection.dockTargetBundleID
+            )
 
             Task { @MainActor [weak self] in
                 guard let self = self else { return }
