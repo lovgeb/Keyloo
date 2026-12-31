@@ -69,5 +69,7 @@ jobs:
         run: make bundle
       - name: Verify Hardened Runtime and entitlements
         run: |
-          codesign -dvv .build/Keyloo.app 2>&1 | grep -E 'flags=.*runtime'
-          codesign -d --entitlements :- .build/Keyloo.app 2>/dev/null | grep -q 'com.apple.security.automation.apple-events'
+          codesign_info="$(codesign -dvv .build/Keyloo.app 2>&1)"
+          grep -E 'flags=.*runtime' <<< "$codesign_info"
+          entitlements="$(codesign -d --entitlements - .build/Keyloo.app 2>/dev/null)"
+          grep -q 'com.apple.security.automation.apple-events' <<< "$entitlements"

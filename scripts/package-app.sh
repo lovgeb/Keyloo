@@ -71,7 +71,8 @@ codesign "${codesign_args[@]}" "$APP_DIR"
 
 echo "==> Verifying signature and Hardened Runtime"
 codesign --verify --deep --strict "$APP_DIR"
-if ! codesign -dvv "$APP_DIR" 2>&1 | grep -Eq 'flags=.*runtime'; then
+codesign_info="$(codesign -dvv "$APP_DIR" 2>&1)"
+if ! grep -Eq 'flags=.*runtime' <<< "$codesign_info"; then
   echo "Error: Hardened Runtime flag missing from signed bundle $APP_DIR" >&2
   exit 1
 fi
