@@ -47,4 +47,390 @@ final class QuickLauncherMatcherTests: XCTestCase {
         )
         XCTAssertEqual(byHotkey.first?.macro.id, globalDate.id)
     }
+
+    func testExactScoresAndTieBreakOrdering() {
+        let exact = Macro(
+            name: "Deploy",
+            keyboardShortcutScope: .global
+        )
+        let prefix = Macro(
+            name: "Deploy Production",
+            keyboardShortcutScope: .global
+        )
+        let substring = Macro(
+            name: "Run Deploy Script",
+            keyboardShortcutScope: .global
+        )
+        let boundarySubseq = Macro(
+            name: "daily_edit-plan",
+            keyboardShortcutScope: .global
+        )
+        let hotkeyMacro = Macro(
+            name: "Unrelated Name",
+            keyboardShortcut: Keystroke(key: .d, modifiers: [.control, .option, .command]),
+            keyboardShortcutScope: .global
+        )
+        let scopeMacro = Macro(
+            name: "Open Dashboard",
+            keyboardShortcutScope: .website(host: "github.com")
+        )
+        let tieBeta = Macro(
+            name: "beta action",
+            keyboardShortcutScope: .global
+        )
+        let tieAlpha = Macro(
+            name: "Alpha Action",
+            keyboardShortcutScope: .global
+        )
+
+        let corpus = [tieBeta, tieAlpha, exact, prefix, substring, boundarySubseq, hotkeyMacro, scopeMacro]
+
+        // Exact (200) > Prefix (150) > Word-boundary contiguous substring (22 + 5*18 = 112)
+        let deployResults = QuickLauncherMatcher.match(
+            query: "deploy",
+            in: corpus,
+            activeAppBundleID: nil,
+            activeWebsiteHost: nil
+        )
+        XCTAssertEqual(deployResults.map(\.macro.id), [exact.id, prefix.id, substring.id])
+        XCTAssertEqual(deployResults.map(\.score), [200, 150, 112])
+
+        // Pure non-boundary substring scores 100 (subsequence score 10 + 18 + 18 = 46 < 100)
+        let pureSubstringResults = QuickLauncherMatcher.match(
+            query: "plo",
+            in: [substring],
+            activeAppBundleID: nil,
+            activeWebsiteHost: nil
+        )
+        XCTAssertEqual(pureSubstringResults.count, 1)
+        XCTAssertEqual(pureSubstringResults[0].score, 100)
+
+        // Word-boundary subsequence across "_", "-" delimiters:
+        // "d" at idx 0 (10 + 12 = 22), "e" after "_" (10 + 12 = 22), "p" after "-" (10 + 12 = 22) => 66
+        let subseqResults = QuickLauncherMatcher.match(
+            query: "dep",
+            in: [boundarySubseq],
+            activeAppBundleID: nil,
+            activeWebsiteHost: nil
+        )
+        XCTAssertEqual(subseqResults.count, 1)
+        XCTAssertEqual(subseqResults[0].score, 66)
+
+        // Multi-scalar Unicode hotkey exact match (200)
+        let hotkeyResults = QuickLauncherMatcher.match(
+            query: "⌃⌥⌘D",
+            in: corpus,
+            activeAppBundleID: nil,
+            activeWebsiteHost: nil
+        )
+        XCTAssertEqual(hotkeyResults.first?.macro.id, hotkeyMacro.id)
+        XCTAssertEqual(hotkeyResults.first?.score, 200)
+
+        // Scope match receives half weight (200 / 2 = 100) + context bonus (40) when website matches
+        let scopeResults = QuickLauncherMatcher.match(
+            query: "github.com",
+            in: corpus,
+            activeAppBundleID: "com.google.Chrome",
+            activeWebsiteHost: "github.com"
+        )
+        XCTAssertEqual(scopeResults.first?.macro.id, scopeMacro.id)
+        XCTAssertEqual(scopeResults.first?.score, 140)
+        XCTAssertEqual(scopeResults.first?.matchesCurrentContext, true)
+
+        // Whitespace-only query behaves identically to empty query and preserves localizedCaseInsensitiveCompare tie-breaking
+        let whitespaceResults = QuickLauncherMatcher.match(
+            query: "   \n\t  ",
+            in: [tieBeta, tieAlpha],
+            activeAppBundleID: nil,
+            activeWebsiteHost: nil
+        )
+        XCTAssertEqual(whitespaceResults.map(\.macro.id), [tieAlpha.id, tieBeta.id])
+        XCTAssertEqual(whitespaceResults.map(\.score), [0, 0])
+    }
+
+    func testEquivalenceAgainstReferenceScorerAcrossQueryTypesAndScopes() {
+        let macros: [Macro] = [
+            Macro(
+                name: "Insert Today's Date",
+                keyboardShortcut: Keystroke(key: .d, modifiers: [.control, .option, .command]),
+                keyboardShortcutScope: .global
+            ),
+            Macro(
+                name: "Insert-Meeting_Template",
+                keyboardShortcut: Keystroke(key: .m, modifiers: [.command, .shift]),
+                keyboardShortcutScope: .app(bundleID: "com.apple.Notes", appName: "Notes")
+            ),
+            Macro(
+                name: "Format Swift File",
+                keyboardShortcut: Keystroke(key: .f, modifiers: [.control, .option, .command]),
+                keyboardShortcutScope: .app(bundleID: "com.apple.dt.Xcode", appName: "Xcode")
+            ),
+            Macro(
+                name: "Create Linear Issue",
+                keyboardShortcut: Keystroke(key: .l, modifiers: [.command, .option]),
+                keyboardShortcutScope: .website(host: "linear.app")
+            ),
+            Macro(
+                name: "Café Résumé Export",
+                keyboardShortcut: Keystroke(key: .space, modifiers: [.command, .shift]),
+                keyboardShortcutScope: .global
+            ),
+            Macro(
+                name: "alpha helper",
+                keyboardShortcutScope: .global
+            ),
+            Macro(
+                name: "Alpha Helper Copy",
+                keyboardShortcutScope: .global
+            ),
+            Macro(
+                name: "beta helper",
+                keyboardShortcutScope: .app(bundleID: "com.apple.Notes", appName: "Notes")
+            )
+        ]
+
+        let queries = [
+            "",
+            "   \t\n ",
+            "format swift file",
+            "Format",
+            "Swift",
+            "fsf",
+            "imt",
+            "⌃⌥⌘D",
+            "⌃⌥⌘d",
+            "⇧⌘",
+            "notes",
+            "linear.app",
+            "café",
+            "cre",
+            "helper",
+            "nonexistent-query-xyz"
+        ]
+
+        let contexts: [(String?, String?)] = [
+            (nil, nil),
+            ("com.apple.Notes", nil),
+            ("com.apple.dt.Xcode", nil),
+            ("com.google.Chrome", "linear.app")
+        ]
+
+        for (appBundleID, websiteHost) in contexts {
+            for query in queries {
+                let actual = QuickLauncherMatcher.match(
+                    query: query,
+                    in: macros,
+                    activeAppBundleID: appBundleID,
+                    activeWebsiteHost: websiteHost
+                )
+                let expected = Self.referenceMatch(
+                    query: query,
+                    in: macros,
+                    activeAppBundleID: appBundleID,
+                    activeWebsiteHost: websiteHost
+                )
+                XCTAssertEqual(
+                    actual,
+                    expected,
+                    "Mismatch for query='\(query)', app='\(appBundleID ?? "nil")', host='\(websiteHost ?? "nil")'"
+                )
+            }
+        }
+    }
+
+    func testClampedSelectionIndexAndCachedNavigationDoesNotRematch() {
+        XCTAssertEqual(QuickLauncherMatcher.clampedSelectionIndex(0, resultCount: 0), 0)
+        XCTAssertEqual(QuickLauncherMatcher.clampedSelectionIndex(5, resultCount: 0), 0)
+        XCTAssertEqual(QuickLauncherMatcher.clampedSelectionIndex(-3, resultCount: 4), 0)
+        XCTAssertEqual(QuickLauncherMatcher.clampedSelectionIndex(2, resultCount: 4), 2)
+        XCTAssertEqual(QuickLauncherMatcher.clampedSelectionIndex(7, resultCount: 4), 3)
+
+        // Simulate cached results lifecycle: matching runs on query/macro changes,
+        // while Up/Down arrow navigation reads cachedResults without re-running matching.
+        let macros = Self.makeSyntheticMacros(count: 20)
+        var matchInvocationCount = 0
+        var cachedResults: [QuickLauncherResult] = []
+        var selectedIndex = 0
+
+        func refresh(query: String, macros: [Macro]) {
+            matchInvocationCount += 1
+            cachedResults = QuickLauncherMatcher.match(
+                query: query,
+                in: macros,
+                activeAppBundleID: "com.apple.dt.Xcode",
+                activeWebsiteHost: nil
+            )
+            selectedIndex = QuickLauncherMatcher.clampedSelectionIndex(selectedIndex, resultCount: cachedResults.count)
+        }
+
+        refresh(query: "", macros: macros)
+        XCTAssertEqual(matchInvocationCount, 1)
+        XCTAssertEqual(cachedResults.count, 20)
+
+        // Arrow navigation (down/up wrap-around) must not re-run matching
+        for _ in 0..<25 {
+            selectedIndex = (selectedIndex + 1) % cachedResults.count
+        }
+        for _ in 0..<10 {
+            selectedIndex = (selectedIndex - 1 + cachedResults.count) % cachedResults.count
+        }
+        XCTAssertEqual(matchInvocationCount, 1)
+        XCTAssertEqual(selectedIndex, 15)
+
+        // Shrinking cached results via macro deletion clamps selectedIndex into valid bounds
+        refresh(query: "", macros: Array(macros.prefix(5)))
+        XCTAssertEqual(matchInvocationCount, 2)
+        XCTAssertEqual(selectedIndex, 4)
+
+        // Query producing zero results resets selectedIndex to 0
+        refresh(query: "zzzz-no-match", macros: macros)
+        XCTAssertEqual(matchInvocationCount, 3)
+        XCTAssertTrue(cachedResults.isEmpty)
+        XCTAssertEqual(selectedIndex, 0)
+    }
+
+    func testMatchPerformance500Macros() {
+        let macros = Self.makeSyntheticMacros(count: 500)
+        measure {
+            let results = QuickLauncherMatcher.match(
+                query: "fmt",
+                in: macros,
+                activeAppBundleID: "com.apple.dt.Xcode",
+                activeWebsiteHost: "linear.app"
+            )
+            XCTAssertFalse(results.isEmpty)
+        }
+    }
+
+    func testMatchPerformance2000Macros() {
+        let macros = Self.makeSyntheticMacros(count: 2_000)
+        measure {
+            let results = QuickLauncherMatcher.match(
+                query: "fmt",
+                in: macros,
+                activeAppBundleID: "com.apple.dt.Xcode",
+                activeWebsiteHost: "linear.app"
+            )
+            XCTAssertFalse(results.isEmpty)
+        }
+    }
+
+    // MARK: - Helpers
+
+    private static func makeSyntheticMacros(count: Int) -> [Macro] {
+        let keys: [KeyCode] = [.a, .b, .c, .d, .e, .f, .g, .h, .i, .j, .k, .l, .m, .n, .o, .p]
+        let scopes: [ShortcutScope] = [
+            .global,
+            .app(bundleID: "com.apple.dt.Xcode", appName: "Xcode"),
+            .app(bundleID: "com.apple.Notes", appName: "Notes"),
+            .website(host: "linear.app"),
+            .website(host: "github.com")
+        ]
+        let templates = [
+            "Format Swift File",
+            "Insert Meeting Template",
+            "Deploy Feature Branch",
+            "Open Pull Request",
+            "Filter Metrics Table"
+        ]
+
+        return (0..<count).map { idx in
+            let template = templates[idx % templates.count]
+            let shortcut: Keystroke? = idx.isMultiple(of: 2)
+                ? Keystroke(key: keys[idx % keys.count], modifiers: [.control, .option, .command])
+                : nil
+            return Macro(
+                name: "\(template) #\(idx)",
+                keyboardShortcut: shortcut,
+                keyboardShortcutScope: scopes[idx % scopes.count]
+            )
+        }
+    }
+
+    /// Reference implementation mirroring the original Array(query) / Array(target) algorithm
+    /// to verify zero scoring or ordering drift.
+    private static func referenceMatch(
+        query: String,
+        in macros: [Macro],
+        activeAppBundleID: String?,
+        activeWebsiteHost: String?
+    ) -> [QuickLauncherResult] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+        let results: [QuickLauncherResult] = macros.compactMap { macro in
+            let contextMatch = !macro.keyboardShortcutScope.isGlobal
+                && macro.keyboardShortcutScope.matchesContext(
+                    activeAppBundleID: activeAppBundleID,
+                    activeWebsiteHost: activeWebsiteHost
+                )
+            let contextBonus = contextMatch ? 40 : 0
+
+            if trimmed.isEmpty {
+                return QuickLauncherResult(
+                    macro: macro,
+                    score: contextBonus + (macro.keyboardShortcut != nil ? 10 : 0),
+                    matchesCurrentContext: contextMatch
+                )
+            }
+
+            let nameScore = referenceFuzzyScore(query: trimmed, target: macro.name.lowercased())
+            let hotkeyScore = macro.keyboardShortcut.map {
+                referenceFuzzyScore(query: trimmed, target: $0.displayString.lowercased())
+            } ?? 0
+            let scopeScore = referenceFuzzyScore(query: trimmed, target: macro.keyboardShortcutScope.displayName.lowercased()) / 2
+
+            let bestTextScore = max(nameScore, hotkeyScore, scopeScore)
+            guard bestTextScore > 0 else { return nil }
+
+            return QuickLauncherResult(
+                macro: macro,
+                score: bestTextScore + contextBonus,
+                matchesCurrentContext: contextMatch
+            )
+        }
+
+        return results.sorted { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            if lhs.matchesCurrentContext != rhs.matchesCurrentContext {
+                return lhs.matchesCurrentContext
+            }
+            return lhs.macro.name.localizedCaseInsensitiveCompare(rhs.macro.name) == .orderedAscending
+        }
+    }
+
+    private static func referenceFuzzyScore(query: String, target: String) -> Int {
+        guard !query.isEmpty, !target.isEmpty else { return 0 }
+        if target == query { return 200 }
+        if target.hasPrefix(query) { return 150 }
+
+        var score = 0
+        if target.contains(query) {
+            score = 100
+        }
+
+        let qChars = Array(query)
+        let tChars = Array(target)
+        var qIdx = 0
+        var prevMatchIdx = -2
+        var subseqScore = 0
+
+        for (tIdx, ch) in tChars.enumerated() where qIdx < qChars.count {
+            if ch == qChars[qIdx] {
+                subseqScore += 10
+                if tIdx == prevMatchIdx + 1 {
+                    subseqScore += 8
+                }
+                if tIdx == 0 || tChars[tIdx - 1] == " " || tChars[tIdx - 1] == "-" || tChars[tIdx - 1] == "_" {
+                    subseqScore += 12
+                }
+                prevMatchIdx = tIdx
+                qIdx += 1
+            }
+        }
+
+        if qIdx == qChars.count {
+            return max(score, subseqScore)
+        }
+        return score
+    }
 }

@@ -57,16 +57,8 @@ private struct QuickLauncherView: View {
     @ObservedObject var appState: AppState
     @State private var query: String = ""
     @State private var selectedIndex: Int = 0
+    @State private var cachedResults: [QuickLauncherResult] = []
     @FocusState private var isSearchFocused: Bool
-
-    private var results: [QuickLauncherResult] {
-        QuickLauncherMatcher.match(
-            query: query,
-            in: appState.macros,
-            activeAppBundleID: appState.activeAppWhenLauncherOpened?.bundleID,
-            activeWebsiteHost: appState.activeWebsiteWhenLauncherOpened
-        )
-    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -83,8 +75,9 @@ private struct QuickLauncherView: View {
                     .onSubmit {
                         runSelected()
                     }
-                    .onChange(of: query) { _ in
+                    .onChange(of: query) { newQuery in
                         selectedIndex = 0
+                        refreshResults(query: newQuery)
                     }
 
                 Button {
@@ -104,7 +97,7 @@ private struct QuickLauncherView: View {
 
             Divider()
 
-            if results.isEmpty {
+            if cachedResults.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 28))
@@ -118,7 +111,7 @@ private struct QuickLauncherView: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(spacing: 2) {
-                            ForEach(Array(results.enumerated()), id: \.element.id) { idx, item in
+                            ForEach(Array(cachedResults.enumerated()), id: \.element.id) { idx, item in
                                 launcherRow(item: item, isSelected: idx == selectedIndex)
                                     .id(item.id)
                                     .contentShape(Rectangle())
@@ -131,8 +124,8 @@ private struct QuickLauncherView: View {
                         .padding(8)
                     }
                     .onChange(of: selectedIndex) { newIdx in
-                        if newIdx >= 0 && newIdx < results.count {
-                            proxy.scrollTo(results[newIdx].id, anchor: .center)
+                        if newIdx >= 0 && newIdx < cachedResults.count {
+                            proxy.scrollTo(cachedResults[newIdx].id, anchor: .center)
                         }
                     }
                 }
@@ -173,18 +166,28 @@ private struct QuickLauncherView: View {
             query = ""
             selectedIndex = 0
             isSearchFocused = true
+            refreshResults(query: "")
+        }
+        .onChange(of: appState.macros) { _ in
+            refreshResults()
+        }
+        .onChange(of: appState.activeAppWhenLauncherOpened) { _ in
+            refreshResults()
+        }
+        .onChange(of: appState.activeWebsiteWhenLauncherOpened) { _ in
+            refreshResults()
         }
         .background(
             KeyHandlingBridge { event in
                 switch event.keyCode {
                 case KeyCode.downArrow.virtualKeyCode:
-                    if !results.isEmpty {
-                        selectedIndex = (selectedIndex + 1) % results.count
+                    if !cachedResults.isEmpty {
+                        selectedIndex = (selectedIndex + 1) % cachedResults.count
                     }
                     return true
                 case KeyCode.upArrow.virtualKeyCode:
-                    if !results.isEmpty {
-                        selectedIndex = (selectedIndex - 1 + results.count) % results.count
+                    if !cachedResults.isEmpty {
+                        selectedIndex = (selectedIndex - 1 + cachedResults.count) % cachedResults.count
                     }
                     return true
                 case KeyCode.escape.virtualKeyCode:
@@ -254,10 +257,21 @@ private struct QuickLauncherView: View {
         )
     }
 
+    private func refreshResults(query: String? = nil) {
+        let activeQuery = query ?? self.query
+        let updated = QuickLauncherMatcher.match(
+            query: activeQuery,
+            in: appState.macros,
+            activeAppBundleID: appState.activeAppWhenLauncherOpened?.bundleID,
+            activeWebsiteHost: appState.activeWebsiteWhenLauncherOpened
+        )
+        cachedResults = updated
+        selectedIndex = QuickLauncherMatcher.clampedSelectionIndex(selectedIndex, resultCount: updated.count)
+    }
+
     private func runSelected() {
-        let list = results
-        guard selectedIndex >= 0 && selectedIndex < list.count else { return }
-        appState.runMacroFromLauncher(list[selectedIndex].macro)
+        guard selectedIndex >= 0 && selectedIndex < cachedResults.count else { return }
+        appState.runMacroFromLauncher(cachedResults[selectedIndex].macro)
     }
 }
 

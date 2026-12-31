@@ -21,6 +21,7 @@ public enum QuickLauncherMatcher {
         activeWebsiteHost: String?
     ) -> [QuickLauncherResult] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let queryChars: [Character] = trimmed.isEmpty ? [] : Array(trimmed)
 
         let results: [QuickLauncherResult] = macros.compactMap { macro in
             let contextMatch = !macro.keyboardShortcutScope.isGlobal
@@ -38,11 +39,11 @@ public enum QuickLauncherMatcher {
                 )
             }
 
-            let nameScore = fuzzyScore(query: trimmed, target: macro.name.lowercased())
+            let nameScore = fuzzyScore(query: trimmed, queryChars: queryChars, target: macro.name.lowercased())
             let hotkeyScore = macro.keyboardShortcut.map {
-                fuzzyScore(query: trimmed, target: $0.displayString.lowercased())
+                fuzzyScore(query: trimmed, queryChars: queryChars, target: $0.displayString.lowercased())
             } ?? 0
-            let scopeScore = fuzzyScore(query: trimmed, target: macro.keyboardShortcutScope.displayName.lowercased()) / 2
+            let scopeScore = fuzzyScore(query: trimmed, queryChars: queryChars, target: macro.keyboardShortcutScope.displayName.lowercased()) / 2
 
             let bestTextScore = max(nameScore, hotkeyScore, scopeScore)
             guard bestTextScore > 0 else { return nil }
@@ -63,9 +64,15 @@ public enum QuickLauncherMatcher {
         }
     }
 
+    /// Clamps a selection index to valid bounds for the given result count (or `0` when empty).
+    public static func clampedSelectionIndex(_ index: Int, resultCount: Int) -> Int {
+        guard resultCount > 0 else { return 0 }
+        return min(max(index, 0), resultCount - 1)
+    }
+
     /// Simple prefix + substring + word-boundary + subsequence fuzzy scorer.
-    private static func fuzzyScore(query: String, target: String) -> Int {
-        guard !query.isEmpty, !target.isEmpty else { return 0 }
+    private static func fuzzyScore(query: String, queryChars: [Character], target: String) -> Int {
+        guard !queryChars.isEmpty, !target.isEmpty else { return 0 }
         if target == query { return 200 }
         if target.hasPrefix(query) { return 150 }
 
@@ -75,27 +82,32 @@ public enum QuickLauncherMatcher {
         }
 
         // Subsequence match with word-boundary & adjacency bonuses
-        let qChars = Array(query)
-        let tChars = Array(target)
         var qIdx = 0
         var prevMatchIdx = -2
         var subseqScore = 0
+        var tIdx = 0
+        var prevChar: Character? = nil
 
-        for (tIdx, ch) in tChars.enumerated() where qIdx < qChars.count {
-            if ch == qChars[qIdx] {
+        for ch in target {
+            if ch == queryChars[qIdx] {
                 subseqScore += 10
                 if tIdx == prevMatchIdx + 1 {
                     subseqScore += 8
                 }
-                if tIdx == 0 || tChars[tIdx - 1] == " " || tChars[tIdx - 1] == "-" || tChars[tIdx - 1] == "_" {
+                if tIdx == 0 || prevChar == " " || prevChar == "-" || prevChar == "_" {
                     subseqScore += 12
                 }
                 prevMatchIdx = tIdx
                 qIdx += 1
+                if qIdx == queryChars.count {
+                    break
+                }
             }
+            prevChar = ch
+            tIdx += 1
         }
 
-        if qIdx == qChars.count {
+        if qIdx == queryChars.count {
             return max(score, subseqScore)
         }
         return score
