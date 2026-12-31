@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       macos_runner:
-        description: 'Optional macOS runner label override (e.g. macos-15, macos-14)'
+        description: 'Optional macOS runner label override (e.g. macos-15-intel, macos-15, macos-14)'
         required: false
         type: string
 
@@ -40,7 +40,7 @@ jobs:
 
   build-and-test:
     name: Build and test (macOS)
-    runs-on: ${{ inputs.macos_runner || vars.MACOS_RUNNER || 'macos-15' }}
+    runs-on: ${{ inputs.macos_runner || vars.MACOS_RUNNER || 'macos-15-intel' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -53,7 +53,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .build
-          key: swift-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-version.outputs.hash }}-${{ hashFiles('Package.swift', 'Sources/**/*.swift', 'Tests/**/*.swift') }}
+          key: swift-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-version.outputs.hash }}-${{ hashFiles('Package.swift') }}-${{ hashFiles('Sources/**/*.swift', 'Tests/**/*.swift') }}
           restore-keys: |
             swift-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-version.outputs.hash }}-${{ hashFiles('Package.swift') }}-
             swift-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-version.outputs.hash }}-
@@ -73,3 +73,5 @@ jobs:
           grep -E 'flags=.*runtime' <<< "$codesign_info"
           entitlements="$(codesign -d --entitlements - .build/Keyloo.app 2>/dev/null)"
           grep -q 'com.apple.security.automation.apple-events' <<< "$entitlements"
+      - name: Prune packaged bundle outputs before cache save
+        run: rm -rf .build/Keyloo.app .build/AppIcon.icns
