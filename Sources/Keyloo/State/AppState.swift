@@ -264,6 +264,7 @@ public final class AppState: ObservableObject {
                 self.recorder.insertWaitThresholdSeconds = prefs.insertWaitThresholdEnabled
                     ? prefs.insertWaitThresholdSeconds
                     : nil
+                self.eventMonitor.trackMouseMoves = self.runner.isRunning && prefs.enableMouseWiggleAbort
                 self.syncHotkeys()
                 self.onStatusIconStateChanged?()
             }
