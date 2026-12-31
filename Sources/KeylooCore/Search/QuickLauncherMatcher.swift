@@ -64,10 +64,45 @@ public enum QuickLauncherMatcher {
         }
     }
 
+    public enum SelectionDirection: Equatable, Sendable {
+        case up
+        case down
+    }
+
     /// Clamps a selection index to valid bounds for the given result count (or `0` when empty).
     public static func clampedSelectionIndex(_ index: Int, resultCount: Int) -> Int {
         guard resultCount > 0 else { return 0 }
         return min(max(index, 0), resultCount - 1)
+    }
+
+    /// Advances the selection index up or down with wrap-around, returning `0` when there are no results.
+    public static func nextSelectionIndex(
+        from currentIndex: Int,
+        direction: SelectionDirection,
+        resultCount: Int
+    ) -> Int {
+        guard resultCount > 0 else { return 0 }
+        let clamped = clampedSelectionIndex(currentIndex, resultCount: resultCount)
+        switch direction {
+        case .down:
+            return (clamped + 1) % resultCount
+        case .up:
+            return (clamped - 1 + resultCount) % resultCount
+        }
+    }
+
+    /// Formats a VoiceOver announcement describing the selected result's name, list position, and optional shortcut.
+    public static func selectionAnnouncement(
+        for results: [QuickLauncherResult],
+        selectedIndex: Int
+    ) -> String? {
+        guard selectedIndex >= 0, selectedIndex < results.count else { return nil }
+        let macro = results[selectedIndex].macro
+        let position = "\(selectedIndex + 1) of \(results.count)"
+        if let shortcut = macro.keyboardShortcut {
+            return "\(macro.name), \(position), shortcut \(shortcut.displayString)"
+        }
+        return "\(macro.name), \(position)"
     }
 
     /// Simple prefix + substring + word-boundary + subsequence fuzzy scorer.

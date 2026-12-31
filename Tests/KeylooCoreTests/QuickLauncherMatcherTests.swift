@@ -289,6 +289,58 @@ final class QuickLauncherMatcherTests: XCTestCase {
         XCTAssertEqual(selectedIndex, 0)
     }
 
+    func testNextSelectionIndexWrapAroundAndEmptyResults() {
+        // Empty and negative counts always return 0
+        XCTAssertEqual(QuickLauncherMatcher.nextSelectionIndex(from: 0, direction: .down, resultCount: 0), 0)
+        XCTAssertEqual(QuickLauncherMatcher.nextSelectionIndex(from: 0, direction: .up, resultCount: 0), 0)
+        XCTAssertEqual(QuickLauncherMatcher.nextSelectionIndex(from: 2, direction: .down, resultCount: -1), 0)
+
+        // Single result stays at 0 in both directions
+        XCTAssertEqual(QuickLauncherMatcher.nextSelectionIndex(from: 0, direction: .down, resultCount: 1), 0)
+        XCTAssertEqual(QuickLauncherMatcher.nextSelectionIndex(from: 0, direction: .up, resultCount: 1), 0)
+
+        // Multi-item wrap-around forward and backward
+        XCTAssertEqual(QuickLauncherMatcher.nextSelectionIndex(from: 0, direction: .down, resultCount: 3), 1)
+        XCTAssertEqual(QuickLauncherMatcher.nextSelectionIndex(from: 2, direction: .down, resultCount: 3), 0)
+        XCTAssertEqual(QuickLauncherMatcher.nextSelectionIndex(from: 0, direction: .up, resultCount: 3), 2)
+        XCTAssertEqual(QuickLauncherMatcher.nextSelectionIndex(from: 2, direction: .up, resultCount: 3), 1)
+
+        // Out-of-bounds indices clamp before stepping
+        XCTAssertEqual(QuickLauncherMatcher.nextSelectionIndex(from: -5, direction: .down, resultCount: 3), 1)
+        XCTAssertEqual(QuickLauncherMatcher.nextSelectionIndex(from: 10, direction: .down, resultCount: 3), 0)
+        XCTAssertEqual(QuickLauncherMatcher.nextSelectionIndex(from: 10, direction: .up, resultCount: 3), 1)
+    }
+
+    func testSelectionAnnouncementFormattingAndBounds() {
+        let withShortcut = Macro(
+            name: "Insert Today's Date",
+            keyboardShortcut: Keystroke(key: .d, modifiers: [.control, .option, .command]),
+            keyboardShortcutScope: .global
+        )
+        let withoutShortcut = Macro(
+            name: "Insert Meeting Template",
+            keyboardShortcutScope: .app(bundleID: "com.apple.Notes", appName: "Notes")
+        )
+        let results = [
+            QuickLauncherResult(macro: withShortcut, score: 200, matchesCurrentContext: false),
+            QuickLauncherResult(macro: withoutShortcut, score: 150, matchesCurrentContext: true)
+        ]
+
+        XCTAssertEqual(
+            QuickLauncherMatcher.selectionAnnouncement(for: results, selectedIndex: 0),
+            "Insert Today's Date, 1 of 2, shortcut ⌃⌥⌘D"
+        )
+        XCTAssertEqual(
+            QuickLauncherMatcher.selectionAnnouncement(for: results, selectedIndex: 1),
+            "Insert Meeting Template, 2 of 2"
+        )
+
+        // Empty results and out-of-bounds indices return nil
+        XCTAssertNil(QuickLauncherMatcher.selectionAnnouncement(for: [], selectedIndex: 0))
+        XCTAssertNil(QuickLauncherMatcher.selectionAnnouncement(for: results, selectedIndex: -1))
+        XCTAssertNil(QuickLauncherMatcher.selectionAnnouncement(for: results, selectedIndex: 2))
+    }
+
     func testMatchPerformance500Macros() {
         let macros = Self.makeSyntheticMacros(count: 500)
         measure {
