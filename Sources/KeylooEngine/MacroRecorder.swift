@@ -87,11 +87,10 @@ public final class MacroRecorder: ObservableObject {
         ) { [weak self] note in
             guard let runningApp = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
             let appRef = AXElementInspector.appReference(from: runningApp)
-            let winTitle = AXElementInspector.frontWindowElement(pid: runningApp.processIdentifier).flatMap { _ in nil as String? }
             let event = RecordedRawEvent(
                 timestamp: Date().timeIntervalSince1970,
                 app: appRef,
-                payload: .appActivated(app: appRef, windowTitle: winTitle)
+                payload: .appActivated(app: appRef, windowTitle: nil)
             )
             Task { @MainActor [weak self] in
                 self?.append(event)
