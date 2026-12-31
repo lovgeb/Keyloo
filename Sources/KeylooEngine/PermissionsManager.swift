@@ -7,18 +7,99 @@ import Foundation
 public final class PermissionsManager: ObservableObject {
     @Published public private(set) var isAccessibilityTrusted: Bool = false
 
-    private var timer: Timer?
+    private let trustProvider: () -> Bool
+    private let promptTrustProvider: () -> Bool
+    private let notificationCenter: NotificationCenter
 
-    public init() {
+    private var timer: Timer?
+    private var didBecomeActiveObserver: NSObjectProtocol?
+    private var isMonitoring: Bool = false
+    private var pollingInterval: TimeInterval = 1.5
+
+    var isPollingTimerActive: Bool {
+        timer?.isValid == true
+    }
+
+    var hasDidBecomeActiveObserver: Bool {
+        didBecomeActiveObserver != nil
+    }
+
+    public convenience init() {
+        self.init(
+            trustProvider: { AXIsProcessTrusted() },
+            promptTrustProvider: {
+                let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+                let options: NSDictionary = [key: true]
+                return AXIsProcessTrustedWithOptions(options)
+            },
+            notificationCenter: .default
+        )
+    }
+
+    init(
+        trustProvider: @escaping () -> Bool,
+        promptTrustProvider: @escaping () -> Bool = { false },
+        notificationCenter: NotificationCenter = .default
+    ) {
+        self.trustProvider = trustProvider
+        self.promptTrustProvider = promptTrustProvider
+        self.notificationCenter = notificationCenter
         refresh()
     }
 
+    deinit {
+        timer?.invalidate()
+        if let observer = didBecomeActiveObserver {
+            notificationCenter.removeObserver(observer)
+        }
+    }
+
     public func refresh() {
-        isAccessibilityTrusted = AXIsProcessTrusted()
+        updateTrustStatus(trustProvider())
     }
 
     public func startMonitoring(interval: TimeInterval = 1.5) {
-        timer?.invalidate()
+        isMonitoring = true
+        pollingInterval = interval
+        registerDidBecomeActiveObserverIfNeeded()
+        stopPollingTimer()
+        refresh()
+    }
+
+    public func stopMonitoring() {
+        isMonitoring = false
+        stopPollingTimer()
+        if let observer = didBecomeActiveObserver {
+            notificationCenter.removeObserver(observer)
+            didBecomeActiveObserver = nil
+        }
+    }
+
+    public func requestAccessibilityPrompt() {
+        updateTrustStatus(promptTrustProvider())
+    }
+
+    private func updateTrustStatus(_ trusted: Bool) {
+        if isAccessibilityTrusted != trusted {
+            isAccessibilityTrusted = trusted
+        }
+        updatePollingTimerState()
+    }
+
+    private func updatePollingTimerState() {
+        guard isMonitoring else {
+            stopPollingTimer()
+            return
+        }
+        if isAccessibilityTrusted {
+            stopPollingTimer()
+        } else if timer == nil || timer?.isValid == false {
+            startPollingTimer(interval: pollingInterval)
+        }
+    }
+
+    private func startPollingTimer(interval: TimeInterval) {
+        stopPollingTimer()
         timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.refresh()
@@ -26,15 +107,28 @@ public final class PermissionsManager: ObservableObject {
         }
     }
 
-    public func stopMonitoring() {
+    private func stopPollingTimer() {
         timer?.invalidate()
         timer = nil
     }
 
-    public func requestAccessibilityPrompt() {
-        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-        let options: NSDictionary = [key: true]
-        isAccessibilityTrusted = AXIsProcessTrustedWithOptions(options)
+    private func registerDidBecomeActiveObserverIfNeeded() {
+        guard didBecomeActiveObserver == nil else { return }
+        didBecomeActiveObserver = notificationCenter.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    self?.refresh()
+                }
+            } else {
+                Task { @MainActor [weak self] in
+                    self?.refresh()
+                }
+            }
+        }
     }
 
     public func openAccessibilitySettings() {

@@ -1,3 +1,4 @@
+import Combine
 import KeylooCore
 import SwiftUI
 
@@ -223,13 +224,15 @@ public struct MainWindowView: View {
 public final class KeylooEnginePermissionsProxy: ObservableObject {
     @Published var isTrusted: Bool
 
-    private var cancellable: Any?
+    private var cancellable: AnyCancellable?
 
     init(appState: AppState) {
         self.isTrusted = appState.permissions.isAccessibilityTrusted
         self.cancellable = appState.permissions.$isAccessibilityTrusted
+            .removeDuplicates()
             .sink { [weak self] value in
-                self?.isTrusted = value
+                guard let self = self, self.isTrusted != value else { return }
+                self.isTrusted = value
             }
     }
 }

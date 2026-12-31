@@ -228,7 +228,9 @@ public final class AppState: ObservableObject {
             .sink { [weak self] trusted in
                 guard let self = self else { return }
                 if trusted {
-                    self.eventMonitor.start()
+                    if !self.eventMonitor.start() {
+                        self.permissions.refresh()
+                    }
                     self.browserHostCache.refreshAXObserverIfNeeded()
                     self.syncHotkeys()
                 } else {
@@ -279,7 +281,9 @@ public final class AppState: ObservableObject {
 
         syncHotkeys()
         if permissions.isAccessibilityTrusted {
-            eventMonitor.start()
+            if !eventMonitor.start() {
+                permissions.refresh()
+            }
         }
     }
 
@@ -586,7 +590,9 @@ public final class AppState: ObservableObject {
             showToast("Grant Accessibility permission first")
             return
         }
-        eventMonitor.start()
+        if !eventMonitor.start() {
+            permissions.refresh()
+        }
         showToast("Click the new target UI element (Esc × 2 to cancel)")
         recorder.startElementPicking { [weak self] newKind in
             guard let self = self, let newKind = newKind else { return }
@@ -610,7 +616,9 @@ public final class AppState: ObservableObject {
             )
             return
         }
-        eventMonitor.start()
+        if !eventMonitor.start() {
+            permissions.refresh()
+        }
         recordingTargetMacroID = macroID
         recorder.startRecording()
         showToast("Recording started — press Esc × 2 or click Stop when done")
