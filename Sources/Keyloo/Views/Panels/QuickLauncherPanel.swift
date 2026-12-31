@@ -76,13 +76,19 @@ public final class QuickLauncherPanel: NSPanel {
 
 @MainActor
 private struct QuickLauncherView: View {
+    private enum FocusTarget: Hashable {
+        case search
+        case row(UUID)
+        case closeButton
+    }
+
     let appState: AppState
     @ObservedObject var libraryStore: MacroLibraryStore
     @ObservedObject var launcherStore: LauncherStore
     @State private var query: String = ""
     @State private var selectedIndex: Int = 0
     @State private var cachedResults: [QuickLauncherResult] = []
-    @FocusState private var isSearchFocused: Bool
+    @FocusState private var focusedField: FocusTarget?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -95,9 +101,11 @@ private struct QuickLauncherView: View {
                 TextField("Search macros by name or hotkey…", text: $query)
                     .textFieldStyle(.plain)
                     .font(.system(size: 18))
-                    .focused($isSearchFocused)
+                    .focused($focusedField, equals: .search)
                     .onSubmit {
-                        runSelected()
+                        if focusedField == .search {
+                            runSelected()
+                        }
                     }
                     .onChange(of: query) { newQuery in
                         selectedIndex = 0
@@ -113,8 +121,17 @@ private struct QuickLauncherView: View {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)
                         .background(RoundedRectangle(cornerRadius: 4).fill(Color(NSColor.separatorColor).opacity(0.3)))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4)
+                                .strokeBorder(
+                                    focusedField == .closeButton ? Color.keylooAccent : Color.clear,
+                                    lineWidth: 2
+                                )
+                        )
                 }
                 .buttonStyle(.plain)
+                .focused($focusedField, equals: .closeButton)
+                .accessibilityLabel("Close Quick Launcher")
             }
             .padding(.horizontal, 18)
             .padding(.vertical, 14)
@@ -136,13 +153,20 @@ private struct QuickLauncherView: View {
                     ScrollView {
                         LazyVStack(spacing: 2) {
                             ForEach(Array(cachedResults.enumerated()), id: \.element.id) { idx, item in
-                                launcherRow(item: item, isSelected: idx == selectedIndex)
-                                    .id(item.id)
-                                    .contentShape(Rectangle())
-                                    .onTapGesture {
-                                        selectedIndex = idx
-                                        appState.runMacroFromLauncher(item.macro)
-                                    }
+                                let isSelected = idx == selectedIndex
+                                let isFocused = focusedField == .row(item.id)
+                                Button {
+                                    selectedIndex = idx
+                                    appState.runMacroFromLauncher(item.macro)
+                                } label: {
+                                    launcherRow(item: item, isSelected: isSelected, isFocused: isFocused)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .focused($focusedField, equals: .row(item.id))
+                                .id(item.id)
+                                .accessibilityElement(children: .combine)
+                                .accessibilityAddTraits(isSelected ? .isSelected : [])
                             }
                         }
                         .padding(8)
@@ -150,6 +174,7 @@ private struct QuickLauncherView: View {
                     .onChange(of: selectedIndex) { newIdx in
                         if newIdx >= 0 && newIdx < cachedResults.count {
                             proxy.scrollTo(cachedResults[newIdx].id, anchor: .center)
+                            announceSelection(at: newIdx)
                         }
                     }
                 }
@@ -185,10 +210,21 @@ private struct QuickLauncherView: View {
                 .stroke(Color.white.opacity(0.25), lineWidth: 0.8)
         )
         .onAppear {
-            query = ""
-            selectedIndex = 0
-            isSearchFocused = true
-            refreshResults(query: "")
+            resetLauncherSession()
+        }
+        .onChange(of: launcherStore.isQuickLauncherVisible) { isVisible in
+            if isVisible {
+                resetLauncherSession()
+            } else {
+                focusedField = nil
+            }
+        }
+        .onChange(of: focusedField) { newFocus in
+            if case .row(let id) = newFocus,
+               let idx = cachedResults.firstIndex(where: { $0.id == id }),
+               idx != selectedIndex {
+                selectedIndex = idx
+            }
         }
         .onChange(of: libraryStore.macros) { _ in
             refreshResults()
@@ -200,16 +236,29 @@ private struct QuickLauncherView: View {
             refreshResults()
         }
         .background(
-            KeyHandlingBridge { event in
+            KeyHandlingBridge(isActive: launcherStore.isQuickLauncherVisible) { event in
+                let blockedModifiers: NSEvent.ModifierFlags = [.command, .control]
+                let hasBlockedModifier = !event.modifierFlags.intersection(blockedModifiers).isEmpty
+
                 switch event.keyCode {
                 case KeyCode.downArrow.virtualKeyCode:
+                    guard !hasBlockedModifier else { return false }
                     if !cachedResults.isEmpty {
-                        selectedIndex = (selectedIndex + 1) % cachedResults.count
+                        selectedIndex = QuickLauncherMatcher.nextSelectionIndex(
+                            from: selectedIndex,
+                            direction: .down,
+                            resultCount: cachedResults.count
+                        )
                     }
                     return true
                 case KeyCode.upArrow.virtualKeyCode:
+                    guard !hasBlockedModifier else { return false }
                     if !cachedResults.isEmpty {
-                        selectedIndex = (selectedIndex - 1 + cachedResults.count) % cachedResults.count
+                        selectedIndex = QuickLauncherMatcher.nextSelectionIndex(
+                            from: selectedIndex,
+                            direction: .up,
+                            resultCount: cachedResults.count
+                        )
                     }
                     return true
                 case KeyCode.escape.virtualKeyCode:
@@ -222,7 +271,7 @@ private struct QuickLauncherView: View {
         )
     }
 
-    private func launcherRow(item: QuickLauncherResult, isSelected: Bool) -> some View {
+    private func launcherRow(item: QuickLauncherResult, isSelected: Bool, isFocused: Bool) -> some View {
         HStack(spacing: 12) {
             ZStack {
                 if case .app(let bundleID, _) = item.macro.keyboardShortcutScope {
@@ -275,6 +324,39 @@ private struct QuickLauncherView: View {
             RoundedRectangle(cornerRadius: 9)
                 .fill(isSelected ? Color.keylooAccent : Color.clear)
         )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9)
+                .strokeBorder(
+                    isFocused ? (isSelected ? Color.white : Color.keylooAccent) : Color.clear,
+                    lineWidth: 2
+                )
+        )
+    }
+
+    private func resetLauncherSession() {
+        query = ""
+        selectedIndex = 0
+        focusedField = .search
+        refreshResults(query: "")
+    }
+
+    private func announceSelection(at index: Int) {
+        guard launcherStore.isQuickLauncherVisible,
+              let message = QuickLauncherMatcher.selectionAnnouncement(
+                  for: cachedResults,
+                  selectedIndex: index
+              ),
+              let app = NSApp else {
+            return
+        }
+        NSAccessibility.post(
+            element: app.keyWindow ?? app,
+            notification: .announcementRequested,
+            userInfo: [
+                .announcement: message,
+                .priority: NSAccessibilityPriorityLevel.high.rawValue
+            ]
+        )
     }
 
     private func refreshResults(query: String? = nil) {
@@ -297,38 +379,67 @@ private struct QuickLauncherView: View {
 }
 
 private struct KeyHandlingBridge: NSViewRepresentable {
+    let isActive: Bool
     let onKeyDown: (NSEvent) -> Bool
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
-        context.coordinator.install(onKeyDown: onKeyDown)
+        context.coordinator.hostView = view
+        context.coordinator.update(isActive: isActive, onKeyDown: onKeyDown)
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
-        context.coordinator.onKeyDown = onKeyDown
+        context.coordinator.hostView = nsView
+        context.coordinator.update(isActive: isActive, onKeyDown: onKeyDown)
+    }
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        coordinator.removeMonitor()
+        coordinator.hostView = nil
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     final class Coordinator {
+        weak var hostView: NSView?
         var onKeyDown: ((NSEvent) -> Bool)?
         private var monitor: Any?
 
-        func install(onKeyDown: @escaping (NSEvent) -> Bool) {
+        func update(isActive: Bool, onKeyDown: @escaping (NSEvent) -> Bool) {
             self.onKeyDown = onKeyDown
+            if isActive {
+                installMonitorIfNeeded()
+            } else {
+                removeMonitor()
+            }
+        }
+
+        private func installMonitorIfNeeded() {
+            guard monitor == nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                if self?.onKeyDown?(event) == true {
+                guard let self = self,
+                      let window = self.hostView?.window,
+                      window.isKeyWindow,
+                      event.window === window else {
+                    return event
+                }
+                if self.onKeyDown?(event) == true {
                     return nil
                 }
                 return event
             }
         }
 
-        deinit {
+        func removeMonitor() {
             if let monitor = monitor {
                 NSEvent.removeMonitor(monitor)
+                self.monitor = nil
             }
+        }
+
+        deinit {
+            removeMonitor()
         }
     }
 }
