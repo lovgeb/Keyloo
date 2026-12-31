@@ -204,6 +204,7 @@ private struct DetailContentContainer: View {
 @MainActor
 private struct ToastOverlayView: View {
     @ObservedObject var feedbackStore: FeedbackStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Group {
@@ -216,10 +217,10 @@ private struct ToastOverlayView: View {
                     .background(Capsule().fill(Color.black.opacity(0.78)))
                     .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
                     .padding(.bottom, 16)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: feedbackStore.statusMessage)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: feedbackStore.statusMessage)
     }
 }
 

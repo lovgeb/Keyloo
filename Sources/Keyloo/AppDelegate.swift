@@ -1,11 +1,13 @@
 import AppKit
+import KeylooCore
 import SwiftUI
 
 @MainActor
-public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
     public let appState = AppState()
 
     private var statusItem: NSStatusItem?
+    private var continueCyborgMenuItem: NSMenuItem?
     private var mainWindow: NSWindow?
     private var preferencesWindow: NSWindow?
     private var hudPanel: FloatingHUDPanel?
@@ -164,6 +166,20 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         recItem.keyEquivalentModifierMask = [.command, .shift]
         recItem.target = self
         macroMenu.addItem(recItem)
+        let cyborgKey = menuKeyEquivalent(for: appState.preferences.cyborgContinueHotkey)
+        let continueCyborgItem = NSMenuItem(
+            title: "Continue Cyborg Wait",
+            action: #selector(menuContinueCyborgWait),
+            keyEquivalent: cyborgKey.key
+        )
+        continueCyborgItem.keyEquivalentModifierMask = cyborgKey.modifiers
+        continueCyborgItem.target = self
+        macroMenu.addItem(continueCyborgItem)
+        self.continueCyborgMenuItem = continueCyborgItem
+        let abortItem = NSMenuItem(title: "Abort Running Macro", action: #selector(menuAbortMacro), keyEquivalent: ".")
+        abortItem.keyEquivalentModifierMask = [.command]
+        abortItem.target = self
+        macroMenu.addItem(abortItem)
         macroMenu.addItem(.separator())
         let exportItem = NSMenuItem(title: "Export All Macros…", action: #selector(menuExportAll), keyEquivalent: "e")
         exportItem.keyEquivalentModifierMask = [.command, .shift]
@@ -190,6 +206,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     // MARK: - Menu Bar Status Item
 
     private func syncStatusBarItem() {
+        updateContinueCyborgMenuItem()
         if appState.preferences.showMenuBarIcon {
             if statusItem == nil {
                 statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -199,6 +216,51 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         } else if let existing = statusItem {
             NSStatusBar.system.removeStatusItem(existing)
             statusItem = nil
+        }
+    }
+
+    private func updateContinueCyborgMenuItem() {
+        guard let item = continueCyborgMenuItem else { return }
+        let equiv = menuKeyEquivalent(for: appState.preferences.cyborgContinueHotkey)
+        item.keyEquivalent = equiv.key
+        item.keyEquivalentModifierMask = equiv.modifiers
+    }
+
+    private func menuKeyEquivalent(for keystroke: Keystroke) -> (key: String, modifiers: NSEvent.ModifierFlags) {
+        var mask: NSEvent.ModifierFlags = []
+        if keystroke.modifiers.contains(.control) { mask.insert(.control) }
+        if keystroke.modifiers.contains(.option) { mask.insert(.option) }
+        if keystroke.modifiers.contains(.shift) { mask.insert(.shift) }
+        if keystroke.modifiers.contains(.command) { mask.insert(.command) }
+
+        let key: String
+        switch keystroke.key {
+        case .return, .keypadEnter:
+            key = "\r"
+        case .tab:
+            key = "\t"
+        case .escape:
+            key = "\u{1b}"
+        case .delete:
+            key = "\u{08}"
+        case .space:
+            key = " "
+        default:
+            key = keystroke.key.character(withShift: false)?.lowercased() ?? ""
+        }
+        return (key, mask)
+    }
+
+    public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(menuContinueCyborgWait):
+            return appState.runner.isWaitingForCyborg
+        case #selector(menuAbortMacro):
+            return appState.runner.isRunning || appState.runner.isWaitingForCyborg
+        case #selector(menuRunLast), #selector(menuRepeatLast):
+            return appState.lastRecordedMacroID != nil
+        default:
+            return true
         }
     }
 
@@ -241,8 +303,21 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         recItem.target = self
         menu.addItem(recItem)
 
-        if appState.runner.isRunning {
-            let abortItem = NSMenuItem(title: "Abort Running Macro", action: #selector(menuAbortMacro), keyEquivalent: "")
+        if appState.runner.isWaitingForCyborg {
+            let cyborgKey = menuKeyEquivalent(for: appState.preferences.cyborgContinueHotkey)
+            let continueItem = NSMenuItem(
+                title: "Continue Cyborg Wait",
+                action: #selector(menuContinueCyborgWait),
+                keyEquivalent: cyborgKey.key
+            )
+            continueItem.keyEquivalentModifierMask = cyborgKey.modifiers
+            continueItem.target = self
+            menu.addItem(continueItem)
+        }
+
+        if appState.runner.isRunning || appState.runner.isWaitingForCyborg {
+            let abortItem = NSMenuItem(title: "Abort Running Macro", action: #selector(menuAbortMacro), keyEquivalent: ".")
+            abortItem.keyEquivalentModifierMask = [.command]
             abortItem.target = self
             menu.addItem(abortItem)
         }
@@ -290,6 +365,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     @objc private func menuOpenEditor() { showMainWindow() }
     @objc private func menuQuickLauncher() { appState.showQuickLauncher() }
     @objc private func menuToggleRecord() { appState.toggleQuickRecord() }
+    @objc private func menuContinueCyborgWait() { appState.runner.resumeCyborgWait() }
     @objc private func menuAbortMacro() { appState.runner.abort() }
     @objc private func menuRunLast() { appState.runLastRecordedMacro() }
     @objc private func menuRepeatLast() { appState.promptRepeatLastRecordedMacro() }

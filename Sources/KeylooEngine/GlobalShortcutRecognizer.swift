@@ -43,6 +43,12 @@ public final class GlobalShortcutRecognizer {
     /// When true, intercepts Return/Enter to advance a Cyborg Wait prompt.
     public var isWaitingForCyborgEnter: Bool = false
 
+    /// When true, a Cyborg Wait prompt is active and can be resumed via `cyborgContinueHotkey`.
+    public var isWaitingForCyborg: Bool = false
+
+    /// Dedicated global shortcut that resumes an active Cyborg Wait even when plain Return is disabled.
+    public var cyborgContinueHotkey: Keystroke = Keystroke(key: .return, modifiers: [.control, .option])
+
     public var onMacroTriggered: ((Macro) -> Void)?
     public var onDoubleEscapeAbort: (() -> Void)?
     public var onCyborgEnterPressed: (() -> Void)?
@@ -79,12 +85,24 @@ public final class GlobalShortcutRecognizer {
             lastEscapeTime = nil
         }
 
-        // 2. Cyborg Wait Enter continuation
-        if isWaitingForCyborgEnter,
-           (keystroke.key == .return || keystroke.key == .keypadEnter),
-           keystroke.modifiers.hotkeyComparable.isEmpty {
-            onCyborgEnterPressed?()
-            return true
+        // 2. Cyborg Wait continuation (plain Return when enabled, or dedicated Continue shortcut)
+        if isWaitingForCyborg || isWaitingForCyborgEnter {
+            if isWaitingForCyborgEnter,
+               (keystroke.key == .return || keystroke.key == .keypadEnter),
+               keystroke.modifiers.hotkeyComparable.isEmpty {
+                onCyborgEnterPressed?()
+                return true
+            }
+            if isWaitingForCyborg {
+                let matchesContinueHotkey = keystroke.matches(cyborgContinueHotkey)
+                    || (cyborgContinueHotkey.key == .return
+                        && keystroke.key == .keypadEnter
+                        && keystroke.modifiers.hotkeyComparable == cyborgContinueHotkey.modifiers.hotkeyComparable)
+                if matchesContinueHotkey {
+                    onCyborgEnterPressed?()
+                    return true
+                }
+            }
         }
 
         guard !suppressMacroTriggers else { return false }

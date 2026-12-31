@@ -64,7 +64,8 @@ public final class PreferencesStore: ObservableObject {
             ("Quick Launcher", preferences.quickLauncherHotkey),
             ("Quick Record", preferences.quickRecordHotkey),
             ("Run Last Recorded", preferences.runLastRecordedHotkey),
-            ("Repeat Last Recorded", preferences.repeatLastRecordedHotkey)
+            ("Repeat Last Recorded", preferences.repeatLastRecordedHotkey),
+            ("Continue Cyborg Wait", preferences.cyborgContinueHotkey)
         ]
     }
 }

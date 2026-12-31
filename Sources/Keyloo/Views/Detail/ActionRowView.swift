@@ -1,3 +1,4 @@
+import AppKit
 import KeylooCore
 import KeylooEngine
 import SwiftUI
@@ -487,7 +488,20 @@ public struct ActionRowView: View, Equatable {
 
                 HStack(spacing: 8) {
                     Button("Compile") {
-                        compileResult = AppleScriptService.compile(script)
+                        let result = AppleScriptService.compile(script)
+                        compileResult = result
+                        if result.succeeded {
+                            AccessibilityAnnouncer.shared.announce(
+                                "AppleScript compiled successfully",
+                                priority: .medium
+                            )
+                        } else {
+                            let message = result.errorMessage ?? "Compile error"
+                            AccessibilityAnnouncer.shared.announce(
+                                "AppleScript compile error: \(message)",
+                                priority: .high
+                            )
+                        }
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)

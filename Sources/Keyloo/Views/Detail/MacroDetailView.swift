@@ -1,3 +1,4 @@
+import AppKit
 import KeylooCore
 import KeylooEngine
 import SwiftUI
@@ -47,6 +48,15 @@ public struct MacroDetailView: View {
                 footerBar(macro: macro)
             }
             .background(Color(NSColor.windowBackgroundColor))
+            .onChange(of: conflicts) { newConflicts in
+                guard !newConflicts.isEmpty else { return }
+                let hasSevere = newConflicts.contains(where: \.isSevere)
+                let summary = newConflicts.map(\.message).joined(separator: " ")
+                AccessibilityAnnouncer.shared.announce(
+                    "Hotkey conflict: \(summary)",
+                    priority: hasSevere ? .high : .medium
+                )
+            }
         } else {
             Text("Macro not found")
                 .foregroundColor(.secondary)

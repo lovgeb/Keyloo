@@ -296,6 +296,52 @@ final class HotkeyAndScopeTests: XCTestCase {
         XCTAssertTrue(cyborgEnterFired)
     }
 
+    func testCyborgWaitIgnoresPlainReturnWhenDisabledAndTriggersDedicatedShortcut() {
+        let recognizer = GlobalShortcutRecognizer(activeAppBundleIDProvider: { nil })
+        var cyborgContinueCount = 0
+        recognizer.onCyborgEnterPressed = { cyborgContinueCount += 1 }
+
+        // When not waiting for Cyborg Wait, neither plain Return nor dedicated shortcut fires
+        XCTAssertFalse(recognizer.handleKeystroke(Keystroke(key: .return)))
+        XCTAssertFalse(recognizer.handleKeystroke(Keystroke(key: .return, modifiers: [.control, .option])))
+        XCTAssertEqual(cyborgContinueCount, 0)
+
+        // When Cyborg Wait is active with cyborgContinueOnEnter == false:
+        // plain Return and Keypad Enter must pass through to the target app
+        recognizer.isWaitingForCyborg = true
+        recognizer.isWaitingForCyborgEnter = false
+        XCTAssertFalse(recognizer.handleKeystroke(Keystroke(key: .return)))
+        XCTAssertFalse(recognizer.handleKeystroke(Keystroke(key: .keypadEnter)))
+        XCTAssertEqual(cyborgContinueCount, 0)
+
+        // Default dedicated shortcut (⌃⌥Return) triggers continuation and consumes keystroke
+        XCTAssertTrue(recognizer.handleKeystroke(Keystroke(key: .return, modifiers: [.control, .option])))
+        XCTAssertEqual(cyborgContinueCount, 1)
+
+        // Keypad Enter with matching modifiers also triggers when configured key is .return
+        XCTAssertTrue(recognizer.handleKeystroke(Keystroke(key: .keypadEnter, modifiers: [.control, .option])))
+        XCTAssertEqual(cyborgContinueCount, 2)
+
+        // Custom configured Continue shortcut works and old default no longer triggers
+        let customShortcut = Keystroke(key: .space, modifiers: [.control, .option, .shift])
+        recognizer.cyborgContinueHotkey = customShortcut
+        XCTAssertFalse(recognizer.handleKeystroke(Keystroke(key: .return, modifiers: [.control, .option])))
+        XCTAssertEqual(cyborgContinueCount, 2)
+        XCTAssertTrue(recognizer.handleKeystroke(customShortcut))
+        XCTAssertEqual(cyborgContinueCount, 3)
+
+        // HotkeyValidator flags conflicts against Continue Cyborg Wait reserved global action
+        let reserved = [(name: "Continue Cyborg Wait", keystroke: customShortcut)]
+        let conflicts = HotkeyValidator.validate(
+            customShortcut,
+            scope: .global,
+            forMacroID: nil,
+            against: [],
+            globalActions: reserved
+        )
+        XCTAssertEqual(conflicts, [.reservedGlobalAction(actionName: "Continue Cyborg Wait")])
+    }
+
     func testNonMatchingKeystrokeDispatchLatencyAcross500Macros() {
         let modifierCombos: [ModifierFlags] = [
             [.control],
