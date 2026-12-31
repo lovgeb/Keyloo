@@ -7,10 +7,6 @@
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
-			<key>CFBundleTypeExtensions</key>
-			<array>
-				<string>keyloo</string>
-			</array>
 			<key>CFBundleTypeName</key>
 			<string>Keyloo Macro Bundle</string>
 			<key>CFBundleTypeRole</key>

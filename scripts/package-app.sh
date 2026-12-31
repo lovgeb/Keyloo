@@ -11,6 +11,8 @@ CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
 ICON_PATH="$BUILD_DIR/AppIcon.icns"
+ENTITLEMENTS_PATH="Resources/Keyloo.entitlements"
+CODESIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
 
 echo "==> Generating AppIcon.icns"
 swift scripts/generate-icon.swift "$ICON_PATH"
@@ -32,13 +34,46 @@ cp "Resources/Info.plist" "$CONTENTS_DIR/Info.plist"
 cp "$ICON_PATH" "$RESOURCES_DIR/AppIcon.icns"
 printf 'APPL????' > "$CONTENTS_DIR/PkgInfo"
 
-echo "==> Validating Info.plist"
+if [[ -n "${RELEASE_VERSION:-}" ]]; then
+  VERSION_CLEAN="${RELEASE_VERSION#v}"
+  if [[ ! "$VERSION_CLEAN" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+    echo "Error: invalid RELEASE_VERSION: $RELEASE_VERSION" >&2
+    exit 1
+  fi
+  echo "==> Stamping CFBundleShortVersionString=$VERSION_CLEAN"
+  plutil -replace CFBundleShortVersionString -string "$VERSION_CLEAN" "$CONTENTS_DIR/Info.plist"
+fi
+
+if [[ -n "${RELEASE_BUILD:-}" ]]; then
+  if [[ ! "$RELEASE_BUILD" =~ ^[0-9A-Za-z._-]+$ ]]; then
+    echo "Error: invalid RELEASE_BUILD: $RELEASE_BUILD" >&2
+    exit 1
+  fi
+  echo "==> Stamping CFBundleVersion=$RELEASE_BUILD"
+  plutil -replace CFBundleVersion -string "$RELEASE_BUILD" "$CONTENTS_DIR/Info.plist"
+fi
+
+echo "==> Validating Info.plist and entitlements"
 plutil -lint "$CONTENTS_DIR/Info.plist"
+plutil -lint "$ENTITLEMENTS_PATH"
 
-echo "==> Ad-hoc code signing $APP_DIR"
-codesign --force --deep --sign - "$APP_DIR"
+echo "==> Signing $APP_DIR with Hardened Runtime (identity: $CODESIGN_IDENTITY)"
+codesign_args=(
+  --force
+  --options runtime
+  --entitlements "$ENTITLEMENTS_PATH"
+  --sign "$CODESIGN_IDENTITY"
+)
+if [[ "$CODESIGN_IDENTITY" != "-" ]]; then
+  codesign_args+=(--timestamp)
+fi
+codesign "${codesign_args[@]}" "$APP_DIR"
 
-echo "==> Verifying signature"
+echo "==> Verifying signature and Hardened Runtime"
 codesign --verify --deep --strict "$APP_DIR"
+if ! codesign -dvv "$APP_DIR" 2>&1 | grep -Eq 'flags=.*runtime'; then
+  echo "Error: Hardened Runtime flag missing from signed bundle $APP_DIR" >&2
+  exit 1
+fi
 
 echo "==> Packaged successfully: $ROOT_DIR/$APP_DIR"

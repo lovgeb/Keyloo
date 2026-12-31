@@ -22,18 +22,49 @@ A fast, native macOS macro & keyboard-shortcut automation app built in SwiftUI a
 Requires macOS 13+ and Xcode / Swift 5.9+.
 
 ```bash
+# Install local pre-commit and pre-push git hooks (zero external dependencies)
+make install-hooks
+
+# Lint shell scripts and plist files
+make lint
+
+# Strict shell syntax + ShellCheck analysis (install via: brew install shellcheck)
+make lint-shell
+
 # Build debug
 make build
 
 # Run unit & integration tests
 make test
 
-# Build Release, generate AppIcon.icns, package & ad-hoc sign .build/Keyloo.app
+# Build Release, generate AppIcon.icns, package & sign .build/Keyloo.app (Hardened Runtime)
 make bundle
+
+# Run all required local checks sequentially (lint, build, test, bundle)
+make check
+
+# Build a versioned release zip archive and SHA256SUMS.txt under .build/release/
+RELEASE_VERSION=1.0.0 RELEASE_BUILD=1 make release-archive
 
 # Launch the packaged app
 make run
 ```
+
+## Releases & Verification
+
+Prebuilt macOS archives (`Keyloo-<version>-macos-<arch>.zip`) and `SHA256SUMS.txt` are published on [GitHub Releases](https://github.com/lovgeb/Keyloo/releases) when a semantic version tag (`v*.*.*`) is pushed.
+
+After downloading the release `.zip` and `SHA256SUMS.txt`, verify the archive integrity:
+
+```bash
+# Verify SHA-256 checksum
+shasum -a 256 -c SHA256SUMS.txt
+
+# Optionally verify GitHub build provenance attestation (requires GitHub CLI `gh`)
+gh attestation verify Keyloo-<version>-macos-<arch>.zip --owner lovgeb
+```
+
+> **Gatekeeper notice:** Release builds are ad-hoc signed with macOS Hardened Runtime enabled (not notarized with a paid Apple Developer ID certificate). On first launch, macOS Gatekeeper may display a warning; right-click `Keyloo.app` and select **Open**, or allow it under **System Settings → Privacy & Security**.
 
 ## Permissions
 
