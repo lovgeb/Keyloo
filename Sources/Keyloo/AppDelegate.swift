@@ -24,6 +24,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         return !appState.preferences.showMenuBarIcon
     }
 
+    public func applicationWillTerminate(_ notification: Notification) {
+        appState.flushPendingPersistence()
+    }
+
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !flag {
             showMainWindow()

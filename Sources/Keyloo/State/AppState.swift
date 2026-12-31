@@ -100,6 +100,7 @@ public final class AppState: ObservableObject {
     public let recorder = MacroRecorder()
     public let runner = MacroRunner()
     public let persistence: MacroStorePersistence
+    public let persistenceWriter: DebouncedMacroPersistence
     public let undoRedo = UndoRedoManager<[Macro]>(maxHistory: 50)
 
     public var onShowMainWindow: (() -> Void)?
@@ -115,10 +116,18 @@ public final class AppState: ObservableObject {
     private var toastTask: Task<Void, Never>?
     private let preferencesKey = "app.keyloo.preferences.v1"
 
-    public init(persistence: MacroStorePersistence = MacroStorePersistence()) {
+    public init(
+        persistence: MacroStorePersistence = MacroStorePersistence(),
+        persistenceDebounceInterval: TimeInterval = 0.3
+    ) {
         self.persistence = persistence
+        self.persistenceWriter = DebouncedMacroPersistence(
+            persistence: persistence,
+            debounceInterval: persistenceDebounceInterval
+        )
         loadPreferences()
         loadMacros()
+        setupPersistenceCallbacks()
         setupEngine()
         refreshShortcutsList()
     }
@@ -312,11 +321,33 @@ public final class AppState: ObservableObject {
 
     // MARK: - Persistence
 
+    private func setupPersistenceCallbacks() {
+        persistenceWriter.setOnSaveResult { [weak self] result in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    self?.handlePersistenceResult(result)
+                }
+            }
+        }
+    }
+
+    private func handlePersistenceResult(_ result: Result<Void, Error>) {
+        switch result {
+        case .success:
+            persistenceErrorMessage = nil
+        case .failure(let error):
+            let message = "Failed to save macros: \(error.localizedDescription)"
+            persistenceErrorMessage = message
+            showToast(message)
+        }
+    }
+
     private func loadMacros() {
         let result = persistence.loadWithRecovery()
         macros = result.macros
         selectedMacroID = macros.first?.id
         if result.hadCorruption {
+            persistenceWriter.cancelPendingSave()
             storeCorruptionMessage = result.loadErrorMessage ?? "The macro library file was corrupted."
             storeCorruptionBackupURL = result.quarantineBackupURL
             storeSkippedEntryCount = result.skippedEntryCount
@@ -328,17 +359,27 @@ public final class AppState: ObservableObject {
     }
 
     public func persistMacros() {
+        syncHotkeys()
         guard !isPersistenceBlocked else {
-            syncHotkeys()
             return
         }
-        do {
-            try persistence.save(macros)
-            persistenceErrorMessage = nil
-        } catch {
-            persistenceErrorMessage = "Failed to save macros: \(error.localizedDescription)"
-        }
+        persistenceWriter.scheduleSave(macros)
+    }
+
+    public func persistMacrosImmediately() {
         syncHotkeys()
+        guard !isPersistenceBlocked else {
+            return
+        }
+        persistenceWriter.saveImmediately(macros)
+    }
+
+    public func flushPendingPersistence() {
+        guard !isPersistenceBlocked else {
+            persistenceWriter.cancelPendingSave()
+            return
+        }
+        persistenceWriter.flush()
     }
 
     public func revealCorruptedBackupInFinder() {
@@ -358,7 +399,7 @@ public final class AppState: ObservableObject {
         storeCorruptionMessage = nil
         storeCorruptionBackupURL = nil
         storeSkippedEntryCount = 0
-        persistMacros()
+        persistMacrosImmediately()
         showToast("Resumed saving macro library")
     }
 
@@ -369,7 +410,7 @@ public final class AppState: ObservableObject {
         storeCorruptionMessage = nil
         storeCorruptionBackupURL = nil
         storeSkippedEntryCount = 0
-        persistMacros()
+        persistMacrosImmediately()
         showToast("Reset macro library to starter defaults")
     }
 
@@ -783,6 +824,7 @@ public final class AppState: ObservableObject {
             panel.allowedContentTypes = [utType]
         }
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        flushPendingPersistence()
         do {
             try persistence.exportBundle(MacroExportBundle(macros: list), to: url)
             showToast("Exported \(list.count) macro(s)")

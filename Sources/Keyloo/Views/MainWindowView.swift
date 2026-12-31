@@ -169,7 +169,7 @@ public struct MainWindowView: View {
                 .lineLimit(2)
             Spacer()
             Button("Retry Save") {
-                appState.persistMacros()
+                appState.persistMacrosImmediately()
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
