@@ -136,9 +136,7 @@ private struct QuickLauncherView: View {
             HStack(spacing: 14) {
                 if let app = appState.activeAppWhenLauncherOpened {
                     HStack(spacing: 4) {
-                        Image(nsImage: AppIconCache.shared.icon(forBundleID: app.bundleID))
-                            .resizable()
-                            .frame(width: 13, height: 13)
+                        AppIconView(bundleID: app.bundleID, size: 13)
                         Text("Active: \(app.name)")
                             .font(.system(size: 11))
                             .foregroundColor(.secondary)
@@ -204,9 +202,7 @@ private struct QuickLauncherView: View {
         HStack(spacing: 12) {
             ZStack {
                 if case .app(let bundleID, _) = item.macro.keyboardShortcutScope {
-                    Image(nsImage: AppIconCache.shared.icon(forBundleID: bundleID))
-                        .resizable()
-                        .frame(width: 24, height: 24)
+                    AppIconView(bundleID: bundleID, size: 24)
                 } else {
                     RoundedRectangle(cornerRadius: 6)
                         .fill(Color.keylooAccent.opacity(isSelected ? 0.30 : 0.14))

@@ -397,9 +397,7 @@ public struct MacroDetailView: View {
                 .font(.system(size: 11))
                 .foregroundColor(.accentColor)
         case .app(let bundleID, _):
-            Image(nsImage: AppIconCache.shared.icon(forBundleID: bundleID))
-                .resizable()
-                .frame(width: 14, height: 14)
+            AppIconView(bundleID: bundleID, size: 14)
         case .website:
             Image(systemName: "link")
                 .font(.system(size: 11))

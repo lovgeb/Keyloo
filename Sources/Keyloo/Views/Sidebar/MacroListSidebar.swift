@@ -123,9 +123,7 @@ private struct MacroSidebarRow: View {
         HStack(spacing: 10) {
             ZStack {
                 if let bundleID = iconBundleID {
-                    Image(nsImage: AppIconCache.shared.icon(forBundleID: bundleID))
-                        .resizable()
-                        .frame(width: 22, height: 22)
+                    AppIconView(bundleID: bundleID, size: 22)
                 } else {
                     RoundedRectangle(cornerRadius: 6)
                         .fill(
