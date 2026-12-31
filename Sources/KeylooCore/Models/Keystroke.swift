@@ -92,6 +92,36 @@ public struct Keystroke: Codable, Hashable, Sendable {
     }
 }
 
+/// Pure decision helper mapping a keyDown event during hotkey capture to a recorder action.
+public enum HotkeyCaptureAction: Equatable, Sendable {
+    /// Cancel capture and pass the event through to AppKit (e.g., Tab / Shift+Tab focus navigation).
+    case cancelAndPassThrough
+    /// Cancel capture and consume the event (e.g., unmodified Escape).
+    case cancel
+    /// Clear the bound hotkey, stop capture, and consume the event (e.g., unmodified Delete).
+    case clear
+    /// Record the captured keystroke, stop capture, and consume the event.
+    case record(Keystroke)
+    /// Ignore an unrecognized key code while remaining in capture mode.
+    case ignore
+
+    public static func evaluate(keyCode: UInt16, modifiers: ModifierFlags) -> HotkeyCaptureAction {
+        if keyCode == KeyCode.tab.virtualKeyCode && !modifiers.hasNonShiftModifier {
+            return .cancelAndPassThrough
+        }
+        if keyCode == KeyCode.escape.virtualKeyCode && modifiers.hotkeyComparable.isEmpty {
+            return .cancel
+        }
+        if keyCode == KeyCode.delete.virtualKeyCode && modifiers.hotkeyComparable.isEmpty {
+            return .clear
+        }
+        if let key = KeyCode(keyCode: keyCode) {
+            return .record(Keystroke(key: key, modifiers: modifiers))
+        }
+        return .ignore
+    }
+}
+
 public enum ShortcutScope: Codable, Hashable, Sendable {
     case global
     case app(bundleID: String, appName: String)
