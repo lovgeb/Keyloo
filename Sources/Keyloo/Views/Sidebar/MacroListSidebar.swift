@@ -1,26 +1,36 @@
 import KeylooCore
+import KeylooEngine
 import SwiftUI
 
+@MainActor
 public struct MacroListSidebar: View {
-    @ObservedObject var appState: AppState
+    private let appState: AppState
+    @ObservedObject private var libraryStore: MacroLibraryStore
+    @ObservedObject private var selectionStore: MacroSelectionStore
+    @ObservedObject private var searchStore: MacroSearchStore
 
     public init(appState: AppState) {
         self.appState = appState
+        self._libraryStore = ObservedObject(wrappedValue: appState.libraryStore)
+        self._selectionStore = ObservedObject(wrappedValue: appState.selectionStore)
+        self._searchStore = ObservedObject(wrappedValue: appState.searchStore)
     }
 
     public var body: some View {
+        let filteredMacros = searchStore.filteredMacros(from: libraryStore.macros)
+
         VStack(spacing: 0) {
             // Search bar
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 12))
                     .foregroundColor(.secondary)
-                TextField("Search name or hotkey", text: $appState.searchQuery)
+                TextField("Search name or hotkey", text: $searchStore.searchQuery)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
-                if !appState.searchQuery.isEmpty {
+                if !searchStore.searchQuery.isEmpty {
                     Button {
-                        appState.searchQuery = ""
+                        searchStore.searchQuery = ""
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 11))
@@ -37,9 +47,9 @@ public struct MacroListSidebar: View {
             .padding(.top, 10)
             .padding(.bottom, 8)
 
-            List(selection: $appState.selectedMacroID) {
-                ForEach(appState.filteredMacros) { macro in
-                    MacroSidebarRow(macro: macro, isSelected: appState.selectedMacroID == macro.id)
+            List(selection: $selectionStore.selectedMacroID) {
+                ForEach(filteredMacros) { macro in
+                    MacroSidebarRow(macro: macro, isSelected: selectionStore.selectedMacroID == macro.id)
                         .tag(macro.id)
                         .contextMenu {
                             Button("Run Macro") {
@@ -65,7 +75,7 @@ public struct MacroListSidebar: View {
                         }
                 }
                 .onMove { source, destination in
-                    if appState.searchQuery.isEmpty {
+                    if searchStore.searchQuery.isEmpty {
                         appState.moveMacros(from: source, to: destination)
                     }
                 }
@@ -86,24 +96,44 @@ public struct MacroListSidebar: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
 
-                Button {
+                SidebarRecordButton(recorder: appState.recorder) {
                     appState.toggleQuickRecord()
-                } label: {
-                    Label(
-                        appState.recorder.isRecording ? "Stop" : "Record",
-                        systemImage: appState.recorder.isRecording ? "stop.fill" : "circle.fill"
-                    )
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundColor(.white)
-                    .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(appState.recorder.isRecording ? .red : Color(red: 0.86, green: 0.27, blue: 0.29))
-                .controlSize(.small)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .background(Color(NSColor.controlBackgroundColor).opacity(0.6))
+        }
+    }
+}
+
+@MainActor
+private struct SidebarRecordButton: View {
+    let recorder: MacroRecorder
+    let action: () -> Void
+    @State private var isRecording: Bool
+
+    init(recorder: MacroRecorder, action: @escaping () -> Void) {
+        self.recorder = recorder
+        self.action = action
+        self._isRecording = State(initialValue: recorder.isRecording)
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Label(
+                isRecording ? "Stop" : "Record",
+                systemImage: isRecording ? "stop.fill" : "circle.fill"
+            )
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundColor(.white)
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(isRecording ? .red : Color(red: 0.86, green: 0.27, blue: 0.29))
+        .controlSize(.small)
+        .onReceive(recorder.$isRecording.removeDuplicates()) { recording in
+            isRecording = recording
         }
     }
 }

@@ -1,0 +1,158 @@
+import Combine
+import Foundation
+import KeylooCore
+
+/// Domain store for macro library data, persistence/recovery status, import plans, and available shortcuts.
+@MainActor
+public final class MacroLibraryStore: ObservableObject {
+    @Published public var macros: [Macro] = []
+    @Published public var lastRecordedMacroID: UUID?
+    @Published public var availableShortcuts: [String] = []
+
+    @Published public var pendingImportPlan: MacroImportPlan?
+    @Published public var pendingImportSourceName: String?
+
+    @Published public var storeCorruptionMessage: String?
+    @Published public var storeCorruptionBackupURL: URL?
+    @Published public var storeSkippedEntryCount: Int = 0
+    @Published public var persistenceErrorMessage: String?
+
+    public var isPersistenceBlocked: Bool {
+        storeCorruptionMessage != nil
+    }
+
+    public init() {}
+}
+
+/// Domain store for the active macro selection and repeat-sheet presentation state.
+@MainActor
+public final class MacroSelectionStore: ObservableObject {
+    @Published public var selectedMacroID: UUID?
+    @Published public var isRepeatSheetVisible: Bool = false
+    @Published public var repeatTargetMacroID: UUID?
+
+    public init() {}
+}
+
+/// Domain store for the sidebar search query so typing only invalidates the sidebar.
+@MainActor
+public final class MacroSearchStore: ObservableObject {
+    @Published public var searchQuery: String = ""
+
+    public init() {}
+
+    public func filteredMacros(from macros: [Macro]) -> [Macro] {
+        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        if q.isEmpty { return macros }
+        return macros.filter { macro in
+            macro.name.localizedCaseInsensitiveContains(q)
+                || (macro.keyboardShortcut?.displayString.localizedCaseInsensitiveContains(q) ?? false)
+                || macro.keyboardShortcutScope.displayName.localizedCaseInsensitiveContains(q)
+        }
+    }
+}
+
+/// Domain store for user preferences and derived global hotkey definitions.
+@MainActor
+public final class PreferencesStore: ObservableObject {
+    @Published public var preferences: KeylooPreferences = KeylooPreferences()
+
+    public init() {}
+
+    public var globalActionDefinitions: [(name: String, keystroke: Keystroke)] {
+        [
+            ("Quick Launcher", preferences.quickLauncherHotkey),
+            ("Quick Record", preferences.quickRecordHotkey),
+            ("Run Last Recorded", preferences.runLastRecordedHotkey),
+            ("Repeat Last Recorded", preferences.repeatLastRecordedHotkey)
+        ]
+    }
+}
+
+/// Domain store for transient status toasts and modal alerts.
+@MainActor
+public final class FeedbackStore: ObservableObject {
+    @Published public var statusMessage: String?
+    @Published public var alertTitle: String?
+    @Published public var alertMessage: String?
+
+    public init() {}
+}
+
+/// Domain store for Quick Launcher visibility and active app/website context.
+@MainActor
+public final class LauncherStore: ObservableObject {
+    @Published public var isQuickLauncherVisible: Bool = false
+    @Published public var activeAppWhenLauncherOpened: AppReference?
+    @Published public var activeWebsiteWhenLauncherOpened: String?
+
+    public init() {}
+}
+
+/// Caches `HotkeyValidator.validate` results keyed by macro shortcut metadata and global hotkeys
+/// so unrelated macro/action edits, run logs, or non-hotkey preference changes do not recompute conflicts.
+@MainActor
+public final class HotkeyConflictCache {
+    private struct MacroShortcutEntry: Equatable {
+        let id: UUID
+        let name: String
+        let keyboardShortcut: Keystroke?
+        let keyboardShortcutScope: ShortcutScope
+    }
+
+    private struct Signature: Equatable {
+        let macroEntries: [MacroShortcutEntry]
+        let globalHotkeys: [Keystroke]
+    }
+
+    private var cachedSignature: Signature?
+    private var conflictsByMacroID: [UUID: [HotkeyConflict]] = [:]
+
+    public init() {}
+
+    public func conflicts(
+        for macro: Macro,
+        in macros: [Macro],
+        globalActions: [(name: String, keystroke: Keystroke)]
+    ) -> [HotkeyConflict] {
+        guard let shortcut = macro.keyboardShortcut else {
+            return []
+        }
+
+        let signature = Signature(
+            macroEntries: macros.map {
+                MacroShortcutEntry(
+                    id: $0.id,
+                    name: $0.name,
+                    keyboardShortcut: $0.keyboardShortcut,
+                    keyboardShortcutScope: $0.keyboardShortcutScope
+                )
+            },
+            globalHotkeys: globalActions.map(\.keystroke)
+        )
+
+        if signature != cachedSignature {
+            cachedSignature = signature
+            conflictsByMacroID.removeAll(keepingCapacity: true)
+        }
+
+        if let cached = conflictsByMacroID[macro.id] {
+            return cached
+        }
+
+        let computed = HotkeyValidator.validate(
+            shortcut,
+            scope: macro.keyboardShortcutScope,
+            forMacroID: macro.id,
+            against: macros,
+            globalActions: globalActions
+        )
+        conflictsByMacroID[macro.id] = computed
+        return computed
+    }
+
+    public func invalidate() {
+        cachedSignature = nil
+        conflictsByMacroID.removeAll(keepingCapacity: false)
+    }
+}

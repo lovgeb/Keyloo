@@ -1,8 +1,17 @@
 import AppKit
+import KeylooEngine
 import SwiftUI
 
 public final class FloatingHUDPanel: NSPanel {
+    private let appState: AppState
+    private let hostingController: NSHostingController<AnyView>
+    private var isContentMounted: Bool = false
+
     public init(appState: AppState) {
+        self.appState = appState
+        self.hostingController = NSHostingController(
+            rootView: AnyView(EmptyView().frame(width: 340, height: 84))
+        )
         super.init(
             contentRect: NSRect(x: 0, y: 0, width: 340, height: 84),
             styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
@@ -17,8 +26,34 @@ public final class FloatingHUDPanel: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         hidesOnDeactivate = false
 
-        let hosting = NSHostingController(rootView: FloatingHUDView(appState: appState))
-        contentViewController = hosting
+        contentViewController = hostingController
+    }
+
+    public func showPanel() {
+        if !isContentMounted {
+            let appState = self.appState
+            hostingController.rootView = AnyView(
+                FloatingHUDView(
+                    recorder: appState.recorder,
+                    runner: appState.runner,
+                    onStopRecording: { [weak appState] in
+                        appState?.stopRecording()
+                    }
+                )
+            )
+            isContentMounted = true
+        }
+        hostingController.view.layoutSubtreeIfNeeded()
+        positionNearTopCenter()
+        orderFrontRegardless()
+    }
+
+    public func hidePanel() {
+        orderOut(nil)
+        if isContentMounted {
+            hostingController.rootView = AnyView(EmptyView().frame(width: 340, height: 84))
+            isContentMounted = false
+        }
     }
 
     public func positionNearTopCenter() {
@@ -30,16 +65,19 @@ public final class FloatingHUDPanel: NSPanel {
     }
 }
 
+@MainActor
 private struct FloatingHUDView: View {
-    @ObservedObject var appState: AppState
+    @ObservedObject var recorder: MacroRecorder
+    @ObservedObject var runner: MacroRunner
+    let onStopRecording: @MainActor () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if appState.recorder.isRecording {
+            if recorder.isRecording {
                 recordingContent
-            } else if appState.runner.isWaitingForCyborg {
+            } else if runner.isWaitingForCyborg {
                 cyborgWaitContent
-            } else if appState.runner.isRunning {
+            } else if runner.isRunning {
                 runningContent
             }
         }
@@ -64,13 +102,13 @@ private struct FloatingHUDView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Recording Macro")
                     .font(.system(size: 13, weight: .semibold))
-                Text("\(appState.recorder.liveActionCount) step(s) captured")
+                Text("\(recorder.liveActionCount) step(s) captured")
                     .font(.system(size: 11))
                     .foregroundColor(.secondary)
             }
             Spacer()
             Button("Stop") {
-                appState.stopRecording()
+                onStopRecording()
             }
             .buttonStyle(.borderedProminent)
             .tint(.red)
@@ -83,19 +121,19 @@ private struct FloatingHUDView: View {
             ProgressView()
                 .controlSize(.small)
             VStack(alignment: .leading, spacing: 2) {
-                Text(appState.runner.runningMacroName)
+                Text(runner.runningMacroName)
                     .font(.system(size: 13, weight: .semibold))
                     .lineLimit(1)
-                let iterText = appState.runner.totalIterations > 1
-                    ? " · Run \(appState.runner.currentIteration)/\(appState.runner.totalIterations)"
+                let iterText = runner.totalIterations > 1
+                    ? " · Run \(runner.currentIteration)/\(runner.totalIterations)"
                     : ""
-                Text("Step \(appState.runner.currentStepIndex) of \(max(1, appState.runner.totalSteps))\(iterText)")
+                Text("Step \(runner.currentStepIndex) of \(max(1, runner.totalSteps))\(iterText)")
                     .font(.system(size: 11))
                     .foregroundColor(.secondary)
             }
             Spacer()
             Button("Abort") {
-                appState.runner.abort()
+                runner.abort()
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
@@ -107,22 +145,22 @@ private struct FloatingHUDView: View {
             HStack(spacing: 8) {
                 Image(systemName: "hand.raised.fill")
                     .foregroundColor(Color.keylooAccent)
-                Text(appState.runner.cyborgPrompt.isEmpty ? "Paused for your input" : appState.runner.cyborgPrompt)
+                Text(runner.cyborgPrompt.isEmpty ? "Paused for your input" : runner.cyborgPrompt)
                     .font(.system(size: 12, weight: .semibold))
                     .lineLimit(3)
             }
             HStack {
-                Text(appState.runner.cyborgContinueOnEnter ? "Press Return to continue" : "Click Continue when ready")
+                Text(runner.cyborgContinueOnEnter ? "Press Return to continue" : "Click Continue when ready")
                     .font(.system(size: 10))
                     .foregroundColor(.secondary)
                 Spacer()
                 Button("Abort") {
-                    appState.runner.abort()
+                    runner.abort()
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 Button("Continue") {
-                    appState.runner.resumeCyborgWait()
+                    runner.resumeCyborgWait()
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)

@@ -4,10 +4,14 @@ import SwiftUI
 
 public final class QuickLauncherPanel: NSPanel {
     private let appState: AppState
-    private var localKeyMonitor: Any?
+    private let hostingController: NSHostingController<AnyView>
+    private var isContentMounted: Bool = false
 
     public init(appState: AppState) {
         self.appState = appState
+        self.hostingController = NSHostingController(
+            rootView: AnyView(EmptyView().frame(width: 580, height: 380))
+        )
         super.init(
             contentRect: NSRect(x: 0, y: 0, width: 580, height: 380),
             styleMask: [.titled, .fullSizeContentView],
@@ -27,14 +31,23 @@ public final class QuickLauncherPanel: NSPanel {
         isMovableByWindowBackground = true
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
 
-        let hosting = NSHostingController(rootView: QuickLauncherView(appState: appState))
-        contentViewController = hosting
+        contentViewController = hostingController
     }
 
     public override var canBecomeKey: Bool { true }
     public override var canBecomeMain: Bool { false }
 
     public func positionAndFocus() {
+        if !isContentMounted {
+            hostingController.rootView = AnyView(
+                QuickLauncherView(
+                    appState: appState,
+                    libraryStore: appState.libraryStore,
+                    launcherStore: appState.launcherStore
+                )
+            )
+            isContentMounted = true
+        }
         if let screen = NSScreen.main {
             let visible = screen.visibleFrame
             let x = visible.midX - frame.width / 2
@@ -45,6 +58,14 @@ public final class QuickLauncherPanel: NSPanel {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    public func hidePanel() {
+        orderOut(nil)
+        if isContentMounted {
+            hostingController.rootView = AnyView(EmptyView().frame(width: 580, height: 380))
+            isContentMounted = false
+        }
+    }
+
     public override func resignKey() {
         super.resignKey()
         if appState.isQuickLauncherVisible {
@@ -53,8 +74,11 @@ public final class QuickLauncherPanel: NSPanel {
     }
 }
 
+@MainActor
 private struct QuickLauncherView: View {
-    @ObservedObject var appState: AppState
+    let appState: AppState
+    @ObservedObject var libraryStore: MacroLibraryStore
+    @ObservedObject var launcherStore: LauncherStore
     @State private var query: String = ""
     @State private var selectedIndex: Int = 0
     @State private var cachedResults: [QuickLauncherResult] = []
@@ -134,7 +158,7 @@ private struct QuickLauncherView: View {
             Divider()
 
             HStack(spacing: 14) {
-                if let app = appState.activeAppWhenLauncherOpened {
+                if let app = launcherStore.activeAppWhenLauncherOpened {
                     HStack(spacing: 4) {
                         AppIconView(bundleID: app.bundleID, size: 13)
                         Text("Active: \(app.name)")
@@ -166,13 +190,13 @@ private struct QuickLauncherView: View {
             isSearchFocused = true
             refreshResults(query: "")
         }
-        .onChange(of: appState.macros) { _ in
+        .onChange(of: libraryStore.macros) { _ in
             refreshResults()
         }
-        .onChange(of: appState.activeAppWhenLauncherOpened) { _ in
+        .onChange(of: launcherStore.activeAppWhenLauncherOpened) { _ in
             refreshResults()
         }
-        .onChange(of: appState.activeWebsiteWhenLauncherOpened) { _ in
+        .onChange(of: launcherStore.activeWebsiteWhenLauncherOpened) { _ in
             refreshResults()
         }
         .background(
@@ -254,12 +278,13 @@ private struct QuickLauncherView: View {
     }
 
     private func refreshResults(query: String? = nil) {
+        guard launcherStore.isQuickLauncherVisible else { return }
         let activeQuery = query ?? self.query
         let updated = QuickLauncherMatcher.match(
             query: activeQuery,
-            in: appState.macros,
-            activeAppBundleID: appState.activeAppWhenLauncherOpened?.bundleID,
-            activeWebsiteHost: appState.activeWebsiteWhenLauncherOpened
+            in: libraryStore.macros,
+            activeAppBundleID: launcherStore.activeAppWhenLauncherOpened?.bundleID,
+            activeWebsiteHost: launcherStore.activeWebsiteWhenLauncherOpened
         )
         cachedResults = updated
         selectedIndex = QuickLauncherMatcher.clampedSelectionIndex(selectedIndex, resultCount: updated.count)
