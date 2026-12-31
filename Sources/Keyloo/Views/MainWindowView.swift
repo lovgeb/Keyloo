@@ -1,14 +1,14 @@
 import Combine
 import KeylooCore
+import KeylooEngine
 import SwiftUI
 
+@MainActor
 public struct MainWindowView: View {
-    @ObservedObject var appState: AppState
-    @ObservedObject var permissions: KeylooEnginePermissionsProxy
+    private let appState: AppState
 
     public init(appState: AppState) {
         self.appState = appState
-        self.permissions = KeylooEnginePermissionsProxy(appState: appState)
     }
 
     public var body: some View {
@@ -18,25 +18,196 @@ public struct MainWindowView: View {
                     .navigationSplitViewColumnWidth(min: 258, ideal: 296, max: 360)
             } detail: {
                 VStack(spacing: 0) {
-                    if !permissions.isTrusted {
-                        permissionBanner
-                    }
-                    if appState.isPersistenceBlocked {
-                        storeCorruptionBanner
-                    }
-                    if let saveError = appState.persistenceErrorMessage {
-                        persistenceErrorBanner(message: saveError)
-                    }
-                    if let selectedID = appState.selectedMacroID,
-                       appState.macros.contains(where: { $0.id == selectedID }) {
-                        MacroDetailView(appState: appState, macroID: selectedID)
-                    } else {
-                        emptyDetailState
-                    }
+                    PermissionBannerContainer(permissions: appState.permissions)
+                    StoreStatusBannersContainer(appState: appState, libraryStore: appState.libraryStore)
+                    DetailContentContainer(
+                        appState: appState,
+                        selectionStore: appState.selectionStore,
+                        libraryStore: appState.libraryStore
+                    )
                 }
             }
 
-            if let toast = appState.statusMessage {
+            ToastOverlayView(feedbackStore: appState.feedbackStore)
+        }
+        .background {
+            RepeatSheetPresenter(appState: appState, selectionStore: appState.selectionStore)
+            ImportSheetPresenter(appState: appState, libraryStore: appState.libraryStore)
+            AlertPresenter(feedbackStore: appState.feedbackStore)
+        }
+    }
+}
+
+@MainActor
+private struct PermissionBannerContainer: View {
+    @ObservedObject var permissions: PermissionsManager
+
+    var body: some View {
+        if !permissions.isAccessibilityTrusted {
+            HStack(spacing: 12) {
+                Image(systemName: "lock.shield.fill")
+                    .font(.system(size: 16))
+                    .foregroundColor(Color.keylooAccent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Accessibility permission is needed for recording & global hotkeys")
+                        .font(.system(size: 12, weight: .semibold))
+                    Text("You can still create, edit, import, export, and run AppleScript/URL macros.")
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
+                }
+                Spacer()
+                Button("Grant Access") {
+                    permissions.requestAccessibilityPrompt()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                Button("Open Settings") {
+                    permissions.openAccessibilitySettings()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(Color.keylooAccent.opacity(0.10))
+            .overlay(Divider(), alignment: .bottom)
+        }
+    }
+}
+
+@MainActor
+private struct StoreStatusBannersContainer: View {
+    let appState: AppState
+    @ObservedObject var libraryStore: MacroLibraryStore
+
+    var body: some View {
+        if libraryStore.isPersistenceBlocked {
+            HStack(spacing: 12) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 16))
+                    .foregroundColor(.orange)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Macro library could not be loaded cleanly — automatic saving is paused")
+                        .font(.system(size: 12, weight: .semibold))
+                    let skippedText = libraryStore.storeSkippedEntryCount > 0
+                        ? " Skipped \(libraryStore.storeSkippedEntryCount) unreadable macro(s)."
+                        : ""
+                    let backupText = libraryStore.storeCorruptionBackupURL != nil
+                        ? " A backup copy was saved."
+                        : ""
+                    Text("Your original macros.json file is protected from being overwritten.\(skippedText)\(backupText)")
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
+                }
+                Spacer()
+                if libraryStore.storeCorruptionBackupURL != nil {
+                    Button("Reveal Backup") {
+                        appState.revealCorruptedBackupInFinder()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                Button("Retry Load") {
+                    appState.retryLoadMacros()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                Button("Resume Saving") {
+                    appState.acceptRecoveryAndResumeSaving()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                Button("Reset Defaults") {
+                    appState.resetStoreToStarterDefaults()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(Color.orange.opacity(0.12))
+            .overlay(Divider(), alignment: .bottom)
+        }
+
+        if let saveError = libraryStore.persistenceErrorMessage {
+            HStack(spacing: 12) {
+                Image(systemName: "externaldrive.badge.exclamationmark")
+                    .font(.system(size: 16))
+                    .foregroundColor(.red)
+                Text(saveError)
+                    .font(.system(size: 12, weight: .medium))
+                    .lineLimit(2)
+                Spacer()
+                Button("Retry Save") {
+                    appState.persistMacrosImmediately()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                Button("Dismiss") {
+                    libraryStore.persistenceErrorMessage = nil
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(Color.red.opacity(0.10))
+            .overlay(Divider(), alignment: .bottom)
+        }
+    }
+}
+
+@MainActor
+private struct DetailContentContainer: View {
+    let appState: AppState
+    @ObservedObject var selectionStore: MacroSelectionStore
+    @ObservedObject var libraryStore: MacroLibraryStore
+
+    var body: some View {
+        if let selectedID = selectionStore.selectedMacroID,
+           libraryStore.macros.contains(where: { $0.id == selectedID }) {
+            MacroDetailView(appState: appState, macroID: selectedID)
+        } else {
+            VStack(spacing: 16) {
+                Image(systemName: "command.square.fill")
+                    .font(.system(size: 48))
+                    .foregroundColor(Color.keylooAccent.opacity(0.85))
+                Text("Create or record a macro")
+                    .font(.title2.weight(.semibold))
+                Text("Turn repetitive clicks, keystrokes, text snippets, menus, and scripts into instant global shortcuts.")
+                    .font(.body)
+                    .foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 380)
+                HStack(spacing: 12) {
+                    Button {
+                        appState.createMacro()
+                    } label: {
+                        Label("New Macro", systemImage: "plus")
+                    }
+                    .buttonStyle(.borderedProminent)
+
+                    Button {
+                        appState.toggleQuickRecord()
+                    } label: {
+                        Label("Record Macro", systemImage: "record.circle")
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(NSColor.windowBackgroundColor))
+        }
+    }
+}
+
+@MainActor
+private struct ToastOverlayView: View {
+    @ObservedObject var feedbackStore: FeedbackStore
+
+    var body: some View {
+        Group {
+            if let toast = feedbackStore.statusMessage {
                 Text(toast)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundColor(.white)
@@ -48,174 +219,75 @@ public struct MainWindowView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: appState.statusMessage)
-        .sheet(isPresented: $appState.isRepeatSheetVisible) {
-            if let id = appState.repeatTargetMacroID,
-               let macro = appState.macros.first(where: { $0.id == id }) {
-                RepeatMacroSheet(appState: appState, macro: macro)
+        .animation(.easeInOut(duration: 0.2), value: feedbackStore.statusMessage)
+    }
+}
+
+@MainActor
+private struct RepeatSheetPresenter: View {
+    let appState: AppState
+    @ObservedObject var selectionStore: MacroSelectionStore
+
+    var body: some View {
+        Color.clear
+            .allowsHitTesting(false)
+            .sheet(isPresented: $selectionStore.isRepeatSheetVisible) {
+                if let id = selectionStore.repeatTargetMacroID,
+                   let macro = appState.macros.first(where: { $0.id == id }) {
+                    RepeatMacroSheet(appState: appState, macro: macro)
+                }
             }
-        }
-        .sheet(
-            isPresented: Binding(
-                get: { appState.pendingImportPlan != nil },
-                set: { if !$0 { appState.cancelPendingImport() } }
-            )
-        ) {
-            if let plan = appState.pendingImportPlan {
-                ImportConfirmationSheet(
-                    appState: appState,
-                    plan: plan,
-                    sourceName: appState.pendingImportSourceName ?? "Macro Bundle"
+    }
+}
+
+@MainActor
+private struct ImportSheetPresenter: View {
+    let appState: AppState
+    @ObservedObject var libraryStore: MacroLibraryStore
+
+    var body: some View {
+        Color.clear
+            .allowsHitTesting(false)
+            .sheet(
+                isPresented: Binding(
+                    get: { libraryStore.pendingImportPlan != nil },
+                    set: { if !$0 { appState.cancelPendingImport() } }
                 )
-            }
-        }
-        .alert(
-            appState.alertTitle ?? "Notice",
-            isPresented: Binding(
-                get: { appState.alertMessage != nil },
-                set: { if !$0 { appState.alertMessage = nil; appState.alertTitle = nil } }
-            )
-        ) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(appState.alertMessage ?? "")
-        }
-    }
-
-    private var permissionBanner: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "lock.shield.fill")
-                .font(.system(size: 16))
-                .foregroundColor(Color.keylooAccent)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Accessibility permission is needed for recording & global hotkeys")
-                    .font(.system(size: 12, weight: .semibold))
-                Text("You can still create, edit, import, export, and run AppleScript/URL macros.")
-                    .font(.system(size: 11))
-                    .foregroundColor(.secondary)
-            }
-            Spacer()
-            Button("Grant Access") {
-                appState.permissions.requestAccessibilityPrompt()
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
-            Button("Open Settings") {
-                appState.permissions.openAccessibilitySettings()
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(Color.keylooAccent.opacity(0.10))
-        .overlay(Divider(), alignment: .bottom)
-    }
-
-    private var storeCorruptionBanner: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 16))
-                .foregroundColor(.orange)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Macro library could not be loaded cleanly — automatic saving is paused")
-                    .font(.system(size: 12, weight: .semibold))
-                let skippedText = appState.storeSkippedEntryCount > 0
-                    ? " Skipped \(appState.storeSkippedEntryCount) unreadable macro(s)."
-                    : ""
-                let backupText = appState.storeCorruptionBackupURL != nil
-                    ? " A backup copy was saved."
-                    : ""
-                Text("Your original macros.json file is protected from being overwritten.\(skippedText)\(backupText)")
-                    .font(.system(size: 11))
-                    .foregroundColor(.secondary)
-            }
-            Spacer()
-            if appState.storeCorruptionBackupURL != nil {
-                Button("Reveal Backup") {
-                    appState.revealCorruptedBackupInFinder()
+            ) {
+                if let plan = libraryStore.pendingImportPlan {
+                    ImportConfirmationSheet(
+                        appState: appState,
+                        plan: plan,
+                        sourceName: libraryStore.pendingImportSourceName ?? "Macro Bundle"
+                    )
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
             }
-            Button("Retry Load") {
-                appState.retryLoadMacros()
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            Button("Resume Saving") {
-                appState.acceptRecoveryAndResumeSaving()
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
-            Button("Reset Defaults") {
-                appState.resetStoreToStarterDefaults()
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(Color.orange.opacity(0.12))
-        .overlay(Divider(), alignment: .bottom)
     }
+}
 
-    private func persistenceErrorBanner(message: String) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: "externaldrive.badge.exclamationmark")
-                .font(.system(size: 16))
-                .foregroundColor(.red)
-            Text(message)
-                .font(.system(size: 12, weight: .medium))
-                .lineLimit(2)
-            Spacer()
-            Button("Retry Save") {
-                appState.persistMacrosImmediately()
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
-            Button("Dismiss") {
-                appState.persistenceErrorMessage = nil
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(Color.red.opacity(0.10))
-        .overlay(Divider(), alignment: .bottom)
-    }
+@MainActor
+private struct AlertPresenter: View {
+    @ObservedObject var feedbackStore: FeedbackStore
 
-    private var emptyDetailState: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "command.square.fill")
-                .font(.system(size: 48))
-                .foregroundColor(Color.keylooAccent.opacity(0.85))
-            Text("Create or record a macro")
-                .font(.title2.weight(.semibold))
-            Text("Turn repetitive clicks, keystrokes, text snippets, menus, and scripts into instant global shortcuts.")
-                .font(.body)
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 380)
-            HStack(spacing: 12) {
-                Button {
-                    appState.createMacro()
-                } label: {
-                    Label("New Macro", systemImage: "plus")
-                }
-                .buttonStyle(.borderedProminent)
-
-                Button {
-                    appState.toggleQuickRecord()
-                } label: {
-                    Label("Record Macro", systemImage: "record.circle")
-                }
-                .buttonStyle(.bordered)
+    var body: some View {
+        Color.clear
+            .allowsHitTesting(false)
+            .alert(
+                feedbackStore.alertTitle ?? "Notice",
+                isPresented: Binding(
+                    get: { feedbackStore.alertMessage != nil },
+                    set: {
+                        if !$0 {
+                            feedbackStore.alertMessage = nil
+                            feedbackStore.alertTitle = nil
+                        }
+                    }
+                )
+            ) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(feedbackStore.alertMessage ?? "")
             }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(NSColor.windowBackgroundColor))
     }
 }
 
@@ -237,8 +309,9 @@ public final class KeylooEnginePermissionsProxy: ObservableObject {
     }
 }
 
+@MainActor
 private struct ImportConfirmationSheet: View {
-    @ObservedObject var appState: AppState
+    let appState: AppState
     let plan: MacroImportPlan
     let sourceName: String
 

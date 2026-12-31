@@ -53,9 +53,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         appState.onShowMainWindow = { [weak self] in self?.showMainWindow() }
         appState.onShowPreferences = { [weak self] in self?.showPreferencesWindow() }
         appState.onShowQuickLauncher = { [weak self] in self?.showQuickLauncherPanel() }
-        appState.onHideQuickLauncher = { [weak self] in self?.quickLauncherPanel?.orderOut(nil) }
+        appState.onHideQuickLauncher = { [weak self] in self?.quickLauncherPanel?.hidePanel() }
         appState.onShowHUD = { [weak self] in self?.showHUDPanel() }
-        appState.onHideHUD = { [weak self] in self?.hudPanel?.orderOut(nil) }
+        appState.onHideHUD = { [weak self] in self?.hudPanel?.hidePanel() }
         appState.onStatusIconStateChanged = { [weak self] in
             self?.syncStatusBarItem()
         }
@@ -104,8 +104,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         if hudPanel == nil {
             hudPanel = FloatingHUDPanel(appState: appState)
         }
-        hudPanel?.positionNearTopCenter()
-        hudPanel?.orderFrontRegardless()
+        hudPanel?.showPanel()
     }
 
     private func showQuickLauncherPanel() {

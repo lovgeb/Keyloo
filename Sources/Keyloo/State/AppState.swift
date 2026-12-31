@@ -60,37 +60,124 @@ public struct KeylooPreferences: Codable, Equatable {
 }
 
 @MainActor
-public final class AppState: ObservableObject {
-    @Published public var macros: [Macro] = []
-    @Published public var selectedMacroID: UUID?
-    @Published public var searchQuery: String = ""
-    @Published public var lastRecordedMacroID: UUID?
-    @Published public var preferences: KeylooPreferences = KeylooPreferences()
+public final class AppState {
+    public let libraryStore = MacroLibraryStore()
+    public let selectionStore = MacroSelectionStore()
+    public let searchStore = MacroSearchStore()
+    public let preferencesStore = PreferencesStore()
+    public let feedbackStore = FeedbackStore()
+    public let launcherStore = LauncherStore()
+    public let hotkeyConflictCache = HotkeyConflictCache()
 
-    @Published public var isQuickLauncherVisible: Bool = false
-    @Published public var isRepeatSheetVisible: Bool = false
-    @Published public var repeatTargetMacroID: UUID?
-    @Published public var isRecordingHotkey: Bool = false
-    @Published public var availableShortcuts: [String] = []
-
-    @Published public var statusMessage: String?
-    @Published public var alertTitle: String?
-    @Published public var alertMessage: String?
-
-    @Published public var pendingImportPlan: MacroImportPlan?
-    @Published public var pendingImportSourceName: String?
-
-    @Published public var storeCorruptionMessage: String?
-    @Published public var storeCorruptionBackupURL: URL?
-    @Published public var storeSkippedEntryCount: Int = 0
-    @Published public var persistenceErrorMessage: String?
-
-    public var isPersistenceBlocked: Bool {
-        storeCorruptionMessage != nil
+    public var macros: [Macro] {
+        get { libraryStore.macros }
+        set { libraryStore.macros = newValue }
     }
 
-    @Published public var activeAppWhenLauncherOpened: AppReference?
-    @Published public var activeWebsiteWhenLauncherOpened: String?
+    public var selectedMacroID: UUID? {
+        get { selectionStore.selectedMacroID }
+        set { selectionStore.selectedMacroID = newValue }
+    }
+
+    public var searchQuery: String {
+        get { searchStore.searchQuery }
+        set { searchStore.searchQuery = newValue }
+    }
+
+    public var lastRecordedMacroID: UUID? {
+        get { libraryStore.lastRecordedMacroID }
+        set { libraryStore.lastRecordedMacroID = newValue }
+    }
+
+    public var preferences: KeylooPreferences {
+        get { preferencesStore.preferences }
+        set { preferencesStore.preferences = newValue }
+    }
+
+    public var isQuickLauncherVisible: Bool {
+        get { launcherStore.isQuickLauncherVisible }
+        set { launcherStore.isQuickLauncherVisible = newValue }
+    }
+
+    public var isRepeatSheetVisible: Bool {
+        get { selectionStore.isRepeatSheetVisible }
+        set { selectionStore.isRepeatSheetVisible = newValue }
+    }
+
+    public var repeatTargetMacroID: UUID? {
+        get { selectionStore.repeatTargetMacroID }
+        set { selectionStore.repeatTargetMacroID = newValue }
+    }
+
+    public var isRecordingHotkey: Bool = false {
+        didSet {
+            shortcutRecognizer.suppressMacroTriggers = isRecordingHotkey
+        }
+    }
+
+    public var availableShortcuts: [String] {
+        get { libraryStore.availableShortcuts }
+        set { libraryStore.availableShortcuts = newValue }
+    }
+
+    public var statusMessage: String? {
+        get { feedbackStore.statusMessage }
+        set { feedbackStore.statusMessage = newValue }
+    }
+
+    public var alertTitle: String? {
+        get { feedbackStore.alertTitle }
+        set { feedbackStore.alertTitle = newValue }
+    }
+
+    public var alertMessage: String? {
+        get { feedbackStore.alertMessage }
+        set { feedbackStore.alertMessage = newValue }
+    }
+
+    public var pendingImportPlan: MacroImportPlan? {
+        get { libraryStore.pendingImportPlan }
+        set { libraryStore.pendingImportPlan = newValue }
+    }
+
+    public var pendingImportSourceName: String? {
+        get { libraryStore.pendingImportSourceName }
+        set { libraryStore.pendingImportSourceName = newValue }
+    }
+
+    public var storeCorruptionMessage: String? {
+        get { libraryStore.storeCorruptionMessage }
+        set { libraryStore.storeCorruptionMessage = newValue }
+    }
+
+    public var storeCorruptionBackupURL: URL? {
+        get { libraryStore.storeCorruptionBackupURL }
+        set { libraryStore.storeCorruptionBackupURL = newValue }
+    }
+
+    public var storeSkippedEntryCount: Int {
+        get { libraryStore.storeSkippedEntryCount }
+        set { libraryStore.storeSkippedEntryCount = newValue }
+    }
+
+    public var persistenceErrorMessage: String? {
+        get { libraryStore.persistenceErrorMessage }
+        set { libraryStore.persistenceErrorMessage = newValue }
+    }
+
+    public var isPersistenceBlocked: Bool {
+        libraryStore.isPersistenceBlocked
+    }
+
+    public var activeAppWhenLauncherOpened: AppReference? {
+        get { launcherStore.activeAppWhenLauncherOpened }
+        set { launcherStore.activeAppWhenLauncherOpened = newValue }
+    }
+
+    public var activeWebsiteWhenLauncherOpened: String? {
+        get { launcherStore.activeWebsiteWhenLauncherOpened }
+        set { launcherStore.activeWebsiteWhenLauncherOpened = newValue }
+    }
 
     public let permissions = PermissionsManager()
     public let enhancedAX = EnhancedAXModeManager()
@@ -137,22 +224,19 @@ public final class AppState: ObservableObject {
     }
 
     public var filteredMacros: [Macro] {
-        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        if q.isEmpty { return macros }
-        return macros.filter { macro in
-            macro.name.localizedCaseInsensitiveContains(q)
-                || (macro.keyboardShortcut?.displayString.localizedCaseInsensitiveContains(q) ?? false)
-                || macro.keyboardShortcutScope.displayName.localizedCaseInsensitiveContains(q)
-        }
+        searchStore.filteredMacros(from: libraryStore.macros)
     }
 
     public var globalActionDefinitions: [(name: String, keystroke: Keystroke)] {
-        [
-            ("Quick Launcher", preferences.quickLauncherHotkey),
-            ("Quick Record", preferences.quickRecordHotkey),
-            ("Run Last Recorded", preferences.runLastRecordedHotkey),
-            ("Repeat Last Recorded", preferences.repeatLastRecordedHotkey)
-        ]
+        preferencesStore.globalActionDefinitions
+    }
+
+    public func hotkeyConflicts(for macro: Macro) -> [HotkeyConflict] {
+        hotkeyConflictCache.conflicts(
+            for: macro,
+            in: libraryStore.macros,
+            globalActions: preferencesStore.globalActionDefinitions
+        )
     }
 
     public var canUndo: Bool { undoRedo.canUndo }
@@ -255,13 +339,7 @@ public final class AppState: ObservableObject {
             }
             .store(in: &cancellables)
 
-        $isRecordingHotkey
-            .sink { [weak self] recording in
-                self?.shortcutRecognizer.suppressMacroTriggers = recording
-            }
-            .store(in: &cancellables)
-
-        $preferences
+        preferencesStore.$preferences
             .dropFirst()
             .sink { [weak self] prefs in
                 guard let self = self else { return }

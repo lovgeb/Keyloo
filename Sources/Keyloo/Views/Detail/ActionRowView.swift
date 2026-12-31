@@ -2,27 +2,75 @@ import KeylooCore
 import KeylooEngine
 import SwiftUI
 
-public struct ActionRowView: View {
-    @ObservedObject var appState: AppState
+public struct MacroReference: Equatable, Identifiable, Sendable {
+    public let id: UUID
+    public let name: String
+
+    public init(id: UUID, name: String) {
+        self.id = id
+        self.name = name
+    }
+}
+
+@MainActor
+public struct ActionRowView: View, Equatable {
     @ObservedObject private var iconCache = AppIconCache.shared
-    public let macroID: UUID
     public let index: Int
     public let action: MacroAction
+    public let availableShortcuts: [String]
+    public let otherMacros: [MacroReference]
+
+    private let onUpdate: @MainActor (MacroAction) -> Void
+    private let onDelete: @MainActor () -> Void
+    private let onConvertTypedTextToPaste: @MainActor () -> Void
+    private let onConvertTypedTextToKeystrokes: @MainActor () -> Void
+    private let onRepickClickElement: @MainActor () -> Void
+    private let onConvertClickToCoordinate: @MainActor () -> Void
+    private let onHotkeyRecordingChanged: (Bool) -> Void
+    private let onRefreshShortcuts: @MainActor () -> Void
 
     @State private var showDatePopover = false
     @State private var compileResult: AppleScriptCompileResult?
 
-    public init(appState: AppState, macroID: UUID, index: Int, action: MacroAction) {
-        self.appState = appState
-        self.macroID = macroID
+    public init(
+        index: Int,
+        action: MacroAction,
+        availableShortcuts: [String] = [],
+        otherMacros: [MacroReference] = [],
+        onUpdate: @escaping @MainActor (MacroAction) -> Void,
+        onDelete: @escaping @MainActor () -> Void,
+        onConvertTypedTextToPaste: @escaping @MainActor () -> Void,
+        onConvertTypedTextToKeystrokes: @escaping @MainActor () -> Void,
+        onRepickClickElement: @escaping @MainActor () -> Void,
+        onConvertClickToCoordinate: @escaping @MainActor () -> Void,
+        onHotkeyRecordingChanged: @escaping (Bool) -> Void,
+        onRefreshShortcuts: @escaping @MainActor () -> Void
+    ) {
         self.index = index
         self.action = action
+        self.availableShortcuts = availableShortcuts
+        self.otherMacros = otherMacros
+        self.onUpdate = onUpdate
+        self.onDelete = onDelete
+        self.onConvertTypedTextToPaste = onConvertTypedTextToPaste
+        self.onConvertTypedTextToKeystrokes = onConvertTypedTextToKeystrokes
+        self.onRepickClickElement = onRepickClickElement
+        self.onConvertClickToCoordinate = onConvertClickToCoordinate
+        self.onHotkeyRecordingChanged = onHotkeyRecordingChanged
+        self.onRefreshShortcuts = onRefreshShortcuts
+    }
+
+    nonisolated public static func == (lhs: ActionRowView, rhs: ActionRowView) -> Bool {
+        lhs.index == rhs.index
+            && lhs.action == rhs.action
+            && lhs.availableShortcuts == rhs.availableShortcuts
+            && lhs.otherMacros == rhs.otherMacros
     }
 
     private func updateKind(_ newKind: MacroActionKind) {
         var copy = action
         copy.kind = newKind
-        appState.updateAction(copy, in: macroID)
+        onUpdate(copy)
     }
 
     public var body: some View {
@@ -70,24 +118,24 @@ public struct ActionRowView: View {
             Menu {
                 if case .typedText = action.kind {
                     Button("Convert to Paste Action") {
-                        appState.convertTypedTextToPaste(actionID: action.id, in: macroID)
+                        onConvertTypedTextToPaste()
                     }
                     Button("Split into Keystrokes") {
-                        appState.convertTypedTextToKeystrokes(actionID: action.id, in: macroID)
+                        onConvertTypedTextToKeystrokes()
                     }
                     Divider()
                 }
                 if case .systemClick = action.kind {
                     Button("Re-pick Element on Screen") {
-                        appState.repickClickElement(actionID: action.id, in: macroID)
+                        onRepickClickElement()
                     }
                     Button("Convert to Coordinates") {
-                        appState.convertClickToCoordinate(actionID: action.id, in: macroID)
+                        onConvertClickToCoordinate()
                     }
                     Divider()
                 }
                 Button("Delete Step", role: .destructive) {
-                    appState.deleteAction(id: action.id, from: macroID)
+                    onDelete()
                 }
             } label: {
                 Image(systemName: "ellipsis")
@@ -122,7 +170,7 @@ public struct ActionRowView: View {
                         get: { keystroke },
                         set: { if let k = $0 { updateKind(.systemKeystroke(k)) } }
                     ),
-                    onRecordingStateChanged: { appState.isRecordingHotkey = $0 }
+                    onRecordingStateChanged: onHotkeyRecordingChanged
                 )
             }
 
@@ -191,7 +239,7 @@ public struct ActionRowView: View {
                         .lineLimit(1)
                     Spacer()
                     Button("Re-pick") {
-                        appState.repickClickElement(actionID: action.id, in: macroID)
+                        onRepickClickElement()
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.mini)
@@ -460,7 +508,7 @@ public struct ActionRowView: View {
 
         case .executeAppleShortcut(let shortcutName):
             HStack(spacing: 8) {
-                if appState.availableShortcuts.isEmpty {
+                if availableShortcuts.isEmpty {
                     TextField(
                         "Shortcut name",
                         text: Binding(
@@ -476,7 +524,7 @@ public struct ActionRowView: View {
                         set: { updateKind(.executeAppleShortcut(shortcutName: $0)) }
                     )) {
                         Text("Select shortcut…").tag("")
-                        ForEach(appState.availableShortcuts, id: \.self) { name in
+                        ForEach(availableShortcuts, id: \.self) { name in
                             Text(name).tag(name)
                         }
                     }
@@ -485,7 +533,7 @@ public struct ActionRowView: View {
                 }
 
                 Button {
-                    appState.refreshShortcutsList()
+                    onRefreshShortcuts()
                 } label: {
                     Image(systemName: "arrow.clockwise")
                 }
@@ -499,7 +547,7 @@ public struct ActionRowView: View {
                 get: { targetID },
                 set: { updateKind(.executeMacro(macroID: $0)) }
             )) {
-                ForEach(appState.macros.filter { $0.id != macroID }) { m in
+                ForEach(otherMacros) { m in
                     Text(m.name).tag(m.id)
                 }
             }

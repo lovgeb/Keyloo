@@ -1,8 +1,12 @@
 import KeylooCore
+import KeylooEngine
 import SwiftUI
 
+@MainActor
 public struct MacroDetailView: View {
-    @ObservedObject var appState: AppState
+    private let appState: AppState
+    @ObservedObject private var libraryStore: MacroLibraryStore
+    @ObservedObject private var preferencesStore: PreferencesStore
     public let macroID: UUID
 
     @State private var showScopePicker = false
@@ -10,17 +14,19 @@ public struct MacroDetailView: View {
 
     public init(appState: AppState, macroID: UUID) {
         self.appState = appState
+        self._libraryStore = ObservedObject(wrappedValue: appState.libraryStore)
+        self._preferencesStore = ObservedObject(wrappedValue: appState.preferencesStore)
         self.macroID = macroID
     }
 
     private var macroBinding: Binding<Macro>? {
-        guard appState.macros.contains(where: { $0.id == macroID }) else { return nil }
+        guard libraryStore.macros.contains(where: { $0.id == macroID }) else { return nil }
         return Binding(
             get: {
-                guard let i = appState.macros.firstIndex(where: { $0.id == macroID }) else {
+                guard let i = libraryStore.macros.firstIndex(where: { $0.id == macroID }) else {
                     return Macro(name: "")
                 }
-                return appState.macros[i]
+                return libraryStore.macros[i]
             },
             set: { updated in
                 appState.updateMacro(updated)
@@ -31,16 +37,7 @@ public struct MacroDetailView: View {
     public var body: some View {
         if let binding = macroBinding {
             let macro = binding.wrappedValue
-            let conflicts: [HotkeyConflict] = {
-                guard let sc = macro.keyboardShortcut else { return [] }
-                return HotkeyValidator.validate(
-                    sc,
-                    scope: macro.keyboardShortcutScope,
-                    forMacroID: macro.id,
-                    against: appState.macros,
-                    globalActions: appState.globalActionDefinitions
-                )
-            }()
+            let conflicts = appState.hotkeyConflicts(for: macro)
 
             VStack(spacing: 0) {
                 headerView(binding: binding, macro: macro, conflicts: conflicts)
@@ -76,23 +73,13 @@ public struct MacroDetailView: View {
                 .tint(Color.keylooAccent)
                 .controlSize(.regular)
 
-                Button {
+                DetailRecordButton(recorder: appState.recorder) {
                     if appState.recorder.isRecording {
                         appState.stopRecording()
                     } else {
                         appState.startRecording(into: macro.id)
                     }
-                } label: {
-                    Label(
-                        appState.recorder.isRecording ? "Stop" : "Record",
-                        systemImage: appState.recorder.isRecording ? "stop.fill" : "record.circle"
-                    )
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundColor(appState.recorder.isRecording ? .white : Color(red: 1.0, green: 0.36, blue: 0.36))
                 }
-                .buttonStyle(.bordered)
-                .tint(appState.recorder.isRecording ? .red : nil)
-                .controlSize(.regular)
 
                 Menu {
                     Button("Repeat Macro…") {
@@ -229,14 +216,62 @@ public struct MacroDetailView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
+                let hasExecuteMacroAction = macro.actions.contains {
+                    if case .executeMacro = $0.kind { return true }
+                    return false
+                }
+                let otherMacros: [MacroReference] = hasExecuteMacroAction
+                    ? libraryStore.macros.compactMap { m in
+                        m.id == macro.id ? nil : MacroReference(id: m.id, name: m.name)
+                    }
+                    : []
+
                 List {
                     ForEach(Array(macro.actions.enumerated()), id: \.element.id) { index, action in
+                        let rowShortcuts: [String] = {
+                            if case .executeAppleShortcut = action.kind {
+                                return libraryStore.availableShortcuts
+                            }
+                            return []
+                        }()
+                        let rowOtherMacros: [MacroReference] = {
+                            if case .executeMacro = action.kind {
+                                return otherMacros
+                            }
+                            return []
+                        }()
+
                         ActionRowView(
-                            appState: appState,
-                            macroID: macro.id,
                             index: index,
-                            action: action
+                            action: action,
+                            availableShortcuts: rowShortcuts,
+                            otherMacros: rowOtherMacros,
+                            onUpdate: { updated in
+                                appState.updateAction(updated, in: macro.id)
+                            },
+                            onDelete: {
+                                appState.deleteAction(id: action.id, from: macro.id)
+                            },
+                            onConvertTypedTextToPaste: {
+                                appState.convertTypedTextToPaste(actionID: action.id, in: macro.id)
+                            },
+                            onConvertTypedTextToKeystrokes: {
+                                appState.convertTypedTextToKeystrokes(actionID: action.id, in: macro.id)
+                            },
+                            onRepickClickElement: {
+                                appState.repickClickElement(actionID: action.id, in: macro.id)
+                            },
+                            onConvertClickToCoordinate: {
+                                appState.convertClickToCoordinate(actionID: action.id, in: macro.id)
+                            },
+                            onHotkeyRecordingChanged: { isRec in
+                                appState.isRecordingHotkey = isRec
+                            },
+                            onRefreshShortcuts: {
+                                appState.refreshShortcutsList()
+                            }
                         )
+                        .equatable()
                         .listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
                         .listRowBackground(Color.clear)
@@ -299,7 +334,7 @@ public struct MacroDetailView: View {
 
             Spacer()
 
-            Text("Abort: Esc × 2\(appState.preferences.enableMouseWiggleAbort ? " or wiggle mouse" : "")")
+            Text("Abort: Esc × 2\(preferencesStore.preferences.enableMouseWiggleAbort ? " or wiggle mouse" : "")")
                 .font(.system(size: 11))
                 .foregroundColor(.secondary)
         }
@@ -371,10 +406,10 @@ public struct MacroDetailView: View {
                 }
                 Button("Run Apple Shortcut") {
                     appState.refreshShortcutsList()
-                    appState.addAction(.executeAppleShortcut(shortcutName: appState.availableShortcuts.first ?? ""), to: macroID)
+                    appState.addAction(.executeAppleShortcut(shortcutName: libraryStore.availableShortcuts.first ?? ""), to: macroID)
                 }
                 Button("Run Another Macro") {
-                    if let other = appState.macros.first(where: { $0.id != macroID }) {
+                    if let other = libraryStore.macros.first(where: { $0.id != macroID }) {
                         appState.addAction(.executeMacro(macroID: other.id), to: macroID)
                     } else {
                         appState.showToast("Create another macro first")
@@ -435,5 +470,35 @@ public struct MacroDetailView: View {
         }
         .padding(12)
         .frame(width: 280)
+    }
+}
+
+@MainActor
+private struct DetailRecordButton: View {
+    let recorder: MacroRecorder
+    let onToggle: () -> Void
+    @State private var isRecording: Bool
+
+    init(recorder: MacroRecorder, onToggle: @escaping () -> Void) {
+        self.recorder = recorder
+        self.onToggle = onToggle
+        self._isRecording = State(initialValue: recorder.isRecording)
+    }
+
+    var body: some View {
+        Button(action: onToggle) {
+            Label(
+                isRecording ? "Stop" : "Record",
+                systemImage: isRecording ? "stop.fill" : "record.circle"
+            )
+            .font(.system(size: 12, weight: .medium))
+            .foregroundColor(isRecording ? .white : Color(red: 1.0, green: 0.36, blue: 0.36))
+        }
+        .buttonStyle(.bordered)
+        .tint(isRecording ? .red : nil)
+        .controlSize(.regular)
+        .onReceive(recorder.$isRecording.removeDuplicates()) { recording in
+            isRecording = recording
+        }
     }
 }

@@ -1,8 +1,9 @@
 import KeylooCore
 import SwiftUI
 
+@MainActor
 public struct RepeatMacroSheet: View {
-    @ObservedObject var appState: AppState
+    private let appState: AppState
     public let macro: Macro
 
     @State private var count: Int = 3

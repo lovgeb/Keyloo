@@ -1,11 +1,15 @@
 import KeylooCore
+import KeylooEngine
 import SwiftUI
 
+@MainActor
 public struct PreferencesView: View {
-    @ObservedObject var appState: AppState
+    private let appState: AppState
+    @ObservedObject private var preferencesStore: PreferencesStore
 
     public init(appState: AppState) {
         self.appState = appState
+        self._preferencesStore = ObservedObject(wrappedValue: appState.preferencesStore)
     }
 
     public var body: some View {
@@ -20,12 +24,12 @@ public struct PreferencesView: View {
                     Label("Hotkeys", systemImage: "command")
                 }
 
-            permissionsTab
+            PermissionsTabView(permissions: appState.permissions)
                 .tabItem {
                     Label("Permissions", systemImage: "lock.shield")
                 }
 
-            backupTab
+            BackupTabView(appState: appState, libraryStore: appState.libraryStore)
                 .tabItem {
                     Label("Import / Export", systemImage: "arrow.up.arrow.down")
                 }
@@ -36,19 +40,19 @@ public struct PreferencesView: View {
 
     private var generalTab: some View {
         Form {
-            Toggle("Show Keyloo icon in the menu bar", isOn: $appState.preferences.showMenuBarIcon)
-            Toggle("Keep running in menu bar when editor window is closed", isOn: $appState.preferences.hideMainWindowOnClose)
-                .disabled(!appState.preferences.showMenuBarIcon)
-            Toggle("Abort running macro when wiggling the mouse rapidly", isOn: $appState.preferences.enableMouseWiggleAbort)
+            Toggle("Show Keyloo icon in the menu bar", isOn: $preferencesStore.preferences.showMenuBarIcon)
+            Toggle("Keep running in menu bar when editor window is closed", isOn: $preferencesStore.preferences.hideMainWindowOnClose)
+                .disabled(!preferencesStore.preferences.showMenuBarIcon)
+            Toggle("Abort running macro when wiggling the mouse rapidly", isOn: $preferencesStore.preferences.enableMouseWiggleAbort)
 
             Divider()
 
-            Toggle("Insert wait actions for long pauses while recording", isOn: $appState.preferences.insertWaitThresholdEnabled)
-            if appState.preferences.insertWaitThresholdEnabled {
+            Toggle("Insert wait actions for long pauses while recording", isOn: $preferencesStore.preferences.insertWaitThresholdEnabled)
+            if preferencesStore.preferences.insertWaitThresholdEnabled {
                 HStack {
                     Text("Pause threshold")
-                    Slider(value: $appState.preferences.insertWaitThresholdSeconds, in: 0.5...10.0, step: 0.5)
-                    Text(String(format: "%.1fs", appState.preferences.insertWaitThresholdSeconds))
+                    Slider(value: $preferencesStore.preferences.insertWaitThresholdSeconds, in: 0.5...10.0, step: 0.5)
+                    Text(String(format: "%.1fs", preferencesStore.preferences.insertWaitThresholdSeconds))
                         .frame(width: 44, alignment: .trailing)
                         .monospacedDigit()
                 }
@@ -56,9 +60,9 @@ public struct PreferencesView: View {
 
             Divider()
 
-            Toggle("Allow external keyloo:// URL triggers", isOn: $appState.preferences.enableURLTriggers)
-            if appState.preferences.enableURLTriggers {
-                Toggle("Ask for confirmation before running URL triggers", isOn: $appState.preferences.confirmURLTriggers)
+            Toggle("Allow external keyloo:// URL triggers", isOn: $preferencesStore.preferences.enableURLTriggers)
+            if preferencesStore.preferences.enableURLTriggers {
+                Toggle("Ask for confirmation before running URL triggers", isOn: $preferencesStore.preferences.confirmURLTriggers)
                 HStack {
                     Text("URL authorization token")
                         .font(.caption)
@@ -77,20 +81,20 @@ public struct PreferencesView: View {
     private var hotkeysTab: some View {
         Form {
             hotkeyRow("Quick Launcher", keystroke: Binding(
-                get: { appState.preferences.quickLauncherHotkey },
-                set: { if let k = $0 { appState.preferences.quickLauncherHotkey = k } }
+                get: { preferencesStore.preferences.quickLauncherHotkey },
+                set: { if let k = $0 { preferencesStore.preferences.quickLauncherHotkey = k } }
             ))
             hotkeyRow("Quick Record / Stop", keystroke: Binding(
-                get: { appState.preferences.quickRecordHotkey },
-                set: { if let k = $0 { appState.preferences.quickRecordHotkey = k } }
+                get: { preferencesStore.preferences.quickRecordHotkey },
+                set: { if let k = $0 { preferencesStore.preferences.quickRecordHotkey = k } }
             ))
             hotkeyRow("Run Last Recorded Macro", keystroke: Binding(
-                get: { appState.preferences.runLastRecordedHotkey },
-                set: { if let k = $0 { appState.preferences.runLastRecordedHotkey = k } }
+                get: { preferencesStore.preferences.runLastRecordedHotkey },
+                set: { if let k = $0 { preferencesStore.preferences.runLastRecordedHotkey = k } }
             ))
             hotkeyRow("Repeat Last Recorded Macro", keystroke: Binding(
-                get: { appState.preferences.repeatLastRecordedHotkey },
-                set: { if let k = $0 { appState.preferences.repeatLastRecordedHotkey = k } }
+                get: { preferencesStore.preferences.repeatLastRecordedHotkey },
+                set: { if let k = $0 { preferencesStore.preferences.repeatLastRecordedHotkey = k } }
             ))
         }
         .formStyle(.grouped)
@@ -105,17 +109,22 @@ public struct PreferencesView: View {
             }
         }
     }
+}
 
-    private var permissionsTab: some View {
+@MainActor
+private struct PermissionsTabView: View {
+    @ObservedObject var permissions: PermissionsManager
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             permissionCard(
                 title: "Accessibility",
                 description: "Required to record keystrokes/clicks, detect global hotkeys, and inspect UI elements.",
-                granted: appState.permissions.isAccessibilityTrusted,
+                granted: permissions.isAccessibilityTrusted,
                 primaryTitle: "Prompt",
                 secondaryTitle: "Open Settings",
-                onPrimary: { appState.permissions.requestAccessibilityPrompt() },
-                onSecondary: { appState.permissions.openAccessibilitySettings() }
+                onPrimary: { permissions.requestAccessibilityPrompt() },
+                onSecondary: { permissions.openAccessibilitySettings() }
             )
 
             permissionCard(
@@ -124,7 +133,7 @@ public struct PreferencesView: View {
                 granted: nil,
                 primaryTitle: "Open Settings",
                 secondaryTitle: nil,
-                onPrimary: { appState.permissions.openAutomationSettings() },
+                onPrimary: { permissions.openAutomationSettings() },
                 onSecondary: nil
             )
 
@@ -181,8 +190,14 @@ public struct PreferencesView: View {
         .background(RoundedRectangle(cornerRadius: 10).fill(Color(NSColor.controlBackgroundColor)))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(NSColor.separatorColor), lineWidth: 0.6))
     }
+}
 
-    private var backupTab: some View {
+@MainActor
+private struct BackupTabView: View {
+    let appState: AppState
+    @ObservedObject var libraryStore: MacroLibraryStore
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Macro Library Backup")
@@ -200,12 +215,12 @@ public struct PreferencesView: View {
 
             HStack(spacing: 12) {
                 Button {
-                    appState.exportMacros(appState.macros, suggestedName: "Keyloo-Macros")
+                    appState.exportMacros(libraryStore.macros, suggestedName: "Keyloo-Macros")
                 } label: {
                     Label("Export All Macros…", systemImage: "square.and.arrow.up")
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(appState.macros.isEmpty)
+                .disabled(libraryStore.macros.isEmpty)
 
                 Button {
                     appState.promptImportBundle()
