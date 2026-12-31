@@ -88,7 +88,11 @@ private final class MockAXProvider: AXAttributeProvider {
         var result: [String: AnyObject] = [:]
         result.reserveCapacity(attributes.count)
         for attribute in attributes {
-            if let value = element.attributes[attribute] {
+            if attribute == kAXChildrenAttribute {
+                if !element.children.isEmpty {
+                    result[attribute] = element.children as AnyObject
+                }
+            } else if let value = element.attributes[attribute] {
                 result[attribute] = value
             }
         }
@@ -317,8 +321,11 @@ final class AXElementInspectorTests: XCTestCase {
         let found = AXElementInspector.findElement(matching: targetWithoutNeighbors, in: window, provider: provider)
         XCTAssertTrue(found === group.children[99])
 
-        // Exactly 1 batched candidate attribute call per button (100 total), zero sibling label fetches, zero parent queries
-        XCTAssertEqual(provider.multiAttributeCalls, 100)
+        // 102 batched DFS role+children reads (window + group + 100 buttons) + 100 candidate attribute reads,
+        // zero separate child-array queries, zero sibling label fetches, zero parent queries
+        XCTAssertEqual(provider.multiAttributeCalls, 202)
+        XCTAssertEqual(provider.elementArrayCalls, 0)
+        XCTAssertEqual(provider.totalIPCCalls, 203)
         XCTAssertFalse(provider.requestedAttributes.contains(kAXParentAttribute))
         XCTAssertFalse(provider.requestedAttributes.contains(kAXValueAttribute))
     }
@@ -382,19 +389,123 @@ final class AXElementInspectorTests: XCTestCase {
         // Verify IPC bounds:
         // - 0 kAXParentAttribute IPCs (siblings reused from DFS stack)
         // - 0 kAXValueAttribute IPCs (valuePreview skipped during search)
-        // - 100 batched candidate attribute reads + at most 7 memoized sibling label reads = 107 multi-attribute calls
-        //   (compared to >10,000 sequential IPCs before batching, early exit, and sibling memoization)
+        // - 0 separate kAXChildrenAttribute element-array calls (batched with kAXRoleAttribute in DFS)
+        // - 102 batched DFS reads + 100 batched candidate attribute reads + 7 memoized sibling label reads = 209 multi-attribute calls
         XCTAssertFalse(searchProvider.requestedAttributes.contains(kAXParentAttribute))
         XCTAssertFalse(searchProvider.requestedAttributes.contains(kAXValueAttribute))
+        XCTAssertEqual(searchProvider.elementArrayCalls, 0)
         XCTAssertEqual(
             searchProvider.multiAttributeCalls,
-            107,
-            "Expected 100 candidate attribute batches + 7 memoized sibling label batches across 100 siblings"
+            209,
+            "Expected 102 batched DFS reads + 100 candidate attribute batches + 7 memoized sibling label batches"
         )
         XCTAssertLessThan(
             searchProvider.totalIPCCalls,
-            400,
-            "Total IPCs across 100 matching siblings should stay bounded O(N) instead of O(N^2)"
+            250,
+            "Total IPCs across 100 matching siblings should stay tightly bounded with batched DFS"
         )
+    }
+
+    func testBatchedDFSReducesIPCCallsComparedToFallbackWithIdenticalResult() {
+        let window = MockAXNode(id: "window", role: "AXWindow", title: "Workspace")
+        let container = MockAXNode(id: "container", role: "AXGroup")
+        window.addChild(container)
+
+        for idx in 0..<100 {
+            let role = idx == 99 ? "AXButton" : "AXStaticText"
+            let node = MockAXNode(
+                id: "node-\(idx)",
+                role: role,
+                title: idx == 99 ? "Confirm" : "Label \(idx)",
+                identifier: idx == 99 ? "confirm-btn" : "label-\(idx)"
+            )
+            container.addChild(node)
+        }
+
+        let target = AXElementTarget(
+            role: "AXButton",
+            title: "Confirm",
+            identifier: "confirm-btn",
+            ancestorRoles: ["AXWindow", "AXGroup"],
+            indexInParent: 99,
+            windowTitle: "Workspace"
+        )
+
+        let batchedProvider = MockAXProvider(supportsBatching: true)
+        let batchedMatch = AXElementInspector.findElement(matching: target, in: window, provider: batchedProvider)
+
+        let fallbackProvider = MockAXProvider(supportsBatching: false)
+        let fallbackMatch = AXElementInspector.findElement(matching: target, in: window, provider: fallbackProvider)
+
+        XCTAssertTrue(batchedMatch === container.children[99])
+        XCTAssertTrue(fallbackMatch === container.children[99])
+        XCTAssertEqual(batchedProvider.elementArrayCalls, 0)
+        XCTAssertGreaterThan(fallbackProvider.elementArrayCalls, 0)
+        XCTAssertLessThan(
+            batchedProvider.totalIPCCalls,
+            fallbackProvider.totalIPCCalls,
+            "Batched DFS should cut per-node role+children IPC calls roughly in half compared to sequential fallback"
+        )
+    }
+
+    func testLeafNodeAtMaxDepthSkipsChildrenAttributeLookup() {
+        let root = MockAXNode(id: "root", role: "AXWindow", title: "Depth Test")
+        let level1 = MockAXNode(id: "level-1", role: "AXGroup")
+        let level2 = MockAXNode(id: "level-2", role: "AXGroup")
+        let level3 = MockAXNode(id: "level-3", role: "AXButton", title: "Too Deep")
+        root.addChild(level1)
+        level1.addChild(level2)
+        level2.addChild(level3)
+
+        let target = AXElementTarget(role: "AXButton", title: "Too Deep")
+        let provider = MockAXProvider(supportsBatching: true)
+        let found = AXElementInspector.findElement(
+            matching: target,
+            in: root,
+            maxDepth: 2,
+            provider: provider
+        )
+
+        XCTAssertNil(found)
+        XCTAssertEqual(provider.requestedAttributesByNodeID["level-2"], [kAXRoleAttribute])
+        XCTAssertNil(provider.requestedAttributesByNodeID["level-3"])
+    }
+
+    func testFindElementStopsImmediatelyWhenShouldAbortTriggersMidTraversal() {
+        let window = MockAXNode(id: "window", role: "AXWindow", title: "Abort Test")
+        let group = MockAXNode(id: "group", role: "AXGroup")
+        window.addChild(group)
+
+        for idx in 0..<60 {
+            let child = MockAXNode(
+                id: "item-\(idx)",
+                role: idx == 59 ? "AXButton" : "AXStaticText",
+                title: idx == 59 ? "Final" : "Item \(idx)",
+                identifier: idx == 59 ? "final-btn" : "item-\(idx)"
+            )
+            group.addChild(child)
+        }
+
+        let target = AXElementTarget(
+            role: "AXButton",
+            title: "Final",
+            identifier: "final-btn"
+        )
+
+        let provider = MockAXProvider(supportsBatching: true)
+        let found = AXElementInspector.findElement(
+            matching: target,
+            in: window,
+            shouldAbort: { provider.multiAttributeCalls >= 5 },
+            provider: provider
+        )
+
+        XCTAssertNil(found)
+        XCTAssertEqual(
+            provider.multiAttributeCalls,
+            5,
+            "Traversal should halt immediately once shouldAbort becomes true"
+        )
+        XCTAssertNil(provider.requestedAttributesByNodeID["item-59"])
     }
 }
