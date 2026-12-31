@@ -94,8 +94,9 @@ public final class AppState: ObservableObject {
 
     public let permissions = PermissionsManager()
     public let enhancedAX = EnhancedAXModeManager()
+    public let browserHostCache: ActiveBrowserHostCache
     public let eventMonitor = SystemEventMonitor()
-    public let shortcutRecognizer = GlobalShortcutRecognizer()
+    public let shortcutRecognizer: GlobalShortcutRecognizer
     public let wiggleDetector = MouseWiggleDetector()
     public let recorder = MacroRecorder()
     public let runner = MacroRunner()
@@ -118,13 +119,16 @@ public final class AppState: ObservableObject {
 
     public init(
         persistence: MacroStorePersistence = MacroStorePersistence(),
-        persistenceDebounceInterval: TimeInterval = 0.3
+        persistenceDebounceInterval: TimeInterval = 0.3,
+        browserHostCache: ActiveBrowserHostCache = ActiveBrowserHostCache()
     ) {
         self.persistence = persistence
         self.persistenceWriter = DebouncedMacroPersistence(
             persistence: persistence,
             debounceInterval: persistenceDebounceInterval
         )
+        self.browserHostCache = browserHostCache
+        self.shortcutRecognizer = GlobalShortcutRecognizer(browserHostCache: browserHostCache)
         loadPreferences()
         loadMacros()
         setupPersistenceCallbacks()
@@ -163,6 +167,7 @@ public final class AppState: ObservableObject {
             : nil
 
         enhancedAX.start()
+        browserHostCache.start()
         permissions.startMonitoring()
 
         eventMonitor.keyConsumer = { [weak self] keystroke, _ in
@@ -224,6 +229,7 @@ public final class AppState: ObservableObject {
                 guard let self = self else { return }
                 if trusted {
                     self.eventMonitor.start()
+                    self.browserHostCache.refreshAXObserverIfNeeded()
                     self.syncHotkeys()
                 } else {
                     self.eventMonitor.stop()
@@ -703,12 +709,33 @@ public final class AppState: ObservableObject {
 
     public func showQuickLauncher() {
         let front = NSWorkspace.shared.frontmostApplication
+        var refreshBundleID: String?
         if let front = front, front.bundleIdentifier != Bundle.main.bundleIdentifier {
             activeAppWhenLauncherOpened = AXElementInspector.appReference(from: front)
-            activeWebsiteWhenLauncherOpened = GlobalShortcutRecognizer.activeBrowserHost(for: front.bundleIdentifier)
+            let bundleID = front.bundleIdentifier
+            activeWebsiteWhenLauncherOpened = browserHostCache.cachedHost(for: bundleID)
+            if ActiveBrowserHostCache.isSupportedBrowser(bundleID: bundleID) {
+                refreshBundleID = bundleID
+            }
         }
         isQuickLauncherVisible = true
         onShowQuickLauncher?()
+
+        if let targetBundleID = refreshBundleID {
+            let normalizedTarget = targetBundleID.lowercased()
+            browserHostCache.requestRefresh(for: targetBundleID) { [weak self] refreshedHost in
+                Task { @MainActor [weak self] in
+                    guard let self = self,
+                          self.isQuickLauncherVisible,
+                          self.activeAppWhenLauncherOpened?.bundleID.lowercased() == normalizedTarget else {
+                        return
+                    }
+                    if self.activeWebsiteWhenLauncherOpened != refreshedHost {
+                        self.activeWebsiteWhenLauncherOpened = refreshedHost
+                    }
+                }
+            }
+        }
     }
 
     public func hideQuickLauncher() {

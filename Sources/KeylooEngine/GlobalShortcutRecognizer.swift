@@ -32,10 +32,21 @@ public final class GlobalShortcutRecognizer {
     public var onDoubleEscapeAbort: (() -> Void)?
     public var onCyborgEnterPressed: (() -> Void)?
 
+    public let browserHostCache: ActiveBrowserHostCache
+    public var activeAppBundleIDProvider: () -> String?
+
     private var lastEscapeTime: TimeInterval?
     private let doubleEscapeWindow: TimeInterval = 0.45
 
-    public init() {}
+    public init(
+        browserHostCache: ActiveBrowserHostCache = ActiveBrowserHostCache(),
+        activeAppBundleIDProvider: @escaping () -> String? = {
+            NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        }
+    ) {
+        self.browserHostCache = browserHostCache
+        self.activeAppBundleIDProvider = activeAppBundleIDProvider
+    }
 
     /// Returns `true` if the keystroke was consumed and should not propagate to the focused app.
     public func handleKeystroke(_ keystroke: Keystroke, now: TimeInterval = Date().timeIntervalSince1970) -> Bool {
@@ -68,7 +79,7 @@ public final class GlobalShortcutRecognizer {
         }
 
         // 4. Scoped user macros (.website > .app > .global)
-        let activeAppID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        let activeAppID = activeAppBundleIDProvider()
         let needsWebsiteCheck = macros.contains {
             if case .website = $0.keyboardShortcutScope,
                let sc = $0.keyboardShortcut,
@@ -77,7 +88,7 @@ public final class GlobalShortcutRecognizer {
             }
             return false
         }
-        let activeHost = needsWebsiteCheck ? Self.activeBrowserHost(for: activeAppID) : nil
+        let activeHost = needsWebsiteCheck ? browserHostCache.cachedHost(for: activeAppID) : nil
 
         if let matched = HotkeyValidator.resolveMacro(
             for: keystroke,
@@ -92,36 +103,9 @@ public final class GlobalShortcutRecognizer {
         return false
     }
 
-    /// Best-effort synchronous active-tab host lookup for major macOS browsers (only invoked on hotkey match).
+    /// Best-effort synchronous active-tab host lookup for major macOS browsers.
+    /// Intended for background worker execution only (never called from `handleKeystroke`).
     public static func activeBrowserHost(for bundleID: String?) -> String? {
-        guard let bundleID = bundleID?.lowercased() else { return nil }
-        let script: String?
-        switch bundleID {
-        case "com.apple.safari":
-            script = "tell application \"Safari\" to get URL of current tab of front window"
-        case "com.google.chrome", "com.google.chrome.canary":
-            script = "tell application \"Google Chrome\" to get URL of active tab of front window"
-        case "company.thebrowser.browser":
-            script = "tell application \"Arc\" to get URL of active tab of front window"
-        case "com.brave.browser":
-            script = "tell application \"Brave Browser\" to get URL of active tab of front window"
-        case "com.microsoft.edgemac":
-            script = "tell application \"Microsoft Edge\" to get URL of active tab of front window"
-        default:
-            script = nil
-        }
-
-        guard let source = script,
-              let appleScript = NSAppleScript(source: source) else {
-            return nil
-        }
-        var err: NSDictionary?
-        let descriptor = appleScript.executeAndReturnError(&err)
-        guard err == nil,
-              let rawURL = descriptor.stringValue,
-              let url = URL(string: rawURL) else {
-            return nil
-        }
-        return url.host
+        ActiveBrowserHostCache.fetchBrowserHost(for: bundleID)
     }
 }
