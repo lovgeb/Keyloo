@@ -18,8 +18,21 @@ public final class MacroRecorder: ObservableObject {
     private var workspaceObserver: NSObjectProtocol?
     private weak var eventMonitor: SystemEventMonitor?
     private var pickElementCompletion: ((MacroActionKind?) -> Void)?
+    private let inspectionQueue = DispatchQueue(
+        label: "app.keyloo.MacroRecorder.axInspection",
+        qos: .userInitiated
+    )
+    private let elementInspector: @Sendable (CGPoint) -> AXInspectResult
+    private var recordingSessionToken: Int = 0
+    private var pickingSessionToken: Int = 0
 
-    public init() {}
+    public init(
+        elementInspector: @escaping @Sendable (CGPoint) -> AXInspectResult = {
+            AXElementInspector.inspectElement(at: $0)
+        }
+    ) {
+        self.elementInspector = elementInspector
+    }
 
     public func attach(to monitor: SystemEventMonitor) {
         self.eventMonitor = monitor
@@ -40,6 +53,12 @@ public final class MacroRecorder: ObservableObject {
         guard !isRecording else { return }
         stopElementPicking()
 
+        recordingSessionToken &+= 1
+        let sessionToken = recordingSessionToken
+        let ignoreBundleID = self.ignoreBundleID
+        let inspectElement = self.elementInspector
+        let inspectionQueue = self.inspectionQueue
+
         rawEvents = []
         liveActions = []
         rawEventCount = 0
@@ -54,29 +73,38 @@ public final class MacroRecorder: ObservableObject {
                 payload: .keyDown(keystroke: keystroke, characters: chars, clipboardText: nil)
             )
             Task { @MainActor [weak self] in
-                self?.append(event)
+                guard let self = self, self.recordingSessionToken == sessionToken else { return }
+                self.append(event)
             }
         }
 
         eventMonitor?.mouseClickObserver = { [weak self] button, modifiers, location, timestamp in
-            let inspection = AXElementInspector.inspectElement(at: location)
-            let event = RecordedRawEvent(
-                timestamp: timestamp,
-                app: inspection.app ?? AXElementInspector.frontmostAppReference(),
-                payload: .mouseClick(
-                    button: button,
-                    modifiers: modifiers,
-                    screenPoint: CodablePoint(location),
-                    windowFrame: inspection.windowFrame.map { CodableRect($0) },
-                    elementTarget: inspection.elementTarget,
-                    menuPath: inspection.menuPath,
-                    menuBarItemTitle: inspection.menuBarItemTitle,
-                    dockItemName: inspection.dockItemName,
-                    dockTargetBundleID: inspection.dockTargetBundleID
+            inspectionQueue.async {
+                let inspection = inspectElement(location)
+                let resolvedApp = inspection.app ?? AXElementInspector.frontmostAppReference()
+                if let bundleID = resolvedApp?.bundleID,
+                   bundleID.caseInsensitiveCompare(ignoreBundleID) == .orderedSame {
+                    return
+                }
+                let event = RecordedRawEvent(
+                    timestamp: timestamp,
+                    app: resolvedApp,
+                    payload: .mouseClick(
+                        button: button,
+                        modifiers: modifiers,
+                        screenPoint: CodablePoint(location),
+                        windowFrame: inspection.windowFrame.map { CodableRect($0) },
+                        elementTarget: inspection.elementTarget,
+                        menuPath: inspection.menuPath,
+                        menuBarItemTitle: inspection.menuBarItemTitle,
+                        dockItemName: inspection.dockItemName,
+                        dockTargetBundleID: inspection.dockTargetBundleID
+                    )
                 )
-            )
-            Task { @MainActor [weak self] in
-                self?.append(event)
+                Task { @MainActor [weak self] in
+                    guard let self = self, self.recordingSessionToken == sessionToken else { return }
+                    self.append(event)
+                }
             }
         }
 
@@ -94,7 +122,8 @@ public final class MacroRecorder: ObservableObject {
                 payload: .appActivated(app: appRef, windowTitle: winTitle)
             )
             Task { @MainActor [weak self] in
-                self?.append(event)
+                guard let self = self, self.recordingSessionToken == sessionToken else { return }
+                self.append(event)
             }
         }
     }
@@ -104,6 +133,7 @@ public final class MacroRecorder: ObservableObject {
         let start = startedAt
         let finalActions = reduceCurrentEvents()
 
+        recordingSessionToken &+= 1
         isRecording = false
         startedAt = nil
         eventMonitor?.keyObserver = nil
@@ -126,54 +156,67 @@ public final class MacroRecorder: ObservableObject {
             return
         }
         stopElementPicking()
+        pickingSessionToken &+= 1
+        let sessionToken = pickingSessionToken
+        let ignoreBundleID = self.ignoreBundleID
+        let inspectElement = self.elementInspector
+        let inspectionQueue = self.inspectionQueue
+
         isPickingElement = true
         pickElementCompletion = completion
 
         eventMonitor?.mouseClickObserver = { [weak self] button, modifiers, location, _ in
-            let inspection = AXElementInspector.inspectElement(at: location)
-            // Ignore clicks on Keyloo itself while picking
-            if let bundleID = inspection.app?.bundleID,
-               bundleID.caseInsensitiveCompare(self?.ignoreBundleID ?? "") == .orderedSame {
-                return
-            }
-
-            let kind: MacroActionKind
-            if let dockName = inspection.dockItemName, !dockName.isEmpty {
-                kind = .dockItemClick(itemName: dockName, targetBundleID: inspection.dockTargetBundleID)
-            } else if let barTitle = inspection.menuBarItemTitle, !barTitle.isEmpty {
-                kind = .menuBarItemSelect(itemTitle: barTitle, menuPath: inspection.menuPath ?? [])
-            } else if let path = inspection.menuPath, !path.isEmpty {
-                kind = .menuItemClick(menuPath: path)
-            } else {
-                let winRel = inspection.windowFrame.map {
-                    RelativePoint.from(screenPoint: location, windowFrame: $0, baseCorner: .topLeft)
+            inspectionQueue.async {
+                let inspection = inspectElement(location)
+                // Ignore clicks on Keyloo itself while picking
+                if let bundleID = inspection.app?.bundleID,
+                   bundleID.caseInsensitiveCompare(ignoreBundleID) == .orderedSame {
+                    return
                 }
-                let winSize = inspection.windowFrame.map { CodableSize($0.size) }
-                let strategy: ClickTargetStrategy = inspection.elementTarget != nil
-                    ? .element
-                    : (winRel != nil ? .windowRelative : .screenRelative)
-                kind = .systemClick(
-                    button: button,
-                    clickCount: 1,
-                    modifiers: modifiers,
-                    strategy: strategy,
-                    elementTarget: inspection.elementTarget,
-                    windowRelative: winRel,
-                    screenPoint: CodablePoint(location),
-                    originalWindowSize: winSize
-                )
-            }
 
-            Task { @MainActor [weak self] in
-                guard let self = self else { return }
-                let cb = self.pickElementCompletion
-                self.stopElementPicking()
-                cb?(kind)
+                let kind: MacroActionKind
+                if let dockName = inspection.dockItemName, !dockName.isEmpty {
+                    kind = .dockItemClick(itemName: dockName, targetBundleID: inspection.dockTargetBundleID)
+                } else if let barTitle = inspection.menuBarItemTitle, !barTitle.isEmpty {
+                    kind = .menuBarItemSelect(itemTitle: barTitle, menuPath: inspection.menuPath ?? [])
+                } else if let path = inspection.menuPath, !path.isEmpty {
+                    kind = .menuItemClick(menuPath: path)
+                } else {
+                    let winRel = inspection.windowFrame.map {
+                        RelativePoint.from(screenPoint: location, windowFrame: $0, baseCorner: .topLeft)
+                    }
+                    let winSize = inspection.windowFrame.map { CodableSize($0.size) }
+                    let strategy: ClickTargetStrategy = inspection.elementTarget != nil
+                        ? .element
+                        : (winRel != nil ? .windowRelative : .screenRelative)
+                    kind = .systemClick(
+                        button: button,
+                        clickCount: 1,
+                        modifiers: modifiers,
+                        strategy: strategy,
+                        elementTarget: inspection.elementTarget,
+                        windowRelative: winRel,
+                        screenPoint: CodablePoint(location),
+                        originalWindowSize: winSize
+                    )
+                }
+
+                Task { @MainActor [weak self] in
+                    guard let self = self,
+                          self.isPickingElement,
+                          self.pickingSessionToken == sessionToken else {
+                        return
+                    }
+                    let cb = self.pickElementCompletion
+                    self.stopElementPicking()
+                    cb?(kind)
+                }
             }
         }
     }
 
     public func stopElementPicking() {
+        pickingSessionToken &+= 1
         if isPickingElement {
             isPickingElement = false
             pickElementCompletion = nil
@@ -189,7 +232,15 @@ public final class MacroRecorder: ObservableObject {
            bundleID.caseInsensitiveCompare(ignoreBundleID) == .orderedSame {
             return
         }
-        rawEvents.append(event)
+        if let last = rawEvents.last, event.timestamp < last.timestamp {
+            var insertionIndex = rawEvents.count - 1
+            while insertionIndex > 0 && rawEvents[insertionIndex - 1].timestamp > event.timestamp {
+                insertionIndex -= 1
+            }
+            rawEvents.insert(event, at: insertionIndex)
+        } else {
+            rawEvents.append(event)
+        }
         rawEventCount = rawEvents.count
         liveActions = reduceCurrentEvents()
     }
