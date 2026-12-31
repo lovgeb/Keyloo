@@ -394,17 +394,14 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
 @MainActor
 public final class MacroRunner: ObservableObject {
     @Published public private(set) var isRunning: Bool = false
-    @Published public private(set) var isPaused: Bool = false
     @Published public private(set) var isWaitingForCyborg: Bool = false
     @Published public private(set) var cyborgPrompt: String = ""
     @Published public private(set) var cyborgContinueOnEnter: Bool = true
-    @Published public private(set) var runningMacroID: UUID?
     @Published public private(set) var runningMacroName: String = ""
     @Published public private(set) var currentStepIndex: Int = 0
     @Published public private(set) var totalSteps: Int = 0
     @Published public private(set) var currentIteration: Int = 1
     @Published public private(set) var totalIterations: Int = 1
-    @Published public private(set) var lastError: String?
 
     public var onRunLogAppended: ((UUID, MacroRunLog) -> Void)?
 
@@ -430,16 +427,13 @@ public final class MacroRunner: ObservableObject {
 
         abortFlag = false
         isRunning = true
-        isPaused = false
         isWaitingForCyborg = false
         cyborgPrompt = ""
-        runningMacroID = macro.id
         runningMacroName = macro.name
         currentStepIndex = 0
         totalSteps = macro.actions.count
         currentIteration = 1
         totalIterations = iterations
-        lastError = nil
 
         var executedCount = 0
         var runError: Error?
@@ -481,11 +475,8 @@ public final class MacroRunner: ObservableObject {
         )
 
         isRunning = false
-        isPaused = false
         isWaitingForCyborg = false
         cyborgPrompt = ""
-        runningMacroID = nil
-        lastError = wasAborted ? nil : runError?.localizedDescription
         onRunLogAppended?(macro.id, log)
         return log
     }
@@ -501,7 +492,6 @@ public final class MacroRunner: ObservableObject {
     public func resumeCyborgWait() {
         guard isWaitingForCyborg else { return }
         isWaitingForCyborg = false
-        isPaused = false
         cyborgPrompt = ""
         let cont = cyborgContinuation
         cyborgContinuation = nil
@@ -514,7 +504,6 @@ public final class MacroRunner: ObservableObject {
         if let cont = cyborgContinuation {
             cyborgContinuation = nil
             isWaitingForCyborg = false
-            isPaused = false
             cyborgPrompt = ""
             cont.resume(throwing: MacroRunnerError.aborted)
         }
@@ -589,7 +578,6 @@ public final class MacroRunner: ObservableObject {
 
     private func waitForCyborg(prompt: String, continueOnEnter: Bool) async throws {
         if abortFlag { throw MacroRunnerError.aborted }
-        isPaused = true
         isWaitingForCyborg = true
         cyborgPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         cyborgContinueOnEnter = continueOnEnter
@@ -597,7 +585,6 @@ public final class MacroRunner: ObservableObject {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             if abortFlag {
                 isWaitingForCyborg = false
-                isPaused = false
                 cyborgPrompt = ""
                 continuation.resume(throwing: MacroRunnerError.aborted)
                 return

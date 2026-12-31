@@ -8,7 +8,6 @@ public final class MacroRecorder: ObservableObject {
     @Published public private(set) var isRecording: Bool = false
     @Published public private(set) var isPickingElement: Bool = false
     @Published public private(set) var liveActions: [MacroAction] = []
-    @Published public private(set) var rawEventCount: Int = 0
     @Published public private(set) var startedAt: Date?
 
     public var ignoreBundleID: String = Bundle.main.bundleIdentifier ?? "app.keyloo.Keyloo"
@@ -42,7 +41,6 @@ public final class MacroRecorder: ObservableObject {
 
         rawEvents = []
         liveActions = []
-        rawEventCount = 0
         startedAt = Date()
         isRecording = true
 
@@ -115,7 +113,6 @@ public final class MacroRecorder: ObservableObject {
 
         rawEvents = []
         liveActions = []
-        rawEventCount = 0
         return (finalActions, start, stopped)
     }
 
@@ -190,7 +187,6 @@ public final class MacroRecorder: ObservableObject {
             return
         }
         rawEvents.append(event)
-        rawEventCount = rawEvents.count
         liveActions = reduceCurrentEvents()
     }
 
