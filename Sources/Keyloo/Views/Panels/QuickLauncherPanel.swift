@@ -74,7 +74,7 @@ private struct QuickLauncherView: View {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 18, weight: .medium))
-                    .foregroundColor(Color(red: 0.18, green: 0.50, blue: 0.93))
+                    .foregroundColor(Color.keylooAccent)
 
                 TextField("Search macros by name or hotkey…", text: $query)
                     .textFieldStyle(.plain)
@@ -206,12 +206,12 @@ private struct QuickLauncherView: View {
                         .frame(width: 24, height: 24)
                 } else {
                     RoundedRectangle(cornerRadius: 6)
-                        .fill(Color(red: 0.18, green: 0.50, blue: 0.93).opacity(isSelected ? 0.30 : 0.14))
+                        .fill(Color.keylooAccent.opacity(isSelected ? 0.30 : 0.14))
                         .frame(width: 24, height: 24)
                         .overlay(
                             Image(systemName: "bolt.fill")
                                 .font(.system(size: 11, weight: .semibold))
-                                .foregroundColor(isSelected ? .white : Color(red: 0.18, green: 0.50, blue: 0.93))
+                                .foregroundColor(isSelected ? .white : Color.keylooAccent)
                         )
                 }
             }
@@ -224,10 +224,10 @@ private struct QuickLauncherView: View {
                     if item.matchesCurrentContext {
                         Text("CURRENT APP")
                             .font(.system(size: 9, weight: .bold))
-                            .foregroundColor(isSelected ? .white : Color(red: 0.18, green: 0.50, blue: 0.93))
+                            .foregroundColor(isSelected ? .white : Color.keylooAccent)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
-                            .background(Capsule().fill(isSelected ? Color.white.opacity(0.24) : Color(red: 0.18, green: 0.50, blue: 0.93).opacity(0.14)))
+                            .background(Capsule().fill(isSelected ? Color.white.opacity(0.24) : Color.keylooAccent.opacity(0.14)))
                     }
                 }
                 Text("\(item.macro.actions.count) step(s) · \(item.macro.keyboardShortcutScope.displayName)")
@@ -250,7 +250,7 @@ private struct QuickLauncherView: View {
         .padding(.vertical, 8)
         .background(
             RoundedRectangle(cornerRadius: 9)
-                .fill(isSelected ? Color(red: 0.18, green: 0.50, blue: 0.93) : Color.clear)
+                .fill(isSelected ? Color.keylooAccent : Color.clear)
         )
     }
 

@@ -85,7 +85,7 @@ public struct MainWindowView: View {
         HStack(spacing: 12) {
             Image(systemName: "lock.shield.fill")
                 .font(.system(size: 16))
-                .foregroundColor(Color(red: 0.18, green: 0.50, blue: 0.93))
+                .foregroundColor(Color.keylooAccent)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Accessibility permission is needed for recording & global hotkeys")
                     .font(.system(size: 12, weight: .semibold))
@@ -107,7 +107,7 @@ public struct MainWindowView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(Color(red: 0.18, green: 0.50, blue: 0.93).opacity(0.10))
+        .background(Color.keylooAccent.opacity(0.10))
         .overlay(Divider(), alignment: .bottom)
     }
 
@@ -189,7 +189,7 @@ public struct MainWindowView: View {
         VStack(spacing: 16) {
             Image(systemName: "command.square.fill")
                 .font(.system(size: 48))
-                .foregroundColor(Color(red: 0.18, green: 0.50, blue: 0.93).opacity(0.85))
+                .foregroundColor(Color.keylooAccent.opacity(0.85))
             Text("Create or record a macro")
                 .font(.title2.weight(.semibold))
             Text("Turn repetitive clicks, keystrokes, text snippets, menus, and scripts into instant global shortcuts.")

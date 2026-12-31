@@ -35,10 +35,10 @@ public struct DateFormatEditorPopover: View {
                 Spacer()
                 Text(spec.format(Date()))
                     .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                    .foregroundColor(Color(red: 0.18, green: 0.50, blue: 0.93))
+                    .foregroundColor(Color.keylooAccent)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(Capsule().fill(Color(red: 0.18, green: 0.50, blue: 0.93).opacity(0.12)))
+                    .background(Capsule().fill(Color.keylooAccent.opacity(0.12)))
             }
 
             // Presets
