@@ -73,7 +73,7 @@ public struct MacroDetailView: View {
                         .font(.system(size: 12, weight: .semibold))
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(Color(red: 0.18, green: 0.50, blue: 0.93))
+                .tint(Color.keylooAccent)
                 .controlSize(.regular)
 
                 Button {

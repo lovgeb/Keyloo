@@ -44,7 +44,7 @@ public struct HotkeyRecorderView: View {
                     RoundedRectangle(cornerRadius: 7)
                         .fill(
                             isCapturing
-                                ? Color(red: 0.18, green: 0.50, blue: 0.93).opacity(0.14)
+                                ? Color.keylooAccent.opacity(0.14)
                                 : Color(NSColor.controlBackgroundColor)
                         )
                 )
@@ -52,7 +52,7 @@ public struct HotkeyRecorderView: View {
                     RoundedRectangle(cornerRadius: 7)
                         .stroke(
                             isCapturing
-                                ? Color(red: 0.18, green: 0.50, blue: 0.93)
+                                ? Color.keylooAccent
                                 : Color(NSColor.separatorColor),
                             lineWidth: isCapturing ? 1.5 : 0.8
                         )

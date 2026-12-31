@@ -106,7 +106,7 @@ private struct FloatingHUDView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: "hand.raised.fill")
-                    .foregroundColor(Color(red: 0.18, green: 0.50, blue: 0.93))
+                    .foregroundColor(Color.keylooAccent)
                 Text(appState.runner.cyborgPrompt.isEmpty ? "Paused for your input" : appState.runner.cyborgPrompt)
                     .font(.system(size: 12, weight: .semibold))
                     .lineLimit(3)

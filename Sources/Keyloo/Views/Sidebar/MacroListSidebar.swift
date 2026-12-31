@@ -131,7 +131,7 @@ private struct MacroSidebarRow: View {
                         .fill(
                             isSelected
                                 ? Color.white.opacity(0.24)
-                                : Color(red: 0.18, green: 0.50, blue: 0.93).opacity(0.16)
+                                : Color.keylooAccent.opacity(0.16)
                         )
                         .frame(width: 24, height: 24)
                         .overlay(

@@ -37,7 +37,7 @@ public struct ActionRowView: View {
             // Icon
             Image(systemName: action.kind.sfSymbolName)
                 .font(.system(size: 13, weight: .medium))
-                .foregroundColor(Color(red: 0.18, green: 0.50, blue: 0.93))
+                .foregroundColor(Color.keylooAccent)
                 .frame(width: 22, height: 22)
                 .padding(.top, 2)
 
@@ -356,14 +356,14 @@ public struct ActionRowView: View {
                     HStack(spacing: 5) {
                         Text(format.format(Date()))
                             .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                            .foregroundColor(Color(red: 0.18, green: 0.50, blue: 0.93))
+                            .foregroundColor(Color.keylooAccent)
                         Image(systemName: "chevron.down")
                             .font(.system(size: 9))
                             .foregroundColor(.secondary)
                     }
                     .padding(.horizontal, 9)
                     .padding(.vertical, 4)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(Color(red: 0.18, green: 0.50, blue: 0.93).opacity(0.10)))
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.keylooAccent.opacity(0.10)))
                 }
                 .buttonStyle(.plain)
                 .popover(isPresented: $showDatePopover, arrowEdge: .bottom) {
