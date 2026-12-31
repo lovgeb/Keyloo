@@ -61,7 +61,7 @@ public final class AppIconCache: ObservableObject {
 
     /// Optional notification `userInfo` key carrying a launched bundle identifier as a `String`
     /// (used in unit tests where `NSRunningApplication` instances cannot be constructed directly).
-    public static let launchedBundleIDUserInfoKey = "KeylooLaunchedBundleID"
+    public nonisolated static let launchedBundleIDUserInfoKey = "KeylooLaunchedBundleID"
 
     public static let shared = AppIconCache()
 
