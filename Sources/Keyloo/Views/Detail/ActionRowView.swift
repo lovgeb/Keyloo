@@ -87,7 +87,7 @@ public struct ActionRowView: View, Equatable {
             // Icon
             Image(systemName: action.kind.sfSymbolName)
                 .font(.system(size: 13, weight: .medium))
-                .foregroundColor(Color.keylooAccent)
+                .foregroundColor(KeylooTheme.accentText)
                 .frame(width: 22, height: 22)
                 .padding(.top, 2)
 
@@ -404,14 +404,14 @@ public struct ActionRowView: View, Equatable {
                     HStack(spacing: 5) {
                         Text(format.format(Date()))
                             .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                            .foregroundColor(Color.keylooAccent)
+                            .foregroundColor(KeylooTheme.accentText)
                         Image(systemName: "chevron.down")
                             .font(.system(size: 9))
                             .foregroundColor(.secondary)
                     }
                     .padding(.horizontal, 9)
                     .padding(.vertical, 4)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(Color.keylooAccent.opacity(0.10)))
+                    .background(RoundedRectangle(cornerRadius: 6).fill(KeylooTheme.accentSubtleFill))
                 }
                 .buttonStyle(.plain)
                 .popover(isPresented: $showDatePopover, arrowEdge: .bottom) {
@@ -509,11 +509,11 @@ public struct ActionRowView: View, Equatable {
                     if let res = compileResult {
                         HStack(spacing: 4) {
                             Image(systemName: res.succeeded ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                .foregroundColor(res.succeeded ? .green : .red)
+                                .foregroundColor(res.succeeded ? KeylooTheme.successText : KeylooTheme.recordText)
                                 .font(.system(size: 11))
                             Text(res.succeeded ? "Compiled successfully" : (res.errorMessage ?? "Compile error"))
                                 .font(.system(size: 11))
-                                .foregroundColor(res.succeeded ? .green : .red)
+                                .foregroundColor(res.succeeded ? KeylooTheme.successText : KeylooTheme.recordText)
                                 .lineLimit(2)
                         }
                     }
@@ -590,10 +590,10 @@ public struct ActionRowView: View, Equatable {
                     HStack(spacing: 4) {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(.system(size: 11))
-                            .foregroundColor(.orange)
+                            .foregroundColor(KeylooTheme.warningText)
                         Text("Only http:// and https:// URLs with a valid host are allowed.")
                             .font(.system(size: 11))
-                            .foregroundColor(.orange)
+                            .foregroundColor(KeylooTheme.warningText)
                     }
                 }
 
@@ -621,10 +621,10 @@ public struct ActionRowView: View, Equatable {
                     HStack(spacing: 6) {
                         Image(systemName: "exclamationmark.shield.fill")
                             .font(.system(size: 11))
-                            .foregroundColor(.red)
+                            .foregroundColor(KeylooTheme.recordText)
                         Text("Unverified browser: \(trimmedBrowserID)")
                             .font(.system(size: 11))
-                            .foregroundColor(.red)
+                            .foregroundColor(KeylooTheme.recordText)
                             .lineLimit(1)
                         Button("Reset to Default") {
                             updateKind(.openURL(urlString: urlString, browserBundleID: nil))

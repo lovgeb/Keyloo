@@ -80,7 +80,7 @@ public struct MacroDetailView: View {
                         .font(.system(size: 12, weight: .semibold))
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(Color.keylooAccent)
+                .tint(KeylooTheme.accentFill)
                 .controlSize(.regular)
 
                 DetailRecordButton(recorder: appState.recorder) {
@@ -190,10 +190,10 @@ public struct MacroDetailView: View {
                         HStack(spacing: 5) {
                             Image(systemName: conflict.isSevere ? "exclamationmark.triangle.fill" : "info.circle.fill")
                                 .font(.system(size: 11))
-                                .foregroundColor(conflict.isSevere ? .red : .orange)
+                                .foregroundColor(conflict.isSevere ? KeylooTheme.recordText : KeylooTheme.warningText)
                             Text(conflict.message)
                                 .font(.system(size: 11, weight: .medium))
-                                .foregroundColor(conflict.isSevere ? .red : .orange)
+                                .foregroundColor(conflict.isSevere ? KeylooTheme.recordText : KeylooTheme.warningText)
                         }
                     }
                 }
@@ -459,7 +459,7 @@ public struct MacroDetailView: View {
                     ForEach(logs) { log in
                         HStack(spacing: 8) {
                             Image(systemName: log.succeeded ? "checkmark.circle.fill" : (log.aborted ? "stop.circle.fill" : "xmark.circle.fill"))
-                                .foregroundColor(log.succeeded ? .green : (log.aborted ? .orange : .red))
+                                .foregroundColor(log.succeeded ? KeylooTheme.successText : (log.aborted ? KeylooTheme.warningText : KeylooTheme.recordText))
                                 .font(.system(size: 12))
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(log.startedAt, style: .time)
@@ -502,10 +502,10 @@ private struct DetailRecordButton: View {
                 systemImage: isRecording ? "stop.fill" : "record.circle"
             )
             .font(.system(size: 12, weight: .medium))
-            .foregroundColor(isRecording ? .white : Color(red: 1.0, green: 0.36, blue: 0.36))
+            .foregroundColor(isRecording ? .white : KeylooTheme.recordText)
         }
         .buttonStyle(.bordered)
-        .tint(isRecording ? .red : nil)
+        .tint(isRecording ? KeylooTheme.recordFill : nil)
         .controlSize(.regular)
         .onReceive(recorder.$isRecording.removeDuplicates()) { recording in
             isRecording = recording

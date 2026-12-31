@@ -130,7 +130,7 @@ private struct SidebarRecordButton: View {
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(.borderedProminent)
-        .tint(isRecording ? .red : Color(red: 0.86, green: 0.27, blue: 0.29))
+        .tint(KeylooTheme.recordFill)
         .controlSize(.small)
         .onReceive(recorder.$isRecording.removeDuplicates()) { recording in
             isRecording = recording
@@ -158,14 +158,14 @@ private struct MacroSidebarRow: View {
                     RoundedRectangle(cornerRadius: 6)
                         .fill(
                             isSelected
-                                ? Color.white.opacity(0.24)
-                                : Color.keylooAccent.opacity(0.16)
+                                ? KeylooTheme.selectedRowPillFill
+                                : KeylooTheme.accentSubtleFill
                         )
                         .frame(width: 24, height: 24)
                         .overlay(
                             Image(systemName: "bolt.fill")
                                 .font(.system(size: 11, weight: .semibold))
-                                .foregroundColor(isSelected ? .white : Color(red: 0.24, green: 0.56, blue: 0.96))
+                                .foregroundColor(isSelected ? KeylooTheme.onAccentText : KeylooTheme.accentText)
                         )
                 }
             }

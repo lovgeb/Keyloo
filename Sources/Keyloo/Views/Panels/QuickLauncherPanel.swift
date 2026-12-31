@@ -96,7 +96,7 @@ private struct QuickLauncherView: View {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 18, weight: .medium))
-                    .foregroundColor(Color.keylooAccent)
+                    .foregroundColor(KeylooTheme.accentText)
 
                 TextField("Search macros by name or hotkey…", text: $query)
                     .textFieldStyle(.plain)
@@ -278,12 +278,12 @@ private struct QuickLauncherView: View {
                     AppIconView(bundleID: bundleID, size: 24)
                 } else {
                     RoundedRectangle(cornerRadius: 6)
-                        .fill(Color.keylooAccent.opacity(isSelected ? 0.30 : 0.14))
+                        .fill(isSelected ? KeylooTheme.selectedRowPillFill : KeylooTheme.accentSubtleFill)
                         .frame(width: 24, height: 24)
                         .overlay(
                             Image(systemName: "bolt.fill")
                                 .font(.system(size: 11, weight: .semibold))
-                                .foregroundColor(isSelected ? .white : Color.keylooAccent)
+                                .foregroundColor(isSelected ? KeylooTheme.onAccentText : KeylooTheme.accentText)
                         )
                 }
             }
@@ -292,19 +292,20 @@ private struct QuickLauncherView: View {
                 HStack(spacing: 6) {
                     Text(item.macro.name)
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(isSelected ? .white : .primary)
+                        .foregroundColor(isSelected ? KeylooTheme.onAccentText : .primary)
                     if item.matchesCurrentContext {
-                        Text("CURRENT APP")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundColor(isSelected ? .white : Color.keylooAccent)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Capsule().fill(isSelected ? Color.white.opacity(0.24) : Color.keylooAccent.opacity(0.14)))
+                        StatusBadge(
+                            "CURRENT APP",
+                            tone: isSelected ? .onAccent : .accent,
+                            font: .system(size: 9, weight: .bold),
+                            horizontalPadding: 5,
+                            verticalPadding: 1
+                        )
                     }
                 }
                 Text("\(item.macro.actions.count) step(s) · \(item.macro.keyboardShortcutScope.displayName)")
                     .font(.system(size: 11))
-                    .foregroundColor(isSelected ? .white.opacity(0.85) : .secondary)
+                    .foregroundColor(isSelected ? KeylooTheme.selectedRowSubtitle : .secondary)
             }
 
             Spacer()
@@ -312,17 +313,17 @@ private struct QuickLauncherView: View {
             if let sc = item.macro.keyboardShortcut {
                 Text(sc.displayString)
                     .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .foregroundColor(isSelected ? .white : .secondary)
+                    .foregroundColor(isSelected ? KeylooTheme.onAccentText : .secondary)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(RoundedRectangle(cornerRadius: 5).fill(isSelected ? Color.white.opacity(0.22) : Color(NSColor.controlBackgroundColor)))
+                    .background(RoundedRectangle(cornerRadius: 5).fill(isSelected ? KeylooTheme.selectedRowPillFill : Color(NSColor.controlBackgroundColor)))
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(
             RoundedRectangle(cornerRadius: 9)
-                .fill(isSelected ? Color.keylooAccent : Color.clear)
+                .fill(isSelected ? KeylooTheme.accentFill : Color.clear)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 9)

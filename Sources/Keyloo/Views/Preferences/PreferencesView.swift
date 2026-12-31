@@ -180,18 +180,16 @@ private struct PermissionsTabView: View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: granted == true ? "checkmark.shield.fill" : (granted == false ? "exclamationmark.shield.fill" : "shield"))
                 .font(.system(size: 24))
-                .foregroundColor(granted == true ? .green : (granted == false ? .orange : .accentColor))
+                .foregroundColor(granted == true ? KeylooTheme.successText : (granted == false ? KeylooTheme.warningText : KeylooTheme.accentText))
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text(title).font(.system(size: 14, weight: .semibold))
                     if let granted = granted {
-                        Text(granted ? "Granted" : "Not Granted")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundColor(granted ? .green : .orange)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill((granted ? Color.green : Color.orange).opacity(0.14)))
+                        StatusBadge(
+                            granted ? "Granted" : "Not Granted",
+                            tone: granted ? .success : .warning
+                        )
                     }
                 }
                 Text(description)

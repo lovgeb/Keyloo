@@ -33,12 +33,13 @@ public struct DateFormatEditorPopover: View {
                 Text("Date Format")
                     .font(.system(size: 13, weight: .semibold))
                 Spacer()
-                Text(spec.format(Date()))
-                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                    .foregroundColor(Color.keylooAccent)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(Color.keylooAccent.opacity(0.12)))
+                StatusBadge(
+                    spec.format(Date()),
+                    tone: .accent,
+                    font: .system(size: 12, weight: .semibold, design: .monospaced),
+                    horizontalPadding: 8,
+                    verticalPadding: 3
+                )
             }
 
             // Presets
