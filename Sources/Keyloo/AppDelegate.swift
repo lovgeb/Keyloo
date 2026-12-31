@@ -16,9 +16,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
         wireCallbacks()
         setupMainMenu()
-        setupStatusBarItem()
+        syncStatusBarItem()
         showMainWindow()
-        rebuildStatusMenu()
     }
 
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -54,8 +53,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         appState.onShowHUD = { [weak self] in self?.showHUDPanel() }
         appState.onHideHUD = { [weak self] in self?.hudPanel?.orderOut(nil) }
         appState.onStatusIconStateChanged = { [weak self] in
-            self?.updateStatusIcon()
-            self?.rebuildStatusMenu()
+            self?.syncStatusBarItem()
         }
     }
 
@@ -188,7 +186,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     // MARK: - Menu Bar Status Item
 
-    private func setupStatusBarItem() {
+    private func syncStatusBarItem() {
         if appState.preferences.showMenuBarIcon {
             if statusItem == nil {
                 statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -202,14 +200,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     private func updateStatusIcon() {
-        if appState.preferences.showMenuBarIcon && statusItem == nil {
-            statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        } else if !appState.preferences.showMenuBarIcon, let existing = statusItem {
-            NSStatusBar.system.removeStatusItem(existing)
-            statusItem = nil
-            return
-        }
-
         guard let button = statusItem?.button else { return }
         let symbolName: String
         let description: String
