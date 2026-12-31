@@ -82,16 +82,16 @@ public enum EventReducer {
                 )
                 lastEventTimestamp = event.timestamp
 
-            case .keyDown(let keystroke, let characters, let clipboardText):
+            case .keyDown(let keystroke, let characters, _):
                 maybeInsertWait(at: event.timestamp, app: event.app)
                 lastClickMeta = nil
 
-                // Detect Cmd+V paste
+                // Detect Cmd+V paste (never persist captured clipboard contents)
                 if keystroke.key == .v && keystroke.modifiers.hotkeyComparable == [.command] {
                     flushTextBuffer()
                     actions.append(
                         MacroAction(
-                            kind: .pasteText(text: clipboardText ?? "", strategy: .currentClipboard),
+                            kind: .pasteText(text: "", strategy: .currentClipboard),
                             appScope: event.app
                         )
                     )

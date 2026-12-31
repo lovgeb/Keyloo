@@ -1,17 +1,14 @@
 import Foundation
 
 public struct MacroURLCommand: Equatable, Sendable {
-    public enum Target: Equatable, Sendable {
-        case id(UUID)
-        case name(String)
-    }
-
-    public var target: Target
+    public var macroID: UUID
+    public var token: String
     public var repeatCount: Int
 
-    public init(target: Target, repeatCount: Int = 1) {
-        self.target = target
-        self.repeatCount = max(1, repeatCount)
+    public init(macroID: UUID, token: String, repeatCount: Int = 1) {
+        self.macroID = macroID
+        self.token = token
+        self.repeatCount = MacroLimits.clampRepeatCount(repeatCount)
     }
 }
 
@@ -19,7 +16,8 @@ public enum MacroURLParser {
     public static let scheme = "keyloo"
     public static let runMacroHost = "run-macro"
 
-    /// Parses `keyloo://run-macro/<uuid-or-percent-encoded-name>?repeat=N`.
+    /// Parses `keyloo://run-macro/<uuid>?token=<secret>&repeat=N`.
+    /// Rejects name-based targets and URLs without a non-empty authorization token.
     public static func parse(_ url: URL) -> MacroURLCommand? {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               components.scheme?.lowercased() == scheme,
@@ -31,29 +29,59 @@ public enum MacroURLParser {
         guard !trimmedPath.isEmpty else { return nil }
 
         let decoded = trimmedPath.removingPercentEncoding ?? trimmedPath
-        guard !decoded.isEmpty else { return nil }
+        guard let uuid = UUID(uuidString: decoded) else {
+            return nil
+        }
+
+        guard let rawToken = components.queryItems?.first(where: { $0.name.lowercased() == "token" })?.value else {
+            return nil
+        }
+        let token = rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { return nil }
 
         var repeatCount = 1
         if let rawRepeat = components.queryItems?.first(where: { $0.name.lowercased() == "repeat" })?.value,
            let parsed = Int(rawRepeat),
            parsed >= 1 {
-            repeatCount = min(parsed, 1000)
+            repeatCount = MacroLimits.clampRepeatCount(parsed)
         }
 
-        if let uuid = UUID(uuidString: decoded) {
-            return MacroURLCommand(target: .id(uuid), repeatCount: repeatCount)
-        }
-        return MacroURLCommand(target: .name(decoded), repeatCount: repeatCount)
+        return MacroURLCommand(macroID: uuid, token: token, repeatCount: repeatCount)
     }
 
-    public static func makeRunURL(for macro: Macro, repeatCount: Int = 1) -> URL {
+    public static func makeRunURL(for macro: Macro, token: String, repeatCount: Int = 1) -> URL {
         var components = URLComponents()
         components.scheme = scheme
         components.host = runMacroHost
         components.path = "/\(macro.id.uuidString)"
-        if repeatCount > 1 {
-            components.queryItems = [URLQueryItem(name: "repeat", value: "\(repeatCount)")]
+        var queryItems = [URLQueryItem(name: "token", value: token)]
+        let clampedRepeat = MacroLimits.clampRepeatCount(repeatCount)
+        if clampedRepeat > 1 {
+            queryItems.append(URLQueryItem(name: "repeat", value: "\(clampedRepeat)"))
         }
+        components.queryItems = queryItems
         return components.url!
+    }
+
+    /// Compares two non-empty secret strings in constant time to prevent timing side channels.
+    public static func constantTimeEquals(_ lhs: String, _ rhs: String) -> Bool {
+        let a = Array(lhs.utf8)
+        let b = Array(rhs.utf8)
+        guard !a.isEmpty, a.count == b.count else { return false }
+        var diff: UInt8 = 0
+        for i in 0..<a.count {
+            diff |= a[i] ^ b[i]
+        }
+        return diff == 0
+    }
+
+    /// Generates a 256-bit cryptographically random hex token for authenticating `keyloo://` URLs.
+    public static func generateSecretToken() -> String {
+        var rng = SystemRandomNumberGenerator()
+        var bytes = [UInt8](repeating: 0, count: 32)
+        for i in 0..<bytes.count {
+            bytes[i] = UInt8.random(in: 0...255, using: &rng)
+        }
+        return bytes.map { String(format: "%02x", $0) }.joined()
     }
 }

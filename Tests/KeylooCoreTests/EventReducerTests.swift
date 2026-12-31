@@ -42,7 +42,7 @@ final class EventReducerTests: XCTestCase {
         let actions = EventReducer.reduce(events)
         XCTAssertEqual(actions.count, 3)
         XCTAssertEqual(actions[0].kind, .typedText(text: "ok"))
-        XCTAssertEqual(actions[1].kind, .pasteText(text: "hello", strategy: .currentClipboard))
+        XCTAssertEqual(actions[1].kind, .pasteText(text: "", strategy: .currentClipboard))
         XCTAssertEqual(actions[2].kind, .systemKeystroke(Keystroke(key: .s, modifiers: [.command])))
     }
 

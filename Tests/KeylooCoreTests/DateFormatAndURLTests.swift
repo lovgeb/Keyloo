@@ -24,18 +24,95 @@ final class DateFormatAndURLTests: XCTestCase {
 
     func testMacroURLParserValidAndInvalidURLs() {
         let id = UUID()
-        let uuidURL = URL(string: "keyloo://run-macro/\(id.uuidString)?repeat=4")!
-        XCTAssertEqual(MacroURLParser.parse(uuidURL), MacroURLCommand(target: .id(id), repeatCount: 4))
+        let token = MacroURLParser.generateSecretToken()
+        XCTAssertEqual(token.count, 64)
+        XCTAssertTrue(MacroURLParser.constantTimeEquals(token, token))
+        XCTAssertFalse(MacroURLParser.constantTimeEquals(token, "wrong-token"))
+        XCTAssertFalse(MacroURLParser.constantTimeEquals("", ""))
 
-        let nameURL = URL(string: "keyloo://run-macro/Insert%20Today%27s%20Date")!
-        XCTAssertEqual(MacroURLParser.parse(nameURL), MacroURLCommand(target: .name("Insert Today's Date"), repeatCount: 1))
+        let uuidURL = URL(string: "keyloo://run-macro/\(id.uuidString)?token=\(token)&repeat=4")!
+        XCTAssertEqual(
+            MacroURLParser.parse(uuidURL),
+            MacroURLCommand(macroID: id, token: token, repeatCount: 4)
+        )
 
-        XCTAssertNil(MacroURLParser.parse(URL(string: "https://example.com/run-macro/abc")!))
-        XCTAssertNil(MacroURLParser.parse(URL(string: "keyloo://other/abc")!))
-        XCTAssertNil(MacroURLParser.parse(URL(string: "keyloo://run-macro/")!))
+        // Repeat count is clamped to MacroLimits.maxRepeatCount
+        let hugeRepeatURL = URL(string: "keyloo://run-macro/\(id.uuidString)?token=\(token)&repeat=999999")!
+        XCTAssertEqual(
+            MacroURLParser.parse(hugeRepeatURL)?.repeatCount,
+            MacroLimits.maxRepeatCount
+        )
+
+        // Rejects missing token, empty token, and name-based targets
+        XCTAssertNil(MacroURLParser.parse(URL(string: "keyloo://run-macro/\(id.uuidString)?repeat=4")!))
+        XCTAssertNil(MacroURLParser.parse(URL(string: "keyloo://run-macro/\(id.uuidString)?token=")!))
+        XCTAssertNil(MacroURLParser.parse(URL(string: "keyloo://run-macro/Insert%20Today%27s%20Date?token=\(token)")!))
+        XCTAssertNil(MacroURLParser.parse(URL(string: "https://example.com/run-macro/\(id.uuidString)?token=\(token)")!))
+        XCTAssertNil(MacroURLParser.parse(URL(string: "keyloo://other/\(id.uuidString)?token=\(token)")!))
+        XCTAssertNil(MacroURLParser.parse(URL(string: "keyloo://run-macro/?token=\(token)")!))
 
         let macro = Macro(id: id, name: "Test")
-        XCTAssertEqual(MacroURLParser.makeRunURL(for: macro, repeatCount: 3).absoluteString, "keyloo://run-macro/\(id.uuidString)?repeat=3")
+        let builtURL = MacroURLParser.makeRunURL(for: macro, token: token, repeatCount: 3)
+        XCTAssertEqual(
+            MacroURLParser.parse(builtURL),
+            MacroURLCommand(macroID: id, token: token, repeatCount: 3)
+        )
+    }
+
+    func testOpenURLValidatorSchemesAndBrowsers() {
+        XCTAssertNotNil(OpenURLValidator.validatedURL(from: "https://example.com/path?a=1"))
+        XCTAssertNotNil(OpenURLValidator.validatedURL(from: "http://example.com"))
+        XCTAssertNotNil(OpenURLValidator.validatedURL(from: "HTTPS://EXAMPLE.COM"))
+        XCTAssertNotNil(OpenURLValidator.validatedURL(from: "  HTTP://example.org/test  "))
+
+        XCTAssertNil(OpenURLValidator.validatedURL(from: "file:///etc/passwd"))
+        XCTAssertNil(OpenURLValidator.validatedURL(from: "smb://server/share"))
+        XCTAssertNil(OpenURLValidator.validatedURL(from: "ssh://user@host"))
+        XCTAssertNil(OpenURLValidator.validatedURL(from: "shortcuts://run-shortcut?name=Test"))
+        XCTAssertNil(OpenURLValidator.validatedURL(from: "keyloo://run-macro/123"))
+        XCTAssertNil(OpenURLValidator.validatedURL(from: "https://"))
+        XCTAssertNil(OpenURLValidator.validatedURL(from: ""))
+
+        let browsers: Set<String> = ["com.apple.Safari", "com.google.Chrome"]
+        XCTAssertTrue(OpenURLValidator.isAllowedBrowserBundleID(nil, allowedBrowserBundleIDs: browsers))
+        XCTAssertTrue(OpenURLValidator.isAllowedBrowserBundleID("", allowedBrowserBundleIDs: browsers))
+        XCTAssertTrue(OpenURLValidator.isAllowedBrowserBundleID("com.apple.Safari", allowedBrowserBundleIDs: browsers))
+        XCTAssertTrue(OpenURLValidator.isAllowedBrowserBundleID("com.apple.safari", allowedBrowserBundleIDs: browsers))
+        XCTAssertFalse(OpenURLValidator.isAllowedBrowserBundleID("com.apple.Terminal", allowedBrowserBundleIDs: browsers))
+
+        let openAction = MacroAction(kind: .openURL(urlString: "https://example.com", browserBundleID: "com.apple.Safari"))
+        XCTAssertTrue(openAction.summary.contains("com.apple.Safari"))
+    }
+
+    func testMacroLegacyJSONDecodingDefaultsAllowURLTriggerFalseAndClampsValues() throws {
+        let id = UUID()
+        let actionID = UUID()
+        let legacyJSON = """
+        {
+          "id": "\(id.uuidString)",
+          "name": "Legacy Macro",
+          "actions": [
+            {
+              "id": "\(actionID.uuidString)",
+              "kind": { "manualWait": { "seconds": 999999.0 } },
+              "waitBeforeSeconds": 50000.0,
+              "shouldAutoLaunchApp": false
+            }
+          ],
+          "repeatCount": 999999,
+          "keyboardShortcutScope": { "global": {} },
+          "shouldResizeWindowsBeforeActions": false,
+          "shouldConvertAllClicksToCoordinate": false,
+          "runLogs": []
+        }
+        """
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let decoded = try decoder.decode(Macro.self, from: Data(legacyJSON.utf8))
+        XCTAssertFalse(decoded.allowURLTrigger)
+        XCTAssertEqual(decoded.repeatCount, MacroLimits.maxRepeatCount)
+        XCTAssertEqual(decoded.actions[0].waitBeforeSeconds, MacroLimits.maxWaitSeconds)
+        XCTAssertEqual(decoded.actions[0].kind, .manualWait(seconds: MacroLimits.maxWaitSeconds))
     }
 
     func testRelativePointCornerResolution() {

@@ -144,7 +144,9 @@ public struct ActionRowView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Picker("Strategy", selection: Binding(
                     get: { strategy },
-                    set: { updateKind(.pasteText(text: text, strategy: $0)) }
+                    set: { newStrategy in
+                        updateKind(.pasteText(text: newStrategy == .currentClipboard ? "" : text, strategy: newStrategy))
+                    }
                 )) {
                     ForEach(PasteStrategy.allCases, id: \.self) { s in
                         Text(s.displayName).tag(s)
@@ -506,15 +508,71 @@ public struct ActionRowView: View {
             .frame(maxWidth: 280)
 
         case .openURL(let urlString, let browserBundleID):
-            TextField(
-                "https://example.com",
-                text: Binding(
-                    get: { urlString },
-                    set: { updateKind(.openURL(urlString: $0, browserBundleID: browserBundleID)) }
+            let browsers = AppIconCache.shared.installedWebBrowsers()
+            let trimmedBrowserID = browserBundleID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let isKnownBrowser = trimmedBrowserID.isEmpty
+                || browsers.contains(where: { $0.bundleID.caseInsensitiveCompare(trimmedBrowserID) == .orderedSame })
+
+            VStack(alignment: .leading, spacing: 6) {
+                TextField(
+                    "https://example.com",
+                    text: Binding(
+                        get: { urlString },
+                        set: { updateKind(.openURL(urlString: $0, browserBundleID: browserBundleID)) }
+                    )
                 )
-            )
-            .textFieldStyle(.roundedBorder)
-            .font(.system(size: 12))
+                .textFieldStyle(.roundedBorder)
+                .font(.system(size: 12))
+
+                if !urlString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    && !OpenURLValidator.isValidWebURL(urlString) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 11))
+                            .foregroundColor(.orange)
+                        Text("Only http:// and https:// URLs with a valid host are allowed.")
+                            .font(.system(size: 11))
+                            .foregroundColor(.orange)
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    Text("Browser:")
+                        .font(.system(size: 11))
+                        .foregroundColor(.secondary)
+
+                    Picker("Browser", selection: Binding(
+                        get: { isKnownBrowser ? trimmedBrowserID : "" },
+                        set: { newID in
+                            updateKind(.openURL(urlString: urlString, browserBundleID: newID.isEmpty ? nil : newID))
+                        }
+                    )) {
+                        Text("Default Browser").tag("")
+                        ForEach(browsers, id: \.bundleID) { browser in
+                            Text(browser.name).tag(browser.bundleID)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: 200)
+                }
+
+                if !isKnownBrowser {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.shield.fill")
+                            .font(.system(size: 11))
+                            .foregroundColor(.red)
+                        Text("Unverified browser: \(trimmedBrowserID)")
+                            .font(.system(size: 11))
+                            .foregroundColor(.red)
+                            .lineLimit(1)
+                        Button("Reset to Default") {
+                            updateKind(.openURL(urlString: urlString, browserBundleID: nil))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                }
+            }
         }
     }
 }

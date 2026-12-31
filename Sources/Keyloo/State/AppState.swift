@@ -13,10 +13,53 @@ public struct KeylooPreferences: Codable, Equatable {
     public var insertWaitThresholdEnabled: Bool = false
     public var insertWaitThresholdSeconds: Double = 2.0
 
+    public var enableURLTriggers: Bool = false
+    public var confirmURLTriggers: Bool = true
+    public var urlTriggerSecret: String = ""
+
     public var quickLauncherHotkey: Keystroke = Keystroke(key: .space, modifiers: [.option, .command])
     public var quickRecordHotkey: Keystroke = Keystroke(key: .r, modifiers: [.control, .option, .command])
     public var runLastRecordedHotkey: Keystroke = Keystroke(key: .l, modifiers: [.control, .option, .command])
     public var repeatLastRecordedHotkey: Keystroke = Keystroke(key: .p, modifiers: [.control, .option, .command])
+
+    public init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case launchAtLogin
+        case showMenuBarIcon
+        case hideMainWindowOnClose
+        case enableMouseWiggleAbort
+        case insertWaitThresholdEnabled
+        case insertWaitThresholdSeconds
+        case enableURLTriggers
+        case confirmURLTriggers
+        case urlTriggerSecret
+        case quickLauncherHotkey
+        case quickRecordHotkey
+        case runLastRecordedHotkey
+        case repeatLastRecordedHotkey
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.launchAtLogin = try container.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
+        self.showMenuBarIcon = try container.decodeIfPresent(Bool.self, forKey: .showMenuBarIcon) ?? true
+        self.hideMainWindowOnClose = try container.decodeIfPresent(Bool.self, forKey: .hideMainWindowOnClose) ?? true
+        self.enableMouseWiggleAbort = try container.decodeIfPresent(Bool.self, forKey: .enableMouseWiggleAbort) ?? true
+        self.insertWaitThresholdEnabled = try container.decodeIfPresent(Bool.self, forKey: .insertWaitThresholdEnabled) ?? false
+        self.insertWaitThresholdSeconds = try container.decodeIfPresent(Double.self, forKey: .insertWaitThresholdSeconds) ?? 2.0
+        self.enableURLTriggers = try container.decodeIfPresent(Bool.self, forKey: .enableURLTriggers) ?? false
+        self.confirmURLTriggers = try container.decodeIfPresent(Bool.self, forKey: .confirmURLTriggers) ?? true
+        self.urlTriggerSecret = try container.decodeIfPresent(String.self, forKey: .urlTriggerSecret) ?? ""
+        self.quickLauncherHotkey = try container.decodeIfPresent(Keystroke.self, forKey: .quickLauncherHotkey)
+            ?? Keystroke(key: .space, modifiers: [.option, .command])
+        self.quickRecordHotkey = try container.decodeIfPresent(Keystroke.self, forKey: .quickRecordHotkey)
+            ?? Keystroke(key: .r, modifiers: [.control, .option, .command])
+        self.runLastRecordedHotkey = try container.decodeIfPresent(Keystroke.self, forKey: .runLastRecordedHotkey)
+            ?? Keystroke(key: .l, modifiers: [.control, .option, .command])
+        self.repeatLastRecordedHotkey = try container.decodeIfPresent(Keystroke.self, forKey: .repeatLastRecordedHotkey)
+            ?? Keystroke(key: .p, modifiers: [.control, .option, .command])
+    }
 }
 
 @MainActor
@@ -36,6 +79,18 @@ public final class AppState: ObservableObject {
     @Published public var statusMessage: String?
     @Published public var alertTitle: String?
     @Published public var alertMessage: String?
+
+    @Published public var pendingImportPlan: MacroImportPlan?
+    @Published public var pendingImportSourceName: String?
+
+    @Published public var storeCorruptionMessage: String?
+    @Published public var storeCorruptionBackupURL: URL?
+    @Published public var storeSkippedEntryCount: Int = 0
+    @Published public var persistenceErrorMessage: String?
+
+    public var isPersistenceBlocked: Bool {
+        storeCorruptionMessage != nil
+    }
 
     @Published public var activeAppWhenLauncherOpened: AppReference?
     @Published public var activeWebsiteWhenLauncherOpened: String?
@@ -201,6 +256,10 @@ public final class AppState: ObservableObject {
             .dropFirst()
             .sink { [weak self] prefs in
                 guard let self = self else { return }
+                if prefs.enableURLTriggers && prefs.urlTriggerSecret.isEmpty {
+                    self.preferences.urlTriggerSecret = MacroURLParser.generateSecretToken()
+                    return
+                }
                 self.savePreferences(prefs)
                 self.recorder.insertWaitThresholdSeconds = prefs.insertWaitThresholdEnabled
                     ? prefs.insertWaitThresholdSeconds
@@ -261,23 +320,64 @@ public final class AppState: ObservableObject {
     // MARK: - Persistence
 
     private func loadMacros() {
-        do {
-            macros = try persistence.load()
-            selectedMacroID = macros.first?.id
-        } catch {
-            macros = StarterMacros.defaults()
-            selectedMacroID = macros.first?.id
-            showAlert(title: "Could not load macros", message: error.localizedDescription)
+        let result = persistence.loadWithRecovery()
+        macros = result.macros
+        selectedMacroID = macros.first?.id
+        if result.hadCorruption {
+            storeCorruptionMessage = result.loadErrorMessage ?? "The macro library file was corrupted."
+            storeCorruptionBackupURL = result.quarantineBackupURL
+            storeSkippedEntryCount = result.skippedEntryCount
+        } else {
+            storeCorruptionMessage = nil
+            storeCorruptionBackupURL = nil
+            storeSkippedEntryCount = 0
         }
     }
 
     public func persistMacros() {
+        guard !isPersistenceBlocked else {
+            syncHotkeys()
+            return
+        }
         do {
             try persistence.save(macros)
+            persistenceErrorMessage = nil
         } catch {
-            showToast("Save failed: \(error.localizedDescription)")
+            persistenceErrorMessage = "Failed to save macros: \(error.localizedDescription)"
         }
         syncHotkeys()
+    }
+
+    public func revealCorruptedBackupInFinder() {
+        let targetURL = storeCorruptionBackupURL ?? persistence.fileURL
+        NSWorkspace.shared.activateFileViewerSelecting([targetURL])
+    }
+
+    public func retryLoadMacros() {
+        loadMacros()
+        syncHotkeys()
+        if !isPersistenceBlocked {
+            showToast("Reloaded macro library successfully")
+        }
+    }
+
+    public func acceptRecoveryAndResumeSaving() {
+        storeCorruptionMessage = nil
+        storeCorruptionBackupURL = nil
+        storeSkippedEntryCount = 0
+        persistMacros()
+        showToast("Resumed saving macro library")
+    }
+
+    public func resetStoreToStarterDefaults() {
+        macros = StarterMacros.defaults()
+        selectedMacroID = macros.first?.id
+        undoRedo.clear()
+        storeCorruptionMessage = nil
+        storeCorruptionBackupURL = nil
+        storeSkippedEntryCount = 0
+        persistMacros()
+        showToast("Reset macro library to starter defaults")
     }
 
     private func mutateMacros(recordUndo: Bool = true, _ block: (inout [Macro]) -> Void) {
@@ -619,31 +719,88 @@ public final class AppState: ObservableObject {
 
     // MARK: - URL Scheme & Import/Export
 
+    public func regenerateURLTriggerSecret() {
+        preferences.urlTriggerSecret = MacroURLParser.generateSecretToken()
+        showToast("Regenerated URL trigger secret; existing links must be re-copied")
+    }
+
+    @discardableResult
+    private func ensureURLTriggerSecret() -> String {
+        if preferences.urlTriggerSecret.isEmpty {
+            preferences.urlTriggerSecret = MacroURLParser.generateSecretToken()
+        }
+        return preferences.urlTriggerSecret
+    }
+
     public func handleIncomingURL(_ url: URL) {
         if url.isFileURL && url.pathExtension.lowercased() == "keyloo" {
             importBundle(from: url)
             return
         }
-        guard let command = MacroURLParser.parse(url) else { return }
-        let matched: Macro?
-        switch command.target {
-        case .id(let uuid):
-            matched = macros.first(where: { $0.id == uuid })
-        case .name(let name):
-            matched = macros.first(where: { $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame })
+
+        guard preferences.enableURLTriggers else {
+            showToast("Blocked keyloo:// URL — enable URL triggers in Settings first")
+            return
         }
-        guard let macro = matched else {
+
+        guard let command = MacroURLParser.parse(url) else {
+            showToast("Rejected invalid or unauthorized keyloo:// URL")
+            return
+        }
+
+        guard !preferences.urlTriggerSecret.isEmpty,
+              MacroURLParser.constantTimeEquals(command.token, preferences.urlTriggerSecret) else {
+            showToast("Rejected keyloo:// URL with invalid token")
+            return
+        }
+
+        guard let macro = macros.first(where: { $0.id == command.macroID }) else {
             showToast("Macro not found for URL")
             return
         }
+
+        guard macro.allowURLTrigger else {
+            showToast("URL triggers are disabled for \"\(macro.name)\"")
+            return
+        }
+
+        if preferences.confirmURLTriggers {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "Run \"\(macro.name)\" from external URL?"
+            let previewSteps = macro.actions.prefix(4).map { "• \($0.summary)" }.joined(separator: "\n")
+            let extraCount = max(0, macro.actions.count - 4)
+            let suffix = extraCount > 0 ? "\n…and \(extraCount) more step(s)" : ""
+            alert.informativeText = "Repeat count: \(command.repeatCount)\nSteps (\(macro.actions.count)):\n\(previewSteps)\(suffix)"
+            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: "Run Macro")
+            let response = alert.runModal()
+            guard response == .alertSecondButtonReturn else {
+                showToast("Cancelled URL trigger for \"\(macro.name)\"")
+                return
+            }
+        }
+
         runMacro(macro, repeatCount: command.repeatCount)
     }
 
     public func copyRunURL(for macro: Macro) {
-        let url = MacroURLParser.makeRunURL(for: macro)
+        guard preferences.enableURLTriggers else {
+            showToast("Enable URL triggers in Settings → General before copying a run URL")
+            return
+        }
+        let secret = ensureURLTriggerSecret()
+        if !macro.allowURLTrigger {
+            mutateMacros { list in
+                if let idx = list.firstIndex(where: { $0.id == macro.id }) {
+                    list[idx].allowURLTrigger = true
+                }
+            }
+        }
+        let url = MacroURLParser.makeRunURL(for: macro, token: secret)
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(url.absoluteString, forType: .string)
-        showToast("Copied \(url.absoluteString)")
+        showToast("Copied authorized run URL for \"\(macro.name)\"")
     }
 
     public func exportMacros(_ list: [Macro], suggestedName: String) {
@@ -681,36 +838,45 @@ public final class AppState: ObservableObject {
                         NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil
                     }
             )
+            let allowedBrowsers = LiveMacroActionExecutor.registeredWebBrowserBundleIDs()
             let plan = MacroImporter.prepareImport(
                 bundle: bundle,
                 existingMacros: macros,
                 installedBundleIDs: installedIDs,
-                globalActions: globalActionDefinitions
+                globalActions: globalActionDefinitions,
+                allowedBrowserBundleIDs: allowedBrowsers
             )
-            mutateMacros { list in
-                list.insert(contentsOf: plan.importedMacros, at: 0)
-            }
-            selectedMacroID = plan.importedMacros.first?.id
-
-            var notes: [String] = []
-            if !plan.hotkeyConflicts.isEmpty {
-                let names = Set(plan.hotkeyConflicts.map(\.macroName)).sorted().joined(separator: ", ")
-                notes.append("Hotkey conflicts detected in: \(names)")
-            }
-            if !plan.missingAppBundleIDs.isEmpty {
-                notes.append("Referenced apps not installed: \(plan.missingAppBundleIDs.joined(separator: ", "))")
-            }
-            if !notes.isEmpty {
-                showAlert(
-                    title: "Imported \(plan.importedMacros.count) Macro(s) with Warnings",
-                    message: notes.joined(separator: "\n\n")
-                )
-            } else {
-                showToast("Imported \(plan.importedMacros.count) macro(s)")
-            }
+            pendingImportPlan = plan
+            pendingImportSourceName = url.lastPathComponent
+            onShowMainWindow?()
         } catch {
             showAlert(title: "Import Failed", message: error.localizedDescription)
         }
+    }
+
+    public func confirmPendingImport(keepSafeHotkeys: Bool = true) {
+        guard let plan = pendingImportPlan else { return }
+        let macrosToImport: [Macro] = plan.importedMacros.map { macro in
+            var copy = macro
+            if !keepSafeHotkeys {
+                copy.keyboardShortcut = nil
+            }
+            return copy
+        }
+        pendingImportPlan = nil
+        pendingImportSourceName = nil
+
+        mutateMacros { list in
+            list.insert(contentsOf: macrosToImport, at: 0)
+        }
+        selectedMacroID = macrosToImport.first?.id
+        showToast("Imported \(macrosToImport.count) macro(s)")
+    }
+
+    public func cancelPendingImport() {
+        pendingImportPlan = nil
+        pendingImportSourceName = nil
+        showToast("Import cancelled")
     }
 
     public func refreshShortcutsList() {

@@ -20,6 +20,12 @@ public struct MainWindowView: View {
                     if !permissions.isTrusted {
                         permissionBanner
                     }
+                    if appState.isPersistenceBlocked {
+                        storeCorruptionBanner
+                    }
+                    if let saveError = appState.persistenceErrorMessage {
+                        persistenceErrorBanner(message: saveError)
+                    }
                     if let selectedID = appState.selectedMacroID,
                        appState.macros.contains(where: { $0.id == selectedID }) {
                         MacroDetailView(appState: appState, macroID: selectedID)
@@ -46,6 +52,20 @@ public struct MainWindowView: View {
             if let id = appState.repeatTargetMacroID,
                let macro = appState.macros.first(where: { $0.id == id }) {
                 RepeatMacroSheet(appState: appState, macro: macro)
+            }
+        }
+        .sheet(
+            isPresented: Binding(
+                get: { appState.pendingImportPlan != nil },
+                set: { if !$0 { appState.cancelPendingImport() } }
+            )
+        ) {
+            if let plan = appState.pendingImportPlan {
+                ImportConfirmationSheet(
+                    appState: appState,
+                    plan: plan,
+                    sourceName: appState.pendingImportSourceName ?? "Macro Bundle"
+                )
             }
         }
         .alert(
@@ -88,6 +108,80 @@ public struct MainWindowView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
         .background(Color(red: 0.18, green: 0.50, blue: 0.93).opacity(0.10))
+        .overlay(Divider(), alignment: .bottom)
+    }
+
+    private var storeCorruptionBanner: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 16))
+                .foregroundColor(.orange)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Macro library could not be loaded cleanly — automatic saving is paused")
+                    .font(.system(size: 12, weight: .semibold))
+                let skippedText = appState.storeSkippedEntryCount > 0
+                    ? " Skipped \(appState.storeSkippedEntryCount) unreadable macro(s)."
+                    : ""
+                let backupText = appState.storeCorruptionBackupURL != nil
+                    ? " A backup copy was saved."
+                    : ""
+                Text("Your original macros.json file is protected from being overwritten.\(skippedText)\(backupText)")
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+            }
+            Spacer()
+            if appState.storeCorruptionBackupURL != nil {
+                Button("Reveal Backup") {
+                    appState.revealCorruptedBackupInFinder()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+            Button("Retry Load") {
+                appState.retryLoadMacros()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            Button("Resume Saving") {
+                appState.acceptRecoveryAndResumeSaving()
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            Button("Reset Defaults") {
+                appState.resetStoreToStarterDefaults()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(Color.orange.opacity(0.12))
+        .overlay(Divider(), alignment: .bottom)
+    }
+
+    private func persistenceErrorBanner(message: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "externaldrive.badge.exclamationmark")
+                .font(.system(size: 16))
+                .foregroundColor(.red)
+            Text(message)
+                .font(.system(size: 12, weight: .medium))
+                .lineLimit(2)
+            Spacer()
+            Button("Retry Save") {
+                appState.persistMacros()
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            Button("Dismiss") {
+                appState.persistenceErrorMessage = nil
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(Color.red.opacity(0.10))
         .overlay(Divider(), alignment: .bottom)
     }
 
@@ -137,5 +231,130 @@ public final class KeylooEnginePermissionsProxy: ObservableObject {
             .sink { [weak self] value in
                 self?.isTrusted = value
             }
+    }
+}
+
+private struct ImportConfirmationSheet: View {
+    @ObservedObject var appState: AppState
+    let plan: MacroImportPlan
+    let sourceName: String
+
+    @State private var keepSafeHotkeys: Bool
+
+    init(appState: AppState, plan: MacroImportPlan, sourceName: String) {
+        self.appState = appState
+        self.plan = plan
+        self.sourceName = sourceName
+        self._keepSafeHotkeys = State(initialValue: !plan.hasHighRiskActions)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                Image(systemName: plan.hasHighRiskActions ? "exclamationmark.shield.fill" : "square.and.arrow.down")
+                    .font(.system(size: 24))
+                    .foregroundColor(plan.hasHighRiskActions ? .orange : .accentColor)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Review Macro Bundle Import")
+                        .font(.headline)
+                    Text("\(sourceName) — \(plan.importedMacros.count) macro(s)")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if !plan.securityWarnings.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Actions to Review")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(.orange)
+                            ForEach(plan.securityWarnings) { warning in
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("\(warning.macroName) · \(warningTitle(warning.kind))")
+                                        .font(.system(size: 11, weight: .semibold))
+                                    Text(warning.detail)
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundColor(.secondary)
+                                        .lineLimit(4)
+                                }
+                                .padding(8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(RoundedRectangle(cornerRadius: 6).fill(Color.orange.opacity(0.08)))
+                            }
+                        }
+                    }
+
+                    if !plan.strippedHotkeys.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Disabled Unsafe or Conflicting Hotkeys")
+                                .font(.system(size: 12, weight: .semibold))
+                            ForEach(plan.strippedHotkeys) { stripped in
+                                Text("• \(stripped.macroName) (\(stripped.hotkeyDisplay)): \(stripped.reason)")
+                                    .font(.system(size: 11))
+                                    .foregroundColor(.secondary)
+                            }
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Macros to Import")
+                            .font(.system(size: 12, weight: .semibold))
+                        ForEach(plan.importedMacros) { macro in
+                            HStack {
+                                Text(macro.name)
+                                    .font(.system(size: 12, weight: .medium))
+                                Spacer()
+                                if let shortcut = macro.keyboardShortcut, keepSafeHotkeys {
+                                    Text(shortcut.displayString)
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .foregroundColor(.secondary)
+                                }
+                                Text("\(macro.actions.count) step(s)")
+                                    .font(.system(size: 11))
+                                    .foregroundColor(.secondary)
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+
+                    if !plan.missingAppBundleIDs.isEmpty {
+                        Text("Apps not installed: \(plan.missingAppBundleIDs.joined(separator: ", "))")
+                            .font(.system(size: 11))
+                            .foregroundColor(.secondary)
+                    }
+                }
+            }
+            .frame(maxHeight: 280)
+
+            Toggle("Keep non-conflicting hotkeys from this bundle", isOn: $keepSafeHotkeys)
+                .font(.system(size: 12))
+
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) {
+                    appState.cancelPendingImport()
+                }
+                .keyboardShortcut(.cancelAction)
+
+                Button("Import \(plan.importedMacros.count) Macro(s)") {
+                    appState.confirmPendingImport(keepSafeHotkeys: keepSafeHotkeys)
+                }
+                .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(20)
+        .frame(width: 520)
+    }
+
+    private func warningTitle(_ kind: MacroImportSecurityWarning.Kind) -> String {
+        switch kind {
+        case .appleScript: return "AppleScript"
+        case .appleShortcut: return "Apple Shortcut"
+        case .openURL: return "Open URL"
+        case .invalidURL: return "Blocked Invalid URL"
+        case .unverifiedBrowser: return "Stripped Unverified Browser"
+        }
     }
 }
