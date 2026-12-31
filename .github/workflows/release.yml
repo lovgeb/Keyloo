@@ -1,0 +1,153 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]*.[0-9]*.[0-9]*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release semantic version (e.g. 1.0.0 or v1.0.0)'
+        required: true
+        type: string
+      macos_runner:
+        description: 'Optional macOS runner label override (e.g. macos-15, macos-14)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-package:
+    name: Build and package (macOS)
+    runs-on: ${{ inputs.macos_runner || vars.MACOS_RUNNER || 'macos-15' }}
+    timeout-minutes: 30
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      arch: ${{ steps.version.outputs.arch }}
+      archive_name: ${{ steps.version.outputs.archive_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve and validate release version
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && -n "$INPUT_VERSION" ]]; then
+            RAW_TAG="$INPUT_VERSION"
+          else
+            RAW_TAG="$REF_NAME"
+          fi
+          if [[ "$RAW_TAG" != v* ]]; then
+            RAW_TAG="v${RAW_TAG}"
+          fi
+          if [[ ! "$RAW_TAG" =~ ^v([0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?)$ ]]; then
+            echo "Error: invalid semantic version tag: $RAW_TAG" >&2
+            exit 1
+          fi
+          VERSION="${BASH_REMATCH[1]}"
+          ARCH="$(uname -m)"
+          ARCHIVE_NAME="Keyloo-${VERSION}-macos-${ARCH}.zip"
+          {
+            echo "tag=${RAW_TAG}"
+            echo "version=${VERSION}"
+            echo "build_number=${RUN_NUMBER}"
+            echo "arch=${ARCH}"
+            echo "archive_name=${ARCHIVE_NAME}"
+          } >> "$GITHUB_OUTPUT"
+      - name: Validate Info.plist and entitlements
+        run: |
+          plutil -lint Resources/Info.plist
+          plutil -lint Resources/Keyloo.entitlements
+      - name: Run tests
+        run: swift test -j 4
+      - name: Build release archive and checksums
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+          RELEASE_BUILD: ${{ steps.version.outputs.build_number }}
+        run: make release-archive
+      - name: Verify Hardened Runtime and entitlements
+        run: |
+          codesign -dvv .build/Keyloo.app 2>&1 | grep -E 'flags=.*runtime'
+          codesign -d --entitlements :- .build/Keyloo.app 2>/dev/null | grep -q 'com.apple.security.automation.apple-events'
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: keyloo-release-${{ steps.version.outputs.version }}-${{ steps.version.outputs.arch }}
+          path: |
+            .build/release/${{ steps.version.outputs.archive_name }}
+            .build/release/SHA256SUMS.txt
+          if-no-files-found: error
+
+  publish-and-attest:
+    name: Attest and publish GitHub Release
+    needs: build-and-package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: keyloo-release-${{ needs.build-and-package.outputs.version }}-${{ needs.build-and-package.outputs.arch }}
+          path: dist
+      - name: Verify SHA-256 checksums
+        working-directory: dist
+        run: shasum -a 256 -c SHA256SUMS.txt
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/Keyloo-*.zip
+            dist/SHA256SUMS.txt
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TARGET: ${{ github.sha }}
+          RELEASE_TAG: ${{ needs.build-and-package.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.build-and-package.outputs.version }}
+          ARCHIVE_NAME: ${{ needs.build-and-package.outputs.archive_name }}
+        run: |
+          set -euo pipefail
+          NOTES_FILE="$(mktemp)"
+          trap 'rm -f "$NOTES_FILE"' EXIT
+          cat > "$NOTES_FILE" <<EOF
+          ### Installation & Verification
+
+          Download \`${ARCHIVE_NAME}\` and \`SHA256SUMS.txt\`, then verify the archive checksum:
+
+          \`\`\`bash
+          shasum -a 256 -c SHA256SUMS.txt
+          \`\`\`
+
+          Optionally verify GitHub build provenance attestation:
+
+          \`\`\`bash
+          gh attestation verify ${ARCHIVE_NAME} --owner lovgeb
+          \`\`\`
+
+          > **Note:** Release builds are ad-hoc signed with Hardened Runtime enabled (not notarized with a paid Apple Developer ID certificate). macOS Gatekeeper may prompt on first launch; right-click \`Keyloo.app\` and choose **Open**, or allow it in **System Settings → Privacy & Security**.
+          EOF
+          create_args=(
+            "$RELEASE_TAG"
+            "dist/${ARCHIVE_NAME}"
+            "dist/SHA256SUMS.txt"
+            --repo "$GITHUB_REPOSITORY"
+            --title "Keyloo ${RELEASE_VERSION}"
+            --generate-notes
+            --notes-file "$NOTES_FILE"
+          )
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            create_args+=(--target "$RELEASE_TARGET")
+          fi
+          gh release create "${create_args[@]}"
