@@ -89,4 +89,137 @@ final class EventReducerTests: XCTestCase {
         XCTAssertEqual(actions.count, 1)
         XCTAssertEqual(actions[0].kind, .activateApp(app: safariApp, windowTitle: "Home"))
     }
+
+    func testClassifyClickPriorityOrderAndActionKinds() {
+        let target = AXElementTarget(role: "AXButton", title: "Save")
+        let windowFrame = CodableRect(x: 100, y: 50, width: 800, height: 600)
+        let screenPoint = CodablePoint(x: 140, y: 90)
+
+        // Dock item takes highest priority over menu bar, menu path, and system click
+        let dockKind = EventReducer.classifyClick(
+            button: .left,
+            modifiers: [.command],
+            screenPoint: screenPoint,
+            windowFrame: windowFrame,
+            elementTarget: target,
+            menuPath: ["File", "Save"],
+            menuBarItemTitle: "Control Center",
+            dockItemName: "Notes",
+            dockTargetBundleID: "com.apple.Notes"
+        )
+        XCTAssertEqual(dockKind, .dockItemClick(itemName: "Notes", targetBundleID: "com.apple.Notes"))
+
+        // Menu bar item takes priority over menu path (and preserves menuPath); empty dockItemName falls through
+        let menuBarWithPath = EventReducer.classifyClick(
+            button: .left,
+            modifiers: [],
+            screenPoint: screenPoint,
+            windowFrame: windowFrame,
+            elementTarget: target,
+            menuPath: ["Wi-Fi", "Connect"],
+            menuBarItemTitle: "Control Center",
+            dockItemName: "",
+            dockTargetBundleID: nil
+        )
+        XCTAssertEqual(menuBarWithPath, .menuBarItemSelect(itemTitle: "Control Center", menuPath: ["Wi-Fi", "Connect"]))
+
+        // Menu bar item with nil menuPath defaults to empty array
+        let menuBarNoPath = EventReducer.classifyClick(
+            button: .left,
+            modifiers: [],
+            screenPoint: screenPoint,
+            menuBarItemTitle: "Clock"
+        )
+        XCTAssertEqual(menuBarNoPath, .menuBarItemSelect(itemTitle: "Clock", menuPath: []))
+
+        // App menu item takes priority over system click; empty menuBarItemTitle falls through
+        let menuItemKind = EventReducer.classifyClick(
+            button: .left,
+            modifiers: [],
+            screenPoint: screenPoint,
+            windowFrame: windowFrame,
+            elementTarget: target,
+            menuPath: ["File", "New Tab"],
+            menuBarItemTitle: "",
+            dockItemName: nil,
+            dockTargetBundleID: nil
+        )
+        XCTAssertEqual(menuItemKind, .menuItemClick(menuPath: ["File", "New Tab"]))
+    }
+
+    func testClassifyClickSystemClickStrategies() {
+        let target = AXElementTarget(role: "AXButton", title: "Submit")
+        let windowFrame = CodableRect(x: 100, y: 50, width: 800, height: 600)
+        let screenPoint = CodablePoint(x: 250, y: 170)
+
+        // 1. Element strategy when elementTarget is present (with windowFrame)
+        let elementKind = EventReducer.classifyClick(
+            button: .right,
+            modifiers: [.shift],
+            screenPoint: screenPoint,
+            windowFrame: windowFrame,
+            elementTarget: target,
+            menuPath: [],
+            menuBarItemTitle: nil,
+            dockItemName: nil,
+            dockTargetBundleID: nil
+        )
+        XCTAssertEqual(
+            elementKind,
+            .systemClick(
+                button: .right,
+                clickCount: 1,
+                modifiers: [.shift],
+                strategy: .element,
+                elementTarget: target,
+                windowRelative: RelativePoint(x: 150, y: 120, baseCorner: .topLeft),
+                screenPoint: screenPoint,
+                originalWindowSize: CodableSize(width: 800, height: 600)
+            )
+        )
+
+        // 2. Window-relative strategy when elementTarget is nil and windowFrame is present
+        let windowRelKind = EventReducer.classifyClick(
+            button: .left,
+            modifiers: [.option],
+            screenPoint: screenPoint,
+            windowFrame: windowFrame,
+            elementTarget: nil
+        )
+        XCTAssertEqual(
+            windowRelKind,
+            .systemClick(
+                button: .left,
+                clickCount: 1,
+                modifiers: [.option],
+                strategy: .windowRelative,
+                elementTarget: nil,
+                windowRelative: RelativePoint(x: 150, y: 120, baseCorner: .topLeft),
+                screenPoint: screenPoint,
+                originalWindowSize: CodableSize(width: 800, height: 600)
+            )
+        )
+
+        // 3. Screen-relative strategy when both elementTarget and windowFrame are nil
+        let screenRelKind = EventReducer.classifyClick(
+            button: .other,
+            modifiers: [],
+            screenPoint: screenPoint,
+            windowFrame: nil,
+            elementTarget: nil
+        )
+        XCTAssertEqual(
+            screenRelKind,
+            .systemClick(
+                button: .other,
+                clickCount: 1,
+                modifiers: [],
+                strategy: .screenRelative,
+                elementTarget: nil,
+                windowRelative: nil,
+                screenPoint: screenPoint,
+                originalWindowSize: nil
+            )
+        )
+    }
 }
