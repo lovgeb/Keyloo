@@ -64,7 +64,7 @@ private struct FloatingHUDView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Recording Macro")
                     .font(.system(size: 13, weight: .semibold))
-                Text("\(appState.recorder.liveActions.count) step(s) captured")
+                Text("\(appState.recorder.liveActionCount) step(s) captured")
                     .font(.system(size: 11))
                     .foregroundColor(.secondary)
             }
