@@ -3,7 +3,106 @@ import CoreGraphics
 import Foundation
 import KeylooCore
 
-/// Wraps a `CGEvent` session tap for global hotkey listening, macro recording, and mouse-wiggle aborts.
+/// Abstraction over a CoreGraphics event tap handle to support deterministic testing.
+protocol EventTapHandle: AnyObject {
+    func setEnabled(_ enabled: Bool)
+    func invalidate()
+}
+
+/// Abstraction over CoreGraphics event tap creation and Accessibility trust checks.
+protocol EventTapBackend {
+    func isAccessibilityTrusted() -> Bool
+    func createTap(
+        options: CGEventTapOptions,
+        eventsOfInterest: CGEventMask,
+        callback: @escaping (_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>?
+    ) -> EventTapHandle?
+}
+
+private final class LiveEventTapHandle: EventTapHandle {
+    private var tap: CFMachPort?
+    private var runLoopSource: CFRunLoopSource?
+    private let callback: (_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>?
+
+    init?(
+        options: CGEventTapOptions,
+        eventsOfInterest: CGEventMask,
+        callback: @escaping (_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>?
+    ) {
+        self.callback = callback
+        let userInfo = Unmanaged.passUnretained(self).toOpaque()
+        guard let createdTap = CGEvent.tapCreate(
+            tap: .cgSessionEventTap,
+            place: .headInsertEventTap,
+            options: options,
+            eventsOfInterest: eventsOfInterest,
+            callback: { _, type, event, refcon -> Unmanaged<CGEvent>? in
+                guard let refcon = refcon else {
+                    return Unmanaged.passUnretained(event)
+                }
+                let handle = Unmanaged<LiveEventTapHandle>.fromOpaque(refcon).takeUnretainedValue()
+                return handle.callback(type, event)
+            },
+            userInfo: userInfo
+        ) else {
+            return nil
+        }
+
+        guard let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, createdTap, 0) else {
+            CGEvent.tapEnable(tap: createdTap, enable: false)
+            CFMachPortInvalidate(createdTap)
+            return nil
+        }
+
+        self.tap = createdTap
+        self.runLoopSource = source
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: createdTap, enable: true)
+    }
+
+    deinit {
+        invalidate()
+    }
+
+    func setEnabled(_ enabled: Bool) {
+        if let tap = tap {
+            CGEvent.tapEnable(tap: tap, enable: enabled)
+        }
+    }
+
+    func invalidate() {
+        if let source = runLoopSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+            runLoopSource = nil
+        }
+        if let tap = tap {
+            CGEvent.tapEnable(tap: tap, enable: false)
+            CFMachPortInvalidate(tap)
+            self.tap = nil
+        }
+    }
+}
+
+private struct LiveEventTapBackend: EventTapBackend {
+    func isAccessibilityTrusted() -> Bool {
+        AXIsProcessTrusted()
+    }
+
+    func createTap(
+        options: CGEventTapOptions,
+        eventsOfInterest: CGEventMask,
+        callback: @escaping (_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>?
+    ) -> EventTapHandle? {
+        LiveEventTapHandle(
+            options: options,
+            eventsOfInterest: eventsOfInterest,
+            callback: callback
+        )
+    }
+}
+
+/// Wraps a primary active `CGEvent` session tap for global hotkey listening and macro recording,
+/// plus a separate on-demand passive `.listenOnly` tap for mouse-wiggle aborts during macro runs.
 /// Gracefully reports `isTapActive = false` when Accessibility permission has not been granted.
 public final class SystemEventMonitor {
     public typealias KeyConsumer = (_ keystroke: Keystroke, _ event: CGEvent) -> Bool
@@ -11,19 +110,45 @@ public final class SystemEventMonitor {
     public typealias MouseClickObserver = (_ button: MouseButtonType, _ modifiers: ModifierFlags, _ location: CGPoint, _ timestamp: TimeInterval) -> Void
     public typealias MouseMoveObserver = (_ location: CGPoint, _ timestamp: TimeInterval) -> Void
 
+    public static let primaryEventMask: CGEventMask =
+        (1 << CGEventType.keyDown.rawValue) |
+        (1 << CGEventType.leftMouseDown.rawValue) |
+        (1 << CGEventType.rightMouseDown.rawValue) |
+        (1 << CGEventType.otherMouseDown.rawValue)
+
+    public static let mouseMoveEventMask: CGEventMask =
+        (1 << CGEventType.mouseMoved.rawValue)
+
     public private(set) var isTapActive: Bool = false
+    public private(set) var isMouseMoveTapActive: Bool = false
 
     public var keyConsumer: KeyConsumer?
     public var keyObserver: KeyObserver?
     public var mouseClickObserver: MouseClickObserver?
     public var mouseMoveObserver: MouseMoveObserver?
 
-    public var trackMouseMoves: Bool = false
+    public var trackMouseMoves: Bool = false {
+        didSet {
+            guard trackMouseMoves != oldValue else { return }
+            if trackMouseMoves {
+                startMouseMoveTapIfNeeded()
+            } else {
+                stopMouseMoveTap()
+            }
+        }
+    }
 
-    private var eventTap: CFMachPort?
-    private var runLoopSource: CFRunLoopSource?
+    private let backend: EventTapBackend
+    private var primaryTapHandle: EventTapHandle?
+    private var mouseMoveTapHandle: EventTapHandle?
 
-    public init() {}
+    public convenience init() {
+        self.init(backend: LiveEventTapBackend())
+    }
+
+    init(backend: EventTapBackend) {
+        self.backend = backend
+    }
 
     deinit {
         stop()
@@ -31,67 +156,86 @@ public final class SystemEventMonitor {
 
     @discardableResult
     public func start() -> Bool {
-        if isTapActive { return true }
-        guard AXIsProcessTrusted() else {
+        if isTapActive {
+            if trackMouseMoves {
+                startMouseMoveTapIfNeeded()
+            }
+            return true
+        }
+        guard backend.isAccessibilityTrusted() else {
+            stopMouseMoveTap()
             isTapActive = false
             return false
         }
 
-        let mask: CGEventMask =
-            (1 << CGEventType.keyDown.rawValue) |
-            (1 << CGEventType.leftMouseDown.rawValue) |
-            (1 << CGEventType.rightMouseDown.rawValue) |
-            (1 << CGEventType.otherMouseDown.rawValue) |
-            (1 << CGEventType.mouseMoved.rawValue)
-
-        let userInfo = Unmanaged.passUnretained(self).toOpaque()
-        guard let tap = CGEvent.tapCreate(
-            tap: .cgSessionEventTap,
-            place: .headInsertEventTap,
+        guard let handle = backend.createTap(
             options: .defaultTap,
-            eventsOfInterest: mask,
-            callback: { _, type, event, refcon -> Unmanaged<CGEvent>? in
-                guard let refcon = refcon else {
+            eventsOfInterest: Self.primaryEventMask,
+            callback: { [weak self] type, event -> Unmanaged<CGEvent>? in
+                guard let self = self else {
                     return Unmanaged.passUnretained(event)
                 }
-                let monitor = Unmanaged<SystemEventMonitor>.fromOpaque(refcon).takeUnretainedValue()
-                return monitor.handleEvent(type: type, event: event)
-            },
-            userInfo: userInfo
+                return self.handlePrimaryEvent(type: type, event: event)
+            }
         ) else {
             isTapActive = false
             return false
         }
 
-        eventTap = tap
-        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
-        runLoopSource = source
-        if let source = source {
-            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-        }
-        CGEvent.tapEnable(tap: tap, enable: true)
+        primaryTapHandle = handle
         isTapActive = true
+        if trackMouseMoves {
+            startMouseMoveTapIfNeeded()
+        }
         return true
     }
 
     public func stop() {
-        if let source = runLoopSource {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
-            runLoopSource = nil
-        }
-        if let tap = eventTap {
-            CGEvent.tapEnable(tap: tap, enable: false)
-            CFMachPortInvalidate(tap)
-            eventTap = nil
+        stopMouseMoveTap()
+        if let handle = primaryTapHandle {
+            handle.invalidate()
+            primaryTapHandle = nil
         }
         isTapActive = false
     }
 
-    private func handleEvent(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
-        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            if let tap = eventTap {
-                CGEvent.tapEnable(tap: tap, enable: true)
+    private func startMouseMoveTapIfNeeded() {
+        guard isTapActive, trackMouseMoves else { return }
+        guard !isMouseMoveTapActive else { return }
+        guard backend.isAccessibilityTrusted() else {
+            isMouseMoveTapActive = false
+            return
+        }
+
+        guard let handle = backend.createTap(
+            options: .listenOnly,
+            eventsOfInterest: Self.mouseMoveEventMask,
+            callback: { [weak self] type, event -> Unmanaged<CGEvent>? in
+                guard let self = self else {
+                    return Unmanaged.passUnretained(event)
+                }
+                return self.handleMouseMoveEvent(type: type, event: event)
             }
+        ) else {
+            isMouseMoveTapActive = false
+            return
+        }
+
+        mouseMoveTapHandle = handle
+        isMouseMoveTapActive = true
+    }
+
+    private func stopMouseMoveTap() {
+        if let handle = mouseMoveTapHandle {
+            handle.invalidate()
+            mouseMoveTapHandle = nil
+        }
+        isMouseMoveTapActive = false
+    }
+
+    private func handlePrimaryEvent(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            primaryTapHandle?.setEnabled(true)
             return Unmanaged.passUnretained(event)
         }
 
@@ -128,13 +272,23 @@ public final class SystemEventMonitor {
                 observer(button, mods, location, now)
             }
 
-        case .mouseMoved:
-            if trackMouseMoves, let observer = mouseMoveObserver {
-                observer(event.location, now)
-            }
-
         default:
             break
+        }
+
+        return Unmanaged.passUnretained(event)
+    }
+
+    private func handleMouseMoveEvent(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if trackMouseMoves {
+                mouseMoveTapHandle?.setEnabled(true)
+            }
+            return Unmanaged.passUnretained(event)
+        }
+
+        if type == .mouseMoved, trackMouseMoves, let observer = mouseMoveObserver {
+            observer(event.location, Date().timeIntervalSince1970)
         }
 
         return Unmanaged.passUnretained(event)
