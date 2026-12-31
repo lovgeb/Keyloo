@@ -47,7 +47,7 @@ private struct PermissionBannerContainer: View {
             HStack(spacing: 12) {
                 Image(systemName: "lock.shield.fill")
                     .font(.system(size: 16))
-                    .foregroundColor(Color.keylooAccent)
+                    .foregroundColor(KeylooTheme.accentText)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Accessibility permission is needed for recording & global hotkeys")
                         .font(.system(size: 12, weight: .semibold))
@@ -69,7 +69,7 @@ private struct PermissionBannerContainer: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .background(Color.keylooAccent.opacity(0.10))
+            .background(KeylooTheme.accentSubtleFill)
             .overlay(Divider(), alignment: .bottom)
         }
     }
@@ -85,7 +85,7 @@ private struct StoreStatusBannersContainer: View {
             HStack(spacing: 12) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(.system(size: 16))
-                    .foregroundColor(.orange)
+                    .foregroundColor(KeylooTheme.warningText)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Macro library could not be loaded cleanly — automatic saving is paused")
                         .font(.system(size: 12, weight: .semibold))
@@ -125,7 +125,7 @@ private struct StoreStatusBannersContainer: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .background(Color.orange.opacity(0.12))
+            .background(KeylooTheme.warningSubtleFill)
             .overlay(Divider(), alignment: .bottom)
         }
 
@@ -133,7 +133,7 @@ private struct StoreStatusBannersContainer: View {
             HStack(spacing: 12) {
                 Image(systemName: "externaldrive.badge.exclamationmark")
                     .font(.system(size: 16))
-                    .foregroundColor(.red)
+                    .foregroundColor(KeylooTheme.recordText)
                 Text(saveError)
                     .font(.system(size: 12, weight: .medium))
                     .lineLimit(2)
@@ -151,7 +151,7 @@ private struct StoreStatusBannersContainer: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
-            .background(Color.red.opacity(0.10))
+            .background(KeylooTheme.destructiveSubtleFill)
             .overlay(Divider(), alignment: .bottom)
         }
     }
@@ -171,7 +171,7 @@ private struct DetailContentContainer: View {
             VStack(spacing: 16) {
                 Image(systemName: "command.square.fill")
                     .font(.system(size: 48))
-                    .foregroundColor(Color.keylooAccent.opacity(0.85))
+                    .foregroundColor(KeylooTheme.accentFill)
                 Text("Create or record a macro")
                     .font(.title2.weight(.semibold))
                 Text("Turn repetitive clicks, keystrokes, text snippets, menus, and scripts into instant global shortcuts.")
@@ -329,7 +329,7 @@ private struct ImportConfirmationSheet: View {
             HStack(spacing: 10) {
                 Image(systemName: plan.hasHighRiskActions ? "exclamationmark.shield.fill" : "square.and.arrow.down")
                     .font(.system(size: 24))
-                    .foregroundColor(plan.hasHighRiskActions ? .orange : .accentColor)
+                    .foregroundColor(plan.hasHighRiskActions ? KeylooTheme.warningText : KeylooTheme.accentText)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Review Macro Bundle Import")
                         .font(.headline)
@@ -345,7 +345,7 @@ private struct ImportConfirmationSheet: View {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Actions to Review")
                                 .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(.orange)
+                                .foregroundColor(KeylooTheme.warningText)
                             ForEach(plan.securityWarnings) { warning in
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("\(warning.macroName) · \(warningTitle(warning.kind))")
@@ -357,7 +357,7 @@ private struct ImportConfirmationSheet: View {
                                 }
                                 .padding(8)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(RoundedRectangle(cornerRadius: 6).fill(Color.orange.opacity(0.08)))
+                                .background(RoundedRectangle(cornerRadius: 6).fill(KeylooTheme.warningSubtleFill))
                             }
                         }
                     }

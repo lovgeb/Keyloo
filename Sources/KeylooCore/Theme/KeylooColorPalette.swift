@@ -1,0 +1,230 @@
+import Foundation
+
+/// Pure sRGB color value used to define Keyloo's verified semantic palette
+/// and compute WCAG 2.2 relative luminance and contrast ratios in `KeylooCore`.
+public struct SRGBColor: Equatable, Hashable, Sendable {
+    public let red: Double
+    public let green: Double
+    public let blue: Double
+    public let alpha: Double
+
+    public init(red: Double, green: Double, blue: Double, alpha: Double = 1.0) {
+        self.red = min(max(red, 0.0), 1.0)
+        self.green = min(max(green, 0.0), 1.0)
+        self.blue = min(max(blue, 0.0), 1.0)
+        self.alpha = min(max(alpha, 0.0), 1.0)
+    }
+
+    public init(hex: UInt32, alpha: Double = 1.0) {
+        let r = Double((hex >> 16) & 0xFF) / 255.0
+        let g = Double((hex >> 8) & 0xFF) / 255.0
+        let b = Double(hex & 0xFF) / 255.0
+        self.init(red: r, green: g, blue: b, alpha: alpha)
+    }
+
+    public func withAlpha(_ alpha: Double) -> SRGBColor {
+        SRGBColor(red: red, green: green, blue: blue, alpha: alpha)
+    }
+
+    /// Composites this color over an opaque background using standard source-over alpha blending.
+    public func composited(over background: SRGBColor) -> SRGBColor {
+        let a = alpha
+        let invA = 1.0 - a
+        return SRGBColor(
+            red: red * a + background.red * invA,
+            green: green * a + background.green * invA,
+            blue: blue * a + background.blue * invA,
+            alpha: 1.0
+        )
+    }
+
+    /// Relative luminance per WCAG 2.2 (https://www.w3.org/TR/WCAG22/#dfn-relative-luminance).
+    public var relativeLuminance: Double {
+        let r = Self.linearize(red)
+        let g = Self.linearize(green)
+        let b = Self.linearize(blue)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+
+    /// Contrast ratio per WCAG 2.2 (https://www.w3.org/TR/WCAG22/#dfn-contrast-ratio).
+    /// Semi-transparent foreground colors are alpha-composited over `background` before computing luminance.
+    public func contrastRatio(against background: SRGBColor) -> Double {
+        let effectiveForeground = alpha < 1.0 ? composited(over: background) : self
+        let l1 = effectiveForeground.relativeLuminance
+        let l2 = background.relativeLuminance
+        let lighter = max(l1, l2)
+        let darker = min(l1, l2)
+        return (lighter + 0.05) / (darker + 0.05)
+    }
+
+    private static func linearize(_ channel: Double) -> Double {
+        if channel <= 0.04045 {
+            return channel / 12.92
+        }
+        return pow((channel + 0.055) / 1.055, 2.4)
+    }
+}
+
+/// Appearance variants supported by `KeylooTheme`.
+public enum KeylooAppearanceVariant: String, CaseIterable, Sendable {
+    case light
+    case dark
+    case lightHighContrast
+    case darkHighContrast
+}
+
+/// Appearance-adaptive sRGB token definition.
+public struct DynamicSRGBColor: Equatable, Hashable, Sendable {
+    public let light: SRGBColor
+    public let dark: SRGBColor
+    public let lightHighContrast: SRGBColor
+    public let darkHighContrast: SRGBColor
+
+    public init(
+        light: SRGBColor,
+        dark: SRGBColor,
+        lightHighContrast: SRGBColor,
+        darkHighContrast: SRGBColor
+    ) {
+        self.light = light
+        self.dark = dark
+        self.lightHighContrast = lightHighContrast
+        self.darkHighContrast = darkHighContrast
+    }
+
+    public init(standard: SRGBColor, highContrast: SRGBColor) {
+        self.init(
+            light: standard,
+            dark: standard,
+            lightHighContrast: highContrast,
+            darkHighContrast: highContrast
+        )
+    }
+
+    public init(constant: SRGBColor) {
+        self.init(
+            light: constant,
+            dark: constant,
+            lightHighContrast: constant,
+            darkHighContrast: constant
+        )
+    }
+
+    public func resolved(for variant: KeylooAppearanceVariant) -> SRGBColor {
+        switch variant {
+        case .light:
+            return light
+        case .dark:
+            return dark
+        case .lightHighContrast:
+            return lightHighContrast
+        case .darkHighContrast:
+            return darkHighContrast
+        }
+    }
+}
+
+/// Verified semantic sRGB color palette for Keyloo.
+/// All text-background pairs meet WCAG 2.2 AA (>= 4.5:1) in Light and Dark modes,
+/// and Light Increased Contrast pairs meet WCAG 2.2 AAA (>= 7.0:1).
+public enum KeylooColorPalette {
+    // Reference surfaces used for contrast verification
+    public static let lightSurface = SRGBColor(hex: 0xFFFFFF)
+    public static let lightControlSurface = SRGBColor(hex: 0xF5F5F5)
+    public static let darkSurface = SRGBColor(hex: 0x2A2A2A)
+
+    /// Primary filled accent surface (e.g. Run button, Quick Launcher selected row).
+    /// - Standard: `#1D5EC9` (6.01:1 with `#FFFFFF`)
+    /// - High Contrast: `#12408F` (9.74:1 with `#FFFFFF`)
+    public static let accentFill = DynamicSRGBColor(
+        standard: SRGBColor(hex: 0x1D5EC9),
+        highContrast: SRGBColor(hex: 0x12408F)
+    )
+
+    /// Accent foreground text and icons on neutral or subtle tinted surfaces.
+    public static let accentText = DynamicSRGBColor(
+        light: SRGBColor(hex: 0x164DA8),
+        dark: SRGBColor(hex: 0x78B2FF),
+        lightHighContrast: SRGBColor(hex: 0x0F387D),
+        darkHighContrast: SRGBColor(hex: 0x9CC9FF)
+    )
+
+    /// Subtle accent tint background for badges, banners, and date pills.
+    public static let accentSubtleFill = DynamicSRGBColor(
+        light: SRGBColor(hex: 0x1D5EC9, alpha: 0.12),
+        dark: SRGBColor(hex: 0x78B2FF, alpha: 0.16),
+        lightHighContrast: SRGBColor(hex: 0x12408F, alpha: 0.12),
+        darkHighContrast: SRGBColor(hex: 0x9CC9FF, alpha: 0.16)
+    )
+
+    /// Filled destructive/record action surface (e.g. Sidebar Record button).
+    /// - Standard: `#B8242A` (6.32:1 with `#FFFFFF`)
+    /// - High Contrast: `#8F151A` (9.17:1 with `#FFFFFF`)
+    public static let recordFill = DynamicSRGBColor(
+        standard: SRGBColor(hex: 0xB8242A),
+        highContrast: SRGBColor(hex: 0x8F151A)
+    )
+
+    /// Destructive/record foreground text on neutral or subtle tinted surfaces.
+    public static let recordText = DynamicSRGBColor(
+        light: SRGBColor(hex: 0xB8242A),
+        dark: SRGBColor(hex: 0xFF7A7A),
+        lightHighContrast: SRGBColor(hex: 0x8F151A),
+        darkHighContrast: SRGBColor(hex: 0xFF9E9E)
+    )
+
+    /// Subtle destructive tint background for badges and error banners.
+    public static let destructiveSubtleFill = DynamicSRGBColor(
+        light: SRGBColor(hex: 0xB8242A, alpha: 0.12),
+        dark: SRGBColor(hex: 0xB8242A, alpha: 0.16),
+        lightHighContrast: SRGBColor(hex: 0x8F151A, alpha: 0.12),
+        darkHighContrast: SRGBColor(hex: 0x8F151A, alpha: 0.16)
+    )
+
+    /// Warning foreground text and icons (conflict warnings, permission not granted).
+    public static let warningText = DynamicSRGBColor(
+        light: SRGBColor(hex: 0x9A4D00),
+        dark: SRGBColor(hex: 0xFFB340),
+        lightHighContrast: SRGBColor(hex: 0x6E3600),
+        darkHighContrast: SRGBColor(hex: 0xFFD073)
+    )
+
+    /// Subtle warning tint background for badges and warning banners.
+    public static let warningSubtleFill = DynamicSRGBColor(
+        light: SRGBColor(hex: 0x9A4D00, alpha: 0.12),
+        dark: SRGBColor(hex: 0xFFB340, alpha: 0.16),
+        lightHighContrast: SRGBColor(hex: 0x6E3600, alpha: 0.12),
+        darkHighContrast: SRGBColor(hex: 0xFFD073, alpha: 0.16)
+    )
+
+    /// Success foreground text and icons (compile success, permission granted).
+    public static let successText = DynamicSRGBColor(
+        light: SRGBColor(hex: 0x146C2E),
+        dark: SRGBColor(hex: 0x5CE07E),
+        lightHighContrast: SRGBColor(hex: 0x0C4D1E),
+        darkHighContrast: SRGBColor(hex: 0x82F29E)
+    )
+
+    /// Subtle success tint background for status badges.
+    public static let successSubtleFill = DynamicSRGBColor(
+        light: SRGBColor(hex: 0x146C2E, alpha: 0.12),
+        dark: SRGBColor(hex: 0x5CE07E, alpha: 0.16),
+        lightHighContrast: SRGBColor(hex: 0x0C4D1E, alpha: 0.12),
+        darkHighContrast: SRGBColor(hex: 0x82F29E, alpha: 0.16)
+    )
+
+    /// White foreground text rendered on filled accent or record surfaces.
+    public static let onAccentText = DynamicSRGBColor(
+        constant: SRGBColor(hex: 0xFFFFFF)
+    )
+
+    /// Subtitle text over `accentFill` (92% white -> 5.35:1 standard, 8.50:1 HC).
+    public static let selectedRowSubtitle = DynamicSRGBColor(
+        constant: SRGBColor(hex: 0xFFFFFF, alpha: 0.92)
+    )
+
+    /// Dark translucent pill fill over `accentFill` (22% black -> 8.46:1 with `#FFFFFF` text).
+    public static let selectedRowPillFill = DynamicSRGBColor(
+        constant: SRGBColor(hex: 0x000000, alpha: 0.22)
+    )
+}

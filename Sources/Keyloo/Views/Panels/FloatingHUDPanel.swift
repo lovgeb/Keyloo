@@ -111,7 +111,7 @@ private struct FloatingHUDView: View {
                 onStopRecording()
             }
             .buttonStyle(.borderedProminent)
-            .tint(.red)
+            .tint(KeylooTheme.recordFill)
             .controlSize(.small)
         }
     }
@@ -144,7 +144,7 @@ private struct FloatingHUDView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: "hand.raised.fill")
-                    .foregroundColor(Color.keylooAccent)
+                    .foregroundColor(KeylooTheme.accentText)
                 Text(runner.cyborgPrompt.isEmpty ? "Paused for your input" : runner.cyborgPrompt)
                     .font(.system(size: 12, weight: .semibold))
                     .lineLimit(3)
