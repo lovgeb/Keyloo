@@ -1,0 +1,362 @@
+import CoreGraphics
+import Foundation
+import KeylooCore
+import KeylooEngine
+import XCTest
+
+private final class LockedFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _value: Bool = false
+
+    var value: Bool {
+        lock.withLock { _value }
+    }
+
+    func set(_ newValue: Bool = true) {
+        lock.withLock { _value = newValue }
+    }
+}
+
+private final class LockedCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _value: Int = 0
+
+    var value: Int {
+        lock.withLock { _value }
+    }
+
+    @discardableResult
+    func increment() -> Int {
+        lock.withLock {
+            _value += 1
+            return _value
+        }
+    }
+}
+
+final class MacroRecorderTests: XCTestCase {
+    private let notesApp = AppReference(bundleID: "com.apple.Notes", name: "Notes")
+    private let keylooApp = AppReference(bundleID: "app.keyloo.Keyloo", name: "Keyloo")
+
+    @MainActor
+    private func waitUntil(
+        timeoutSeconds: TimeInterval = 2.0,
+        condition: @MainActor () -> Bool
+    ) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
+        while !condition() {
+            if Date() >= deadline { return false }
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+        return true
+    }
+
+    @MainActor
+    func testMouseClickObserverReturnsUnder1msDuringSlowRecordingInspection() async {
+        let notesApp = self.notesApp
+        let inspectionFinished = LockedFlag()
+        let monitor = SystemEventMonitor()
+        let recorder = MacroRecorder(elementInspector: { _ in
+            Thread.sleep(forTimeInterval: 0.15)
+            defer { inspectionFinished.set() }
+            return AXInspectResult(
+                app: notesApp,
+                windowFrame: CGRect(x: 0, y: 0, width: 800, height: 600),
+                elementTarget: AXElementTarget(role: "AXButton", title: "Save")
+            )
+        })
+        recorder.ignoreBundleID = keylooApp.bundleID
+        recorder.attach(to: monitor)
+        recorder.startRecording()
+
+        let start = DispatchTime.now().uptimeNanoseconds
+        monitor.mouseClickObserver?(.left, [], CGPoint(x: 120, y: 240), 10.0)
+        let elapsedSeconds = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000_000.0
+
+        XCTAssertLessThan(
+            elapsedSeconds,
+            0.001,
+            "mouseClickObserver should return in under 1 ms when AX inspection sleeps for 150 ms (took \(elapsedSeconds * 1000) ms)"
+        )
+
+        let captured = await waitUntil { inspectionFinished.value && recorder.rawEventCount == 1 }
+        XCTAssertTrue(captured, "Expected delayed click inspection to append recorded event")
+
+        let result = recorder.stopRecording()
+        XCTAssertEqual(result.actions.count, 1)
+        if case .systemClick(let button, let count, _, let strategy, let target, _, _, _) = result.actions[0].kind {
+            XCTAssertEqual(button, .left)
+            XCTAssertEqual(count, 1)
+            XCTAssertEqual(strategy, .element)
+            XCTAssertEqual(target?.title, "Save")
+        } else {
+            XCTFail("Expected systemClick action, got \(result.actions[0].kind)")
+        }
+    }
+
+    @MainActor
+    func testMouseClickObserverReturnsUnder1msDuringSlowElementPicking() async {
+        let notesApp = self.notesApp
+        let monitor = SystemEventMonitor()
+        let recorder = MacroRecorder(elementInspector: { _ in
+            Thread.sleep(forTimeInterval: 0.15)
+            return AXInspectResult(
+                app: notesApp,
+                windowFrame: CGRect(x: 0, y: 0, width: 800, height: 600),
+                elementTarget: AXElementTarget(role: "AXButton", title: "Confirm")
+            )
+        })
+        recorder.ignoreBundleID = keylooApp.bundleID
+        recorder.attach(to: monitor)
+
+        var pickedKind: MacroActionKind?
+        var callbackCount = 0
+        recorder.startElementPicking { kind in
+            callbackCount += 1
+            pickedKind = kind
+        }
+
+        let start = DispatchTime.now().uptimeNanoseconds
+        monitor.mouseClickObserver?(.left, [], CGPoint(x: 50, y: 60), 20.0)
+        let elapsedSeconds = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000_000.0
+
+        XCTAssertLessThan(
+            elapsedSeconds,
+            0.001,
+            "Element picking mouseClickObserver should return in under 1 ms when AX inspection sleeps for 150 ms (took \(elapsedSeconds * 1000) ms)"
+        )
+
+        let completed = await waitUntil { callbackCount == 1 }
+        XCTAssertTrue(completed, "Expected element picking completion to be invoked")
+        XCTAssertFalse(recorder.isPickingElement)
+
+        if case .systemClick(_, _, _, let strategy, let target, _, let screenPoint, _) = pickedKind {
+            XCTAssertEqual(strategy, .element)
+            XCTAssertEqual(target?.title, "Confirm")
+            XCTAssertEqual(screenPoint, CodablePoint(x: 50, y: 60))
+        } else {
+            XCTFail("Expected systemClick kind, got \(String(describing: pickedKind))")
+        }
+    }
+
+    @MainActor
+    func testDelayedClickInspectionPreservesChronologicalOrderWithKeystrokes() async {
+        let notesApp = self.notesApp
+        let inspectionStarted = LockedFlag()
+        let allowInspectionToFinish = DispatchSemaphore(value: 0)
+        let monitor = SystemEventMonitor()
+        let recorder = MacroRecorder(elementInspector: { _ in
+            inspectionStarted.set()
+            _ = allowInspectionToFinish.wait(timeout: .now() + 2.0)
+            return AXInspectResult(
+                app: notesApp,
+                windowFrame: CGRect(x: 0, y: 0, width: 800, height: 600),
+                elementTarget: AXElementTarget(role: "AXTextField", title: "Editor")
+            )
+        })
+        recorder.ignoreBundleID = keylooApp.bundleID
+        recorder.attach(to: monitor)
+        recorder.startRecording()
+
+        // Fire click at t = 100.0 while inspection is blocked on the serial queue.
+        monitor.mouseClickObserver?(.left, [], CGPoint(x: 100, y: 120), 100.0)
+        let started = await waitUntil { inspectionStarted.value }
+        XCTAssertTrue(started)
+
+        // Fire keystrokes at t = 100.1 and t = 100.2 that arrive on MainActor before the click finishes.
+        monitor.keyObserver?(Keystroke(key: .a), "a", 100.1)
+        monitor.keyObserver?(Keystroke(key: .b), "b", 100.2)
+
+        let keysRecorded = await waitUntil { recorder.rawEventCount == 2 }
+        XCTAssertTrue(keysRecorded, "Expected keystrokes to be recorded before delayed click completes")
+
+        // Release the delayed click inspection.
+        allowInspectionToFinish.signal()
+
+        let allRecorded = await waitUntil { recorder.rawEventCount == 3 }
+        XCTAssertTrue(allRecorded, "Expected delayed click to be inserted into rawEvents")
+
+        let result = recorder.stopRecording()
+        XCTAssertEqual(result.actions.count, 2)
+        if case .systemClick(_, _, _, _, let target, _, _, _) = result.actions[0].kind {
+            XCTAssertEqual(target?.title, "Editor")
+        } else {
+            XCTFail("Expected click action first, got \(result.actions[0].kind)")
+        }
+        XCTAssertEqual(result.actions[1].kind, .typedText(text: "ab"))
+    }
+
+    @MainActor
+    func testStopRecordingDiscardsInFlightClickInspection() async {
+        let notesApp = self.notesApp
+        let inspectionStarted = LockedFlag()
+        let inspectionFinished = LockedFlag()
+        let allowInspectionToFinish = DispatchSemaphore(value: 0)
+        let monitor = SystemEventMonitor()
+        let recorder = MacroRecorder(elementInspector: { _ in
+            inspectionStarted.set()
+            _ = allowInspectionToFinish.wait(timeout: .now() + 2.0)
+            defer { inspectionFinished.set() }
+            return AXInspectResult(
+                app: notesApp,
+                elementTarget: AXElementTarget(role: "AXButton", title: "Stale")
+            )
+        })
+        recorder.ignoreBundleID = keylooApp.bundleID
+        recorder.attach(to: monitor)
+        recorder.startRecording()
+
+        monitor.mouseClickObserver?(.left, [], CGPoint(x: 40, y: 40), 200.0)
+        let started = await waitUntil { inspectionStarted.value }
+        XCTAssertTrue(started)
+
+        let firstResult = recorder.stopRecording()
+        XCTAssertTrue(firstResult.actions.isEmpty)
+
+        // Start a new recording session to verify stale events from the previous session cannot leak in.
+        recorder.startRecording()
+        allowInspectionToFinish.signal()
+
+        let finished = await waitUntil { inspectionFinished.value }
+        XCTAssertTrue(finished)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+
+        XCTAssertEqual(recorder.rawEventCount, 0)
+        XCTAssertTrue(recorder.liveActions.isEmpty)
+        _ = recorder.stopRecording()
+    }
+
+    @MainActor
+    func testStopElementPickingDiscardsInFlightInspection() async {
+        let notesApp = self.notesApp
+        let inspectionStarted = LockedFlag()
+        let inspectionFinished = LockedFlag()
+        let allowInspectionToFinish = DispatchSemaphore(value: 0)
+        let monitor = SystemEventMonitor()
+        let recorder = MacroRecorder(elementInspector: { _ in
+            inspectionStarted.set()
+            _ = allowInspectionToFinish.wait(timeout: .now() + 2.0)
+            defer { inspectionFinished.set() }
+            return AXInspectResult(
+                app: notesApp,
+                elementTarget: AXElementTarget(role: "AXButton", title: "StalePick")
+            )
+        })
+        recorder.ignoreBundleID = keylooApp.bundleID
+        recorder.attach(to: monitor)
+
+        var callbackCount = 0
+        recorder.startElementPicking { _ in
+            callbackCount += 1
+        }
+
+        monitor.mouseClickObserver?(.left, [], CGPoint(x: 30, y: 30), 300.0)
+        let started = await waitUntil { inspectionStarted.value }
+        XCTAssertTrue(started)
+
+        recorder.stopElementPicking()
+        allowInspectionToFinish.signal()
+
+        let finished = await waitUntil { inspectionFinished.value }
+        XCTAssertTrue(finished)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+
+        XCTAssertEqual(callbackCount, 0, "Stale picking inspection should not invoke completion after stopElementPicking()")
+        XCTAssertFalse(recorder.isPickingElement)
+    }
+
+    @MainActor
+    func testRapidClicksDuringElementPickingInvokeCompletionOnlyOnce() async {
+        let notesApp = self.notesApp
+        let firstStarted = LockedFlag()
+        let completedInspections = LockedCounter()
+        let allowFirstToFinish = DispatchSemaphore(value: 0)
+        let monitor = SystemEventMonitor()
+        let recorder = MacroRecorder(elementInspector: { point in
+            if point.x < 50 {
+                firstStarted.set()
+                _ = allowFirstToFinish.wait(timeout: .now() + 2.0)
+            }
+            defer { completedInspections.increment() }
+            return AXInspectResult(
+                app: notesApp,
+                elementTarget: AXElementTarget(role: "AXButton", title: point.x < 50 ? "First" : "Second")
+            )
+        })
+        recorder.ignoreBundleID = keylooApp.bundleID
+        recorder.attach(to: monitor)
+
+        var receivedKinds: [MacroActionKind?] = []
+        recorder.startElementPicking { kind in
+            receivedKinds.append(kind)
+        }
+
+        // Enqueue two rapid clicks before the first inspection completes.
+        monitor.mouseClickObserver?(.left, [], CGPoint(x: 10, y: 10), 400.0)
+        let started = await waitUntil { firstStarted.value }
+        XCTAssertTrue(started)
+        monitor.mouseClickObserver?(.left, [], CGPoint(x: 200, y: 200), 400.01)
+
+        allowFirstToFinish.signal()
+
+        let bothInspected = await waitUntil { completedInspections.value == 2 }
+        XCTAssertTrue(bothInspected)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+
+        XCTAssertEqual(receivedKinds.count, 1, "Rapid clicks during element picking should invoke completion only once")
+        XCTAssertFalse(recorder.isPickingElement)
+        if case .systemClick(_, _, _, _, let target, _, let screenPoint, _) = receivedKinds[0] {
+            XCTAssertEqual(target?.title, "First")
+            XCTAssertEqual(screenPoint, CodablePoint(x: 10, y: 10))
+        } else {
+            XCTFail("Expected first click action, got \(String(describing: receivedKinds[0]))")
+        }
+    }
+
+    @MainActor
+    func testElementPickingIgnoresIgnoredBundleIDAndRemainsActive() async {
+        let keylooApp = self.keylooApp
+        let notesApp = self.notesApp
+        let inspectedCount = LockedCounter()
+        let monitor = SystemEventMonitor()
+        let recorder = MacroRecorder(elementInspector: { point in
+            defer { inspectedCount.increment() }
+            if point.x < 50 {
+                return AXInspectResult(
+                    app: keylooApp,
+                    elementTarget: AXElementTarget(role: "AXButton", title: "KeylooButton")
+                )
+            }
+            return AXInspectResult(
+                app: notesApp,
+                elementTarget: AXElementTarget(role: "AXButton", title: "NotesButton")
+            )
+        })
+        recorder.ignoreBundleID = keylooApp.bundleID
+        recorder.attach(to: monitor)
+
+        var receivedKinds: [MacroActionKind?] = []
+        recorder.startElementPicking { kind in
+            receivedKinds.append(kind)
+        }
+
+        // First click hits Keyloo itself and must be ignored.
+        monitor.mouseClickObserver?(.left, [], CGPoint(x: 10, y: 10), 500.0)
+        let firstInspected = await waitUntil { inspectedCount.value == 1 }
+        XCTAssertTrue(firstInspected)
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        XCTAssertTrue(receivedKinds.isEmpty)
+        XCTAssertTrue(recorder.isPickingElement)
+
+        // Second click hits Notes and should complete picking.
+        monitor.mouseClickObserver?(.left, [], CGPoint(x: 100, y: 100), 501.0)
+        let completed = await waitUntil { receivedKinds.count == 1 }
+        XCTAssertTrue(completed)
+        XCTAssertFalse(recorder.isPickingElement)
+        if case .systemClick(_, _, _, _, let target, _, _, _) = receivedKinds[0] {
+            XCTAssertEqual(target?.title, "NotesButton")
+        } else {
+            XCTFail("Expected NotesButton click, got \(String(describing: receivedKinds[0]))")
+        }
+    }
+}
