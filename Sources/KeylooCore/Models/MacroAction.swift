@@ -170,8 +170,23 @@ public enum MacroActionKind: Codable, Hashable, Sendable {
             return name.isEmpty ? "Run Apple Shortcut" : "Shortcut: \(name)"
         case .executeMacro:
             return "Run another macro"
-        case .openURL(let urlString, _):
-            return urlString.isEmpty ? "Open URL" : "Open \(urlString)"
+        case .openURL(let urlString, let browserBundleID):
+            let base = urlString.isEmpty ? "Open URL" : "Open \(urlString)"
+            if let browserID = browserBundleID?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !browserID.isEmpty {
+                return "\(base) in \(browserID)"
+            }
+            return base
+        }
+    }
+
+    /// Returns a copy with unbounded numeric parameters (such as `.manualWait`) clamped to safe limits.
+    public func sanitized() -> MacroActionKind {
+        switch self {
+        case .manualWait(let seconds):
+            return .manualWait(seconds: MacroLimits.clampWaitSeconds(seconds))
+        default:
+            return self
         }
     }
 }
@@ -183,6 +198,14 @@ public struct MacroAction: Identifiable, Codable, Hashable, Sendable {
     public var waitBeforeSeconds: Double
     public var shouldAutoLaunchApp: Bool
 
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case kind
+        case appScope
+        case waitBeforeSeconds
+        case shouldAutoLaunchApp
+    }
+
     public init(
         id: UUID = UUID(),
         kind: MacroActionKind,
@@ -191,10 +214,21 @@ public struct MacroAction: Identifiable, Codable, Hashable, Sendable {
         shouldAutoLaunchApp: Bool = false
     ) {
         self.id = id
-        self.kind = kind
+        self.kind = kind.sanitized()
         self.appScope = appScope
-        self.waitBeforeSeconds = waitBeforeSeconds
+        self.waitBeforeSeconds = MacroLimits.clampWaitSeconds(waitBeforeSeconds)
         self.shouldAutoLaunchApp = shouldAutoLaunchApp
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(UUID.self, forKey: .id)
+        let decodedKind = try container.decode(MacroActionKind.self, forKey: .kind)
+        self.kind = decodedKind.sanitized()
+        self.appScope = try container.decodeIfPresent(AppReference.self, forKey: .appScope)
+        let rawWait = try container.decodeIfPresent(Double.self, forKey: .waitBeforeSeconds) ?? 0
+        self.waitBeforeSeconds = MacroLimits.clampWaitSeconds(rawWait)
+        self.shouldAutoLaunchApp = try container.decodeIfPresent(Bool.self, forKey: .shouldAutoLaunchApp) ?? false
     }
 
     public var summary: String { kind.summary }

@@ -13,8 +13,10 @@ public enum MacroRunnerError: LocalizedError, Equatable {
     case dockItemNotFound(String)
     case appNotFound(String)
     case invalidURL(String)
+    case invalidBrowser(String)
     case macroNotFound(UUID)
     case recursiveMacroCycle(UUID)
+    case executionLimitExceeded(String)
     case scriptError(String)
 
     public var errorDescription: String? {
@@ -32,11 +34,15 @@ public enum MacroRunnerError: LocalizedError, Equatable {
         case .appNotFound(let name):
             return "Could not find or launch \"\(name)\"."
         case .invalidURL(let url):
-            return "Invalid URL: \(url)"
+            return "Invalid URL (only http:// and https:// URLs are allowed): \(url)"
+        case .invalidBrowser(let bundleID):
+            return "Cannot open URL in unverified browser \"\(bundleID)\"."
         case .macroNotFound(let id):
             return "Referenced macro (\(id.uuidString.prefix(8))) was not found."
         case .recursiveMacroCycle:
             return "Stopped to prevent an infinite macro recursion loop."
+        case .executionLimitExceeded(let reason):
+            return reason
         case .scriptError(let message):
             return message
         }
@@ -177,18 +183,32 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
             break
 
         case .openURL(let urlString, let browserBundleID):
-            guard let url = URL(string: urlString.trimmingCharacters(in: .whitespacesAndNewlines)),
-                  url.scheme != nil else {
+            guard let url = OpenURLValidator.validatedURL(from: urlString) else {
                 throw MacroRunnerError.invalidURL(urlString)
             }
-            if let browserID = browserBundleID,
-               !browserID.isEmpty,
-               let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: browserID) {
+            if let browserID = browserBundleID?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !browserID.isEmpty {
+                let registeredBrowserURLs = Set(
+                    Self.registeredWebBrowserURLs().map(\.standardizedFileURL)
+                )
+                guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: browserID),
+                      registeredBrowserURLs.contains(appURL.standardizedFileURL) else {
+                    throw MacroRunnerError.invalidBrowser(browserID)
+                }
                 try await NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
             } else {
                 NSWorkspace.shared.open(url)
             }
         }
+    }
+
+    public static func registeredWebBrowserURLs() -> [URL] {
+        guard let probeURL = URL(string: "https://example.com") else { return [] }
+        return NSWorkspace.shared.urlsForApplications(toOpen: probeURL)
+    }
+
+    public static func registeredWebBrowserBundleIDs() -> Set<String> {
+        Set(registeredWebBrowserURLs().compactMap { Bundle(url: $0)?.bundleIdentifier })
     }
 
     private func ensureAccessibility() throws {
@@ -357,14 +377,16 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
     }
 
     private func sleepCancellable(seconds: Double, isAborted: @Sendable () -> Bool) async throws {
-        let clamped = max(0, seconds)
-        let slice: Double = 0.05
-        var remaining = clamped
-        while remaining > 0 {
+        let clamped = MacroLimits.clampWaitSeconds(seconds)
+        guard clamped > 0 else { return }
+        let deadline = Date().addingTimeInterval(clamped)
+        let slice: TimeInterval = 0.05
+        while true {
             if isAborted() { throw MacroRunnerError.aborted }
+            let remaining = deadline.timeIntervalSinceNow
+            if remaining <= 0 { break }
             let step = min(slice, remaining)
             try await Task.sleep(nanoseconds: UInt64(step * 1_000_000_000))
-            remaining -= step
         }
     }
 }
@@ -402,7 +424,7 @@ public final class MacroRunner: ObservableObject {
     ) async -> MacroRunLog {
         if isRunning { abort() }
 
-        let iterations = max(1, repeatCount ?? macro.repeatCount)
+        let iterations = MacroLimits.clampRepeatCount(repeatCount ?? macro.repeatCount)
         let startedAt = Date()
         let startTime = startedAt.timeIntervalSince1970
 
@@ -423,7 +445,7 @@ public final class MacroRunner: ObservableObject {
         var runError: Error?
         var wasAborted = false
 
-        let lookup = Dictionary(uniqueKeysWithValues: allMacros.map { ($0.id, $0) })
+        let lookup = Dictionary(allMacros.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
         do {
             for iteration in 1...iterations {
@@ -433,6 +455,7 @@ public final class MacroRunner: ObservableObject {
                     macro: macro,
                     lookup: lookup,
                     visited: [macro.id],
+                    depth: 0,
                     isRoot: true,
                     executedCount: &executedCount
                 )
@@ -501,11 +524,17 @@ public final class MacroRunner: ObservableObject {
         macro: Macro,
         lookup: [UUID: Macro],
         visited: Set<UUID>,
+        depth: Int,
         isRoot: Bool,
         executedCount: inout Int
     ) async throws {
         for (index, action) in macro.actions.enumerated() {
             if abortFlag || Task.isCancelled { throw MacroRunnerError.aborted }
+            if executedCount >= MacroLimits.maxTotalExecutedActions {
+                throw MacroRunnerError.executionLimitExceeded(
+                    "Stopped after reaching the maximum limit of \(MacroLimits.maxTotalExecutedActions) executed steps."
+                )
+            }
             if isRoot {
                 currentStepIndex = index + 1
             }
@@ -519,6 +548,11 @@ public final class MacroRunner: ObservableObject {
                 if visited.contains(targetID) {
                     throw MacroRunnerError.recursiveMacroCycle(targetID)
                 }
+                if depth + 1 > MacroLimits.maxNestingDepth {
+                    throw MacroRunnerError.executionLimitExceeded(
+                        "Stopped after exceeding the maximum nested macro depth of \(MacroLimits.maxNestingDepth)."
+                    )
+                }
                 guard let nested = lookup[targetID] else {
                     throw MacroRunnerError.macroNotFound(targetID)
                 }
@@ -528,6 +562,7 @@ public final class MacroRunner: ObservableObject {
                     macro: nested,
                     lookup: lookup,
                     visited: nextVisited,
+                    depth: depth + 1,
                     isRoot: false,
                     executedCount: &executedCount
                 )

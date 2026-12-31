@@ -101,6 +101,10 @@ public struct MacroDetailView: View {
                     Button("Copy Run URL") {
                         appState.copyRunURL(for: macro)
                     }
+                    Toggle(
+                        "Allow URL Trigger",
+                        isOn: binding.allowURLTrigger
+                    )
                     Button("Export Macro…") {
                         appState.exportMacros([macro], suggestedName: macro.name)
                     }

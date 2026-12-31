@@ -1,5 +1,43 @@
 import Foundation
 
+public enum MacroStoreError: LocalizedError, Equatable {
+    case bundleTooLarge(sizeBytes: Int, maxBytes: Int)
+    case tooManyMacrosInBundle(count: Int, maxCount: Int)
+
+    public var errorDescription: String? {
+        switch self {
+        case .bundleTooLarge(let sizeBytes, let maxBytes):
+            let maxMB = max(1, maxBytes / (1024 * 1024))
+            return "Macro bundle is too large (\(sizeBytes) bytes; maximum allowed is \(maxMB) MB)."
+        case .tooManyMacrosInBundle(let count, let maxCount):
+            return "Macro bundle contains too many macros (\(count); maximum allowed is \(maxCount))."
+        }
+    }
+}
+
+public struct MacroStoreLoadResult: Equatable, Sendable {
+    public var macros: [Macro]
+    public var skippedEntryCount: Int
+    public var quarantineBackupURL: URL?
+    public var loadErrorMessage: String?
+
+    public init(
+        macros: [Macro],
+        skippedEntryCount: Int = 0,
+        quarantineBackupURL: URL? = nil,
+        loadErrorMessage: String? = nil
+    ) {
+        self.macros = macros
+        self.skippedEntryCount = skippedEntryCount
+        self.quarantineBackupURL = quarantineBackupURL
+        self.loadErrorMessage = loadErrorMessage
+    }
+
+    public var hadCorruption: Bool {
+        loadErrorMessage != nil || skippedEntryCount > 0 || quarantineBackupURL != nil
+    }
+}
+
 public struct MacroStorePersistence: Sendable {
     public var fileURL: URL
 
@@ -15,6 +53,10 @@ public struct MacroStorePersistence: Sendable {
             .appendingPathComponent("macros.json")
     }
 
+    public var rollingBackupURL: URL {
+        fileURL.deletingLastPathComponent().appendingPathComponent("macros.backup.json")
+    }
+
     public func load() throws -> [Macro] {
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
             return StarterMacros.defaults()
@@ -22,32 +64,173 @@ public struct MacroStorePersistence: Sendable {
         let data = try Data(contentsOf: fileURL)
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return try decoder.decode([Macro].self, from: data)
+        let decoded = try decoder.decode([Macro].self, from: data)
+        return Self.deduplicateIDs(decoded)
+    }
+
+    /// Loads the macro store, quarantining the original file to a timestamped backup and attempting
+    /// per-entry recovery if full JSON decoding fails.
+    public func loadWithRecovery() -> MacroStoreLoadResult {
+        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+            return MacroStoreLoadResult(macros: StarterMacros.defaults())
+        }
+
+        let data: Data
+        do {
+            data = try Data(contentsOf: fileURL)
+        } catch {
+            let backupURL = createQuarantineBackup(from: nil)
+            return MacroStoreLoadResult(
+                macros: StarterMacros.defaults(),
+                skippedEntryCount: 0,
+                quarantineBackupURL: backupURL,
+                loadErrorMessage: error.localizedDescription
+            )
+        }
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        do {
+            let decoded = try decoder.decode([Macro].self, from: data)
+            return MacroStoreLoadResult(macros: Self.deduplicateIDs(decoded))
+        } catch let decodeError {
+            let backupURL = createQuarantineBackup(from: data)
+
+            // Attempt per-entry recovery when the top-level JSON is an array.
+            var recovered: [Macro] = []
+            var skippedCount = 0
+            if let rawArray = (try? JSONSerialization.jsonObject(with: data)) as? [Any] {
+                for element in rawArray {
+                    guard JSONSerialization.isValidJSONObject(element),
+                          let itemData = try? JSONSerialization.data(withJSONObject: element),
+                          let macro = try? decoder.decode(Macro.self, from: itemData) else {
+                        skippedCount += 1
+                        continue
+                    }
+                    recovered.append(macro)
+                }
+            }
+
+            let finalMacros = recovered.isEmpty ? StarterMacros.defaults() : Self.deduplicateIDs(recovered)
+            return MacroStoreLoadResult(
+                macros: finalMacros,
+                skippedEntryCount: skippedCount,
+                quarantineBackupURL: backupURL,
+                loadErrorMessage: decodeError.localizedDescription
+            )
+        }
     }
 
     public func save(_ macros: [Macro]) throws {
         let directory = fileURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        if FileManager.default.fileExists(atPath: fileURL.path),
+           let existingData = try? Data(contentsOf: fileURL) {
+            try? existingData.write(to: rollingBackupURL, options: [.atomic])
+        }
+
+        let sanitized = Self.sanitizeForPersistence(macros)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
-        let data = try encoder.encode(macros)
+        let data = try encoder.encode(sanitized)
         try data.write(to: fileURL, options: [.atomic])
     }
 
     public func exportBundle(_ bundle: MacroExportBundle, to url: URL) throws {
+        var sanitizedBundle = bundle
+        sanitizedBundle.macros = Self.sanitizeForPersistence(bundle.macros)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
-        let data = try encoder.encode(bundle)
+        let data = try encoder.encode(sanitizedBundle)
         try data.write(to: url, options: [.atomic])
     }
 
     public func loadBundle(from url: URL) throws -> MacroExportBundle {
+        let resourceValues = try url.resourceValues(forKeys: [.fileSizeKey])
+        if let fileSize = resourceValues.fileSize, fileSize > MacroLimits.maxBundleFileSizeBytes {
+            throw MacroStoreError.bundleTooLarge(
+                sizeBytes: fileSize,
+                maxBytes: MacroLimits.maxBundleFileSizeBytes
+            )
+        }
+
         let data = try Data(contentsOf: url)
+        if data.count > MacroLimits.maxBundleFileSizeBytes {
+            throw MacroStoreError.bundleTooLarge(
+                sizeBytes: data.count,
+                maxBytes: MacroLimits.maxBundleFileSizeBytes
+            )
+        }
+
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return try decoder.decode(MacroExportBundle.self, from: data)
+        let bundle = try decoder.decode(MacroExportBundle.self, from: data)
+        if bundle.macros.count > MacroLimits.maxMacrosPerBundle {
+            throw MacroStoreError.tooManyMacrosInBundle(
+                count: bundle.macros.count,
+                maxCount: MacroLimits.maxMacrosPerBundle
+            )
+        }
+        return bundle
+    }
+
+    /// Scrubs hidden clipboard text from `.currentClipboard` paste actions before writing to disk or exporting.
+    public static func sanitizeForPersistence(_ macros: [Macro]) -> [Macro] {
+        macros.map { macro in
+            var copy = macro
+            copy.actions = macro.actions.map { action in
+                var actionCopy = action
+                if case .pasteText(_, .currentClipboard) = actionCopy.kind {
+                    actionCopy.kind = .pasteText(text: "", strategy: .currentClipboard)
+                }
+                return actionCopy
+            }
+            return copy
+        }
+    }
+
+    /// Ensures every macro in the array has a distinct UUID.
+    public static func deduplicateIDs(_ macros: [Macro]) -> [Macro] {
+        var seen = Set<UUID>()
+        return macros.map { macro in
+            if seen.insert(macro.id).inserted {
+                return macro
+            }
+            var copy = macro
+            var freshID = UUID()
+            while !seen.insert(freshID).inserted {
+                freshID = UUID()
+            }
+            copy.id = freshID
+            return copy
+        }
+    }
+
+    private func createQuarantineBackup(from data: Data?) -> URL? {
+        let directory = fileURL.deletingLastPathComponent()
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let timestamp = formatter.string(from: Date())
+        let baseName = fileURL.deletingPathExtension().lastPathComponent
+        let suffix = UUID().uuidString.prefix(8).lowercased()
+        let backupURL = directory.appendingPathComponent("\(baseName).corrupted-\(timestamp)-\(suffix).json")
+
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            if let data = data {
+                try data.write(to: backupURL, options: [.atomic])
+            } else {
+                try FileManager.default.copyItem(at: fileURL, to: backupURL)
+            }
+            return backupURL
+        } catch {
+            return nil
+        }
     }
 }
 

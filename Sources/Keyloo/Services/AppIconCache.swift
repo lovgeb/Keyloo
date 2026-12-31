@@ -46,4 +46,24 @@ public final class AppIconCache: ObservableObject {
         }
         return unique.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
+
+    public func installedWebBrowsers() -> [(bundleID: String, name: String)] {
+        guard let probeURL = URL(string: "https://example.com") else { return [] }
+        let urls = NSWorkspace.shared.urlsForApplications(toOpen: probeURL)
+        var seen = Set<String>()
+        var browsers: [(bundleID: String, name: String)] = []
+        for url in urls {
+            guard let bundle = Bundle(url: url),
+                  let bundleID = bundle.bundleIdentifier,
+                  !bundleID.isEmpty,
+                  seen.insert(bundleID.lowercased()).inserted else {
+                continue
+            }
+            let displayName = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+                ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
+                ?? FileManager.default.displayName(atPath: url.path)
+            browsers.append((bundleID: bundleID, name: displayName))
+        }
+        return browsers.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
 }

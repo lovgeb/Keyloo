@@ -28,6 +28,24 @@ public struct MacroRunLog: Identifiable, Codable, Hashable, Sendable {
     }
 }
 
+public enum MacroLimits {
+    public static let maxRepeatCount: Int = 1_000
+    public static let maxWaitSeconds: Double = 3_600.0
+    public static let maxBundleFileSizeBytes: Int = 10 * 1024 * 1024 // 10 MiB
+    public static let maxMacrosPerBundle: Int = 500
+    public static let maxNestingDepth: Int = 16
+    public static let maxTotalExecutedActions: Int = 10_000
+
+    public static func clampRepeatCount(_ value: Int) -> Int {
+        max(1, min(value, maxRepeatCount))
+    }
+
+    public static func clampWaitSeconds(_ value: Double) -> Double {
+        guard value.isFinite, value > 0 else { return 0 }
+        return min(value, maxWaitSeconds)
+    }
+}
+
 public struct Macro: Identifiable, Codable, Hashable, Sendable {
     public var id: UUID
     public var name: String
@@ -40,7 +58,24 @@ public struct Macro: Identifiable, Codable, Hashable, Sendable {
     public var keyboardShortcutScope: ShortcutScope
     public var shouldResizeWindowsBeforeActions: Bool
     public var shouldConvertAllClicksToCoordinate: Bool
+    public var allowURLTrigger: Bool
     public var runLogs: [MacroRunLog]
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case actions
+        case repeatCount
+        case startingAppBundleID
+        case startedRecordingAt
+        case stoppedRecordingAt
+        case keyboardShortcut
+        case keyboardShortcutScope
+        case shouldResizeWindowsBeforeActions
+        case shouldConvertAllClicksToCoordinate
+        case allowURLTrigger
+        case runLogs
+    }
 
     public init(
         id: UUID = UUID(),
@@ -54,12 +89,13 @@ public struct Macro: Identifiable, Codable, Hashable, Sendable {
         keyboardShortcutScope: ShortcutScope = .global,
         shouldResizeWindowsBeforeActions: Bool = false,
         shouldConvertAllClicksToCoordinate: Bool = false,
+        allowURLTrigger: Bool = false,
         runLogs: [MacroRunLog] = []
     ) {
         self.id = id
         self.name = name
         self.actions = actions
-        self.repeatCount = max(1, repeatCount)
+        self.repeatCount = MacroLimits.clampRepeatCount(repeatCount)
         self.startingAppBundleID = startingAppBundleID
         self.startedRecordingAt = startedRecordingAt
         self.stoppedRecordingAt = stoppedRecordingAt
@@ -67,7 +103,26 @@ public struct Macro: Identifiable, Codable, Hashable, Sendable {
         self.keyboardShortcutScope = keyboardShortcutScope
         self.shouldResizeWindowsBeforeActions = shouldResizeWindowsBeforeActions
         self.shouldConvertAllClicksToCoordinate = shouldConvertAllClicksToCoordinate
+        self.allowURLTrigger = allowURLTrigger
         self.runLogs = runLogs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(UUID.self, forKey: .id)
+        self.name = try container.decode(String.self, forKey: .name)
+        self.actions = try container.decode([MacroAction].self, forKey: .actions)
+        let rawRepeat = try container.decodeIfPresent(Int.self, forKey: .repeatCount) ?? 1
+        self.repeatCount = MacroLimits.clampRepeatCount(rawRepeat)
+        self.startingAppBundleID = try container.decodeIfPresent(String.self, forKey: .startingAppBundleID)
+        self.startedRecordingAt = try container.decodeIfPresent(Date.self, forKey: .startedRecordingAt)
+        self.stoppedRecordingAt = try container.decodeIfPresent(Date.self, forKey: .stoppedRecordingAt)
+        self.keyboardShortcut = try container.decodeIfPresent(Keystroke.self, forKey: .keyboardShortcut)
+        self.keyboardShortcutScope = try container.decodeIfPresent(ShortcutScope.self, forKey: .keyboardShortcutScope) ?? .global
+        self.shouldResizeWindowsBeforeActions = try container.decodeIfPresent(Bool.self, forKey: .shouldResizeWindowsBeforeActions) ?? false
+        self.shouldConvertAllClicksToCoordinate = try container.decodeIfPresent(Bool.self, forKey: .shouldConvertAllClicksToCoordinate) ?? false
+        self.allowURLTrigger = try container.decodeIfPresent(Bool.self, forKey: .allowURLTrigger) ?? false
+        self.runLogs = try container.decodeIfPresent([MacroRunLog].self, forKey: .runLogs) ?? []
     }
 
     public mutating func appendRunLog(_ log: MacroRunLog, maxCount: Int = 25) {
@@ -113,28 +168,81 @@ public struct MacroExportBundle: Codable, Equatable, Sendable {
     }
 }
 
+public struct MacroImportSecurityWarning: Equatable, Hashable, Sendable, Identifiable {
+    public enum Kind: String, Codable, Equatable, Hashable, Sendable {
+        case appleScript
+        case appleShortcut
+        case openURL
+        case invalidURL
+        case unverifiedBrowser
+    }
+
+    public var id: String { "\(macroName)|\(kind.rawValue)|\(detail)" }
+    public var macroName: String
+    public var kind: Kind
+    public var detail: String
+
+    public init(macroName: String, kind: Kind, detail: String) {
+        self.macroName = macroName
+        self.kind = kind
+        self.detail = detail
+    }
+}
+
+public struct StrippedImportHotkey: Equatable, Hashable, Sendable, Identifiable {
+    public var id: String { "\(macroName)|\(hotkeyDisplay)|\(reason)" }
+    public var macroName: String
+    public var hotkeyDisplay: String
+    public var reason: String
+
+    public init(macroName: String, hotkeyDisplay: String, reason: String) {
+        self.macroName = macroName
+        self.hotkeyDisplay = hotkeyDisplay
+        self.reason = reason
+    }
+}
+
 public struct MacroImportPlan: Equatable, Sendable {
     public var importedMacros: [Macro]
     public var idMapping: [UUID: UUID]
     public var hotkeyConflicts: [(macroName: String, conflict: HotkeyConflict)]
     public var missingAppBundleIDs: [String]
+    public var securityWarnings: [MacroImportSecurityWarning]
+    public var strippedHotkeys: [StrippedImportHotkey]
 
     public init(
         importedMacros: [Macro],
         idMapping: [UUID: UUID],
         hotkeyConflicts: [(macroName: String, conflict: HotkeyConflict)],
-        missingAppBundleIDs: [String]
+        missingAppBundleIDs: [String],
+        securityWarnings: [MacroImportSecurityWarning] = [],
+        strippedHotkeys: [StrippedImportHotkey] = []
     ) {
         self.importedMacros = importedMacros
         self.idMapping = idMapping
         self.hotkeyConflicts = hotkeyConflicts
         self.missingAppBundleIDs = missingAppBundleIDs
+        self.securityWarnings = securityWarnings
+        self.strippedHotkeys = strippedHotkeys
+    }
+
+    public var hasHighRiskActions: Bool {
+        securityWarnings.contains { warning in
+            switch warning.kind {
+            case .appleScript, .appleShortcut, .invalidURL, .unverifiedBrowser:
+                return true
+            case .openURL:
+                return false
+            }
+        }
     }
 
     public static func == (lhs: MacroImportPlan, rhs: MacroImportPlan) -> Bool {
         lhs.importedMacros == rhs.importedMacros
             && lhs.idMapping == rhs.idMapping
             && lhs.missingAppBundleIDs == rhs.missingAppBundleIDs
+            && lhs.securityWarnings == rhs.securityWarnings
+            && lhs.strippedHotkeys == rhs.strippedHotkeys
             && lhs.hotkeyConflicts.count == rhs.hotkeyConflicts.count
             && zip(lhs.hotkeyConflicts, rhs.hotkeyConflicts).allSatisfy {
                 $0.macroName == $1.macroName && $0.conflict == $1.conflict
@@ -143,34 +251,120 @@ public struct MacroImportPlan: Equatable, Sendable {
 }
 
 public enum MacroImporter {
-    /// Remaps all macro & action UUIDs (preserving internal `executeMacro` references),
-    /// detects hotkey conflicts against existing macros, and collects missing app bundle IDs.
+    /// Remaps all macro & action UUIDs (guaranteeing unique UUIDs even for malformed bundles with duplicate IDs,
+    /// while preserving internal `executeMacro` references), clamps unbounded parameters, inspects high-risk actions
+    /// and `.openURL` targets, strips unsafe or conflicting hotkeys, and collects missing app bundle IDs.
     public static func prepareImport(
         bundle: MacroExportBundle,
         existingMacros: [Macro],
         installedBundleIDs: Set<String>,
-        globalActions: [(name: String, keystroke: Keystroke)] = []
+        globalActions: [(name: String, keystroke: Keystroke)] = [],
+        allowedBrowserBundleIDs: Set<String>? = nil
     ) -> MacroImportPlan {
+        var usedIDs = Set(existingMacros.map(\.id))
         var idMap: [UUID: UUID] = [:]
+        var assignedIDs: [UUID] = []
+        assignedIDs.reserveCapacity(bundle.macros.count)
+
         for macro in bundle.macros {
-            idMap[macro.id] = UUID()
+            var freshID = UUID()
+            while usedIDs.contains(freshID) {
+                freshID = UUID()
+            }
+            usedIDs.insert(freshID)
+            assignedIDs.append(freshID)
+            // Keep first-seen mapping for deterministic internal executeMacro resolution.
+            if idMap[macro.id] == nil {
+                idMap[macro.id] = freshID
+            }
         }
 
         var remapped: [Macro] = []
         var conflicts: [(macroName: String, conflict: HotkeyConflict)] = []
         var missingApps = Set<String>()
+        var securityWarnings: [MacroImportSecurityWarning] = []
+        var strippedHotkeys: [StrippedImportHotkey] = []
         var combinedExisting = existingMacros
 
-        for original in bundle.macros {
+        for (index, original) in bundle.macros.enumerated() {
             var copy = original
-            copy.id = idMap[original.id] ?? UUID()
+            copy.id = assignedIDs[index]
+            copy.repeatCount = MacroLimits.clampRepeatCount(original.repeatCount)
+            copy.allowURLTrigger = false
             copy.runLogs = []
+
+            var containsPrivilegedAction = false
             copy.actions = original.actions.map { action in
                 var actionCopy = action
                 actionCopy.id = UUID()
-                if case .executeMacro(let targetID) = actionCopy.kind,
-                   let mappedTarget = idMap[targetID] {
-                    actionCopy.kind = .executeMacro(macroID: mappedTarget)
+                actionCopy.waitBeforeSeconds = MacroLimits.clampWaitSeconds(action.waitBeforeSeconds)
+                actionCopy.kind = action.kind.sanitized()
+
+                switch actionCopy.kind {
+                case .executeMacro(let targetID):
+                    if let mappedTarget = idMap[targetID] {
+                        actionCopy.kind = .executeMacro(macroID: mappedTarget)
+                    }
+                case .pasteText(_, .currentClipboard):
+                    actionCopy.kind = .pasteText(text: "", strategy: .currentClipboard)
+                case .executeAppleScript(let script):
+                    containsPrivilegedAction = true
+                    securityWarnings.append(
+                        MacroImportSecurityWarning(
+                            macroName: copy.name,
+                            kind: .appleScript,
+                            detail: script
+                        )
+                    )
+                case .executeAppleShortcut(let shortcutName):
+                    containsPrivilegedAction = true
+                    securityWarnings.append(
+                        MacroImportSecurityWarning(
+                            macroName: copy.name,
+                            kind: .appleShortcut,
+                            detail: shortcutName
+                        )
+                    )
+                case .openURL(let urlString, let browserBundleID):
+                    if !OpenURLValidator.isValidWebURL(urlString) {
+                        securityWarnings.append(
+                            MacroImportSecurityWarning(
+                                macroName: copy.name,
+                                kind: .invalidURL,
+                                detail: urlString
+                            )
+                        )
+                    } else {
+                        let detail: String
+                        if let browserID = browserBundleID?.trimmingCharacters(in: .whitespacesAndNewlines),
+                           !browserID.isEmpty {
+                            detail = "\(urlString) (\(browserID))"
+                        } else {
+                            detail = urlString
+                        }
+                        securityWarnings.append(
+                            MacroImportSecurityWarning(
+                                macroName: copy.name,
+                                kind: .openURL,
+                                detail: detail
+                            )
+                        )
+                    }
+                    if let allowedBrowsers = allowedBrowserBundleIDs,
+                       let browserID = browserBundleID?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !browserID.isEmpty,
+                       !OpenURLValidator.isAllowedBrowserBundleID(browserID, allowedBrowserBundleIDs: allowedBrowsers) {
+                        securityWarnings.append(
+                            MacroImportSecurityWarning(
+                                macroName: copy.name,
+                                kind: .unverifiedBrowser,
+                                detail: browserID
+                            )
+                        )
+                        actionCopy.kind = .openURL(urlString: urlString, browserBundleID: nil)
+                    }
+                default:
+                    break
                 }
                 return actionCopy
             }
@@ -186,6 +380,26 @@ public enum MacroImporter {
                 for c in found {
                     conflicts.append((macroName: copy.name, conflict: c))
                 }
+                if !found.isEmpty {
+                    let reasons = found.map(\.message).joined(separator: " ")
+                    strippedHotkeys.append(
+                        StrippedImportHotkey(
+                            macroName: copy.name,
+                            hotkeyDisplay: shortcut.displayString,
+                            reason: reasons
+                        )
+                    )
+                    copy.keyboardShortcut = nil
+                } else if containsPrivilegedAction {
+                    strippedHotkeys.append(
+                        StrippedImportHotkey(
+                            macroName: copy.name,
+                            hotkeyDisplay: shortcut.displayString,
+                            reason: "Disabled automatically because this macro runs AppleScript or Apple Shortcuts."
+                        )
+                    )
+                    copy.keyboardShortcut = nil
+                }
             }
 
             for bundleID in copy.referencedAppBundleIDs where !installedBundleIDs.contains(bundleID) {
@@ -200,7 +414,9 @@ public enum MacroImporter {
             importedMacros: remapped,
             idMapping: idMap,
             hotkeyConflicts: conflicts,
-            missingAppBundleIDs: missingApps.sorted()
+            missingAppBundleIDs: missingApps.sorted(),
+            securityWarnings: securityWarnings,
+            strippedHotkeys: strippedHotkeys
         )
     }
 }

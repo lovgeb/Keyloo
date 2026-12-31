@@ -53,6 +53,23 @@ public struct PreferencesView: View {
                         .monospacedDigit()
                 }
             }
+
+            Divider()
+
+            Toggle("Allow external keyloo:// URL triggers", isOn: $appState.preferences.enableURLTriggers)
+            if appState.preferences.enableURLTriggers {
+                Toggle("Ask for confirmation before running URL triggers", isOn: $appState.preferences.confirmURLTriggers)
+                HStack {
+                    Text("URL authorization token")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    Button("Regenerate Token") {
+                        appState.regenerateURLTriggerSecret()
+                    }
+                    .controlSize(.small)
+                }
+            }
         }
         .formStyle(.grouped)
     }
