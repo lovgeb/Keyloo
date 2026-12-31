@@ -7,13 +7,22 @@ import KeylooCore
 public final class MacroRecorder: ObservableObject {
     @Published public private(set) var isRecording: Bool = false
     @Published public private(set) var isPickingElement: Bool = false
-    @Published public private(set) var liveActions: [MacroAction] = []
+    @Published public private(set) var liveActionCount: Int = 0
     @Published public private(set) var startedAt: Date?
+
+    /// Snapshot of currently captured actions, computed on demand without
+    /// triggering per-event array allocations during live recording.
+    public var liveActions: [MacroAction] {
+        guard isRecording else { return [] }
+        var snapshot = incrementalReducer
+        return snapshot.finalize()
+    }
 
     public var ignoreBundleID: String = Bundle.main.bundleIdentifier ?? "app.keyloo.Keyloo"
     public var insertWaitThresholdSeconds: TimeInterval?
 
     private var rawEvents: [RecordedRawEvent] = []
+    private var incrementalReducer = IncrementalEventReducer()
     private var workspaceObserver: NSObjectProtocol?
     private weak var eventMonitor: SystemEventMonitor?
     private var pickElementCompletion: ((MacroActionKind?) -> Void)?
@@ -59,7 +68,15 @@ public final class MacroRecorder: ObservableObject {
         let inspectionQueue = self.inspectionQueue
 
         rawEvents = []
-        liveActions = []
+        incrementalReducer = IncrementalEventReducer(
+            options: ReducerOptions(
+                ignoreBundleID: ignoreBundleID,
+                insertWaitThresholdSeconds: insertWaitThresholdSeconds
+            )
+        )
+        if liveActionCount != 0 {
+            liveActionCount = 0
+        }
         startedAt = Date()
         isRecording = true
 
@@ -128,7 +145,7 @@ public final class MacroRecorder: ObservableObject {
     public func stopRecording() -> (actions: [MacroAction], startedAt: Date?, stoppedAt: Date) {
         let stopped = Date()
         let start = startedAt
-        let finalActions = reduceCurrentEvents()
+        let finalActions = incrementalReducer.finalize()
 
         recordingSessionToken &+= 1
         isRecording = false
@@ -141,7 +158,10 @@ public final class MacroRecorder: ObservableObject {
         }
 
         rawEvents = []
-        liveActions = []
+        incrementalReducer = IncrementalEventReducer()
+        if liveActionCount != 0 {
+            liveActionCount = 0
+        }
         return (finalActions, start, stopped)
     }
 
@@ -219,19 +239,18 @@ public final class MacroRecorder: ObservableObject {
                 insertionIndex -= 1
             }
             rawEvents.insert(event, at: insertionIndex)
+            var rebuilt = IncrementalEventReducer(options: incrementalReducer.options)
+            for rawEvent in rawEvents {
+                rebuilt.append(rawEvent)
+            }
+            incrementalReducer = rebuilt
         } else {
             rawEvents.append(event)
+            incrementalReducer.append(event)
         }
-        liveActions = reduceCurrentEvents()
-    }
-
-    private func reduceCurrentEvents() -> [MacroAction] {
-        EventReducer.reduce(
-            rawEvents,
-            options: ReducerOptions(
-                ignoreBundleID: ignoreBundleID,
-                insertWaitThresholdSeconds: insertWaitThresholdSeconds
-            )
-        )
+        let updatedCount = incrementalReducer.liveActionCount
+        if liveActionCount != updatedCount {
+            liveActionCount = updatedCount
+        }
     }
 }

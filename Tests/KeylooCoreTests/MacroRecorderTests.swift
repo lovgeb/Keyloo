@@ -1,3 +1,4 @@
+import Combine
 import CoreGraphics
 import Foundation
 import KeylooCore
@@ -357,5 +358,67 @@ final class MacroRecorderTests: XCTestCase {
         } else {
             XCTFail("Expected NotesButton click, got \(String(describing: receivedKinds[0]))")
         }
+    }
+
+    @MainActor
+    func testLiveActionCountTracksIncrementalUpdatesAndResetsOnStop() async {
+        let notesApp = self.notesApp
+        let inspectedCount = LockedCounter()
+        let monitor = SystemEventMonitor()
+        let recorder = MacroRecorder(elementInspector: { _ in
+            defer { inspectedCount.increment() }
+            return AXInspectResult(
+                app: notesApp,
+                windowFrame: CGRect(x: 0, y: 0, width: 800, height: 600),
+                elementTarget: AXElementTarget(role: "AXButton", title: "OK")
+            )
+        })
+        recorder.ignoreBundleID = keylooApp.bundleID
+        recorder.attach(to: monitor)
+
+        var publishedCounts: [Int] = []
+        let cancellable = recorder.$liveActionCount.sink { count in
+            publishedCounts.append(count)
+        }
+        defer { cancellable.cancel() }
+
+        recorder.startRecording()
+        XCTAssertEqual(recorder.liveActionCount, 0)
+
+        // First printable keystroke increments liveActionCount to 1; second coalesces without publishing again.
+        monitor.keyObserver?(Keystroke(key: .h), "h", 600.0)
+        let typedFirst = await waitUntil { recorder.liveActionCount == 1 }
+        XCTAssertTrue(typedFirst)
+
+        monitor.keyObserver?(Keystroke(key: .i), "i", 600.1)
+        // Two Backspaces empty the active text buffer and decrement liveActionCount back to 0.
+        monitor.keyObserver?(Keystroke(key: .delete), nil, 600.2)
+        monitor.keyObserver?(Keystroke(key: .delete), nil, 600.3)
+        let emptied = await waitUntil { recorder.liveActionCount == 0 }
+        XCTAssertTrue(emptied)
+
+        // Rapid double-click increments liveActionCount to 1 on first click and collapses the second without incrementing.
+        monitor.mouseClickObserver?(.left, [], CGPoint(x: 100, y: 100), 601.0)
+        let firstClickRecorded = await waitUntil { recorder.liveActionCount == 1 }
+        XCTAssertTrue(firstClickRecorded)
+
+        monitor.mouseClickObserver?(.left, [], CGPoint(x: 101, y: 100), 601.1)
+        let secondClickInspected = await waitUntil { inspectedCount.value == 2 }
+        XCTAssertTrue(secondClickInspected)
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        XCTAssertEqual(recorder.liveActionCount, 1)
+
+        let result = recorder.stopRecording()
+        XCTAssertEqual(recorder.liveActionCount, 0)
+        XCTAssertEqual(result.actions.count, 1)
+        if case .systemClick(_, let clickCount, _, _, let target, _, _, _) = result.actions[0].kind {
+            XCTAssertEqual(clickCount, 2)
+            XCTAssertEqual(target?.title, "OK")
+        } else {
+            XCTFail("Expected collapsed double-click action, got \(result.actions[0].kind)")
+        }
+
+        // Published values should reflect only genuine count transitions with no duplicate consecutive values.
+        XCTAssertEqual(publishedCounts, [0, 1, 0, 1, 0])
     }
 }

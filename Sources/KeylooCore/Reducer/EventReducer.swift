@@ -24,6 +24,223 @@ public struct ReducerOptions: Equatable, Sendable {
     }
 }
 
+public struct IncrementalEventReducer: Sendable {
+    private struct ClickMeta: Sendable {
+        var timestamp: TimeInterval
+        var button: MouseButtonType
+        var point: CodablePoint
+        var appBundleID: String?
+    }
+
+    public let options: ReducerOptions
+
+    private var actions: [MacroAction] = []
+    private var activeTextBuffer = ""
+    private var activeTextApp: AppReference?
+    private var lastEventTimestamp: TimeInterval?
+    private var lastClickMeta: ClickMeta?
+    private var lastActivatedBundleID: String?
+
+    public init(options: ReducerOptions = ReducerOptions()) {
+        self.options = options
+    }
+
+    /// Number of reduced actions currently captured, counting any non-empty
+    /// unflushed text buffer as one pending step.
+    public var liveActionCount: Int {
+        actions.count + (activeTextBuffer.isEmpty ? 0 : 1)
+    }
+
+    public mutating func append(_ event: RecordedRawEvent) {
+        if let ignore = options.ignoreBundleID,
+           let bundleID = event.app?.bundleID,
+           bundleID.caseInsensitiveCompare(ignore) == .orderedSame {
+            return
+        }
+
+        switch event.payload {
+        case .appActivated(let app, let windowTitle):
+            if lastActivatedBundleID?.caseInsensitiveCompare(app.bundleID) == .orderedSame {
+                return
+            }
+            flushTextBuffer()
+            lastActivatedBundleID = app.bundleID
+            lastClickMeta = nil
+            actions.append(
+                MacroAction(
+                    kind: .activateApp(app: app, windowTitle: windowTitle),
+                    appScope: app
+                )
+            )
+            lastEventTimestamp = event.timestamp
+
+        case .keyDown(let keystroke, let characters, _):
+            maybeInsertWait(at: event.timestamp, app: event.app)
+            lastClickMeta = nil
+
+            // Detect Cmd+V paste (never persist captured clipboard contents)
+            if keystroke.key == .v && keystroke.modifiers.hotkeyComparable == [.command] {
+                flushTextBuffer()
+                actions.append(
+                    MacroAction(
+                        kind: .pasteText(text: "", strategy: .currentClipboard),
+                        appScope: event.app
+                    )
+                )
+                lastEventTimestamp = event.timestamp
+                return
+            }
+
+            // Apply Backspace directly to active typed text buffer
+            if keystroke.key == .delete && keystroke.modifiers.hotkeyComparable.isEmpty && !activeTextBuffer.isEmpty {
+                activeTextBuffer.removeLast()
+                if activeTextBuffer.isEmpty {
+                    activeTextApp = nil
+                }
+                lastEventTimestamp = event.timestamp
+                return
+            }
+
+            let mods = keystroke.modifiers.hotkeyComparable
+            let isPlainPrintable = !mods.contains(.command)
+                && !mods.contains(.control)
+                && !mods.contains(.option)
+
+            if isPlainPrintable,
+               let char = EventReducer.printableText(for: keystroke, fallbackCharacters: characters) {
+                if let existingApp = activeTextApp,
+                   let currentApp = event.app,
+                   existingApp.bundleID != currentApp.bundleID {
+                    flushTextBuffer()
+                }
+                activeTextApp = activeTextApp ?? event.app
+                activeTextBuffer.append(char)
+                lastEventTimestamp = event.timestamp
+            } else {
+                flushTextBuffer()
+                actions.append(
+                    MacroAction(
+                        kind: .systemKeystroke(keystroke),
+                        appScope: event.app
+                    )
+                )
+                lastEventTimestamp = event.timestamp
+            }
+
+        case .mouseClick(
+            let button,
+            let modifiers,
+            let screenPoint,
+            let windowFrame,
+            let elementTarget,
+            let menuPath,
+            let menuBarItemTitle,
+            let dockItemName,
+            let dockTargetBundleID
+        ):
+            maybeInsertWait(at: event.timestamp, app: event.app)
+            flushTextBuffer()
+
+            let kind = EventReducer.classifyClick(
+                button: button,
+                modifiers: modifiers,
+                screenPoint: screenPoint,
+                windowFrame: windowFrame,
+                elementTarget: elementTarget,
+                menuPath: menuPath,
+                menuBarItemTitle: menuBarItemTitle,
+                dockItemName: dockItemName,
+                dockTargetBundleID: dockTargetBundleID
+            )
+
+            guard case .systemClick = kind else {
+                lastClickMeta = nil
+                actions.append(MacroAction(kind: kind, appScope: event.app))
+                lastEventTimestamp = event.timestamp
+                return
+            }
+
+            // Collapse rapid multi-clicks at the same location
+            if let prev = lastClickMeta,
+               let lastAction = actions.last,
+               case .systemClick(
+                   let prevButton,
+                   let prevCount,
+                   let prevMods,
+                   let prevStrategy,
+                   let prevTarget,
+                   let prevWinRel,
+                   let prevScreen,
+                   let prevWinSize
+               ) = lastAction.kind,
+               prevButton == button,
+               prevMods == modifiers,
+               prev.appBundleID == event.app?.bundleID,
+               prevCount < 3,
+               event.timestamp - prev.timestamp <= options.multiClickInterval,
+               hypot(screenPoint.x - prev.point.x, screenPoint.y - prev.point.y) <= options.multiClickRadius {
+                var updated = lastAction
+                updated.kind = .systemClick(
+                    button: prevButton,
+                    clickCount: prevCount + 1,
+                    modifiers: prevMods,
+                    strategy: prevStrategy,
+                    elementTarget: prevTarget ?? elementTarget,
+                    windowRelative: prevWinRel,
+                    screenPoint: prevScreen,
+                    originalWindowSize: prevWinSize
+                )
+                actions[actions.count - 1] = updated
+                lastClickMeta = ClickMeta(
+                    timestamp: event.timestamp,
+                    button: button,
+                    point: screenPoint,
+                    appBundleID: event.app?.bundleID
+                )
+                lastEventTimestamp = event.timestamp
+                return
+            }
+
+            actions.append(MacroAction(kind: kind, appScope: event.app))
+            lastClickMeta = ClickMeta(
+                timestamp: event.timestamp,
+                button: button,
+                point: screenPoint,
+                appBundleID: event.app?.bundleID
+            )
+            lastEventTimestamp = event.timestamp
+        }
+    }
+
+    public mutating func finalize() -> [MacroAction] {
+        flushTextBuffer()
+        return actions
+    }
+
+    private mutating func flushTextBuffer() {
+        guard !activeTextBuffer.isEmpty else { return }
+        actions.append(
+            MacroAction(
+                kind: .typedText(text: activeTextBuffer),
+                appScope: activeTextApp
+            )
+        )
+        activeTextBuffer = ""
+        activeTextApp = nil
+    }
+
+    private mutating func maybeInsertWait(at timestamp: TimeInterval, app: AppReference?) {
+        guard let threshold = options.insertWaitThresholdSeconds,
+              let previous = lastEventTimestamp else { return }
+        let delta = timestamp - previous
+        if delta >= threshold {
+            flushTextBuffer()
+            let rounded = (delta * 10).rounded() / 10
+            actions.append(MacroAction(kind: .manualWait(seconds: rounded), appScope: app))
+        }
+    }
+}
+
 public enum EventReducer {
     /// Classifies a single mouse click into the corresponding `MacroActionKind`.
     /// Priority order: dock item -> menu bar item -> app menu item -> system click.
@@ -77,192 +294,14 @@ public enum EventReducer {
         _ events: [RecordedRawEvent],
         options: ReducerOptions = ReducerOptions()
     ) -> [MacroAction] {
-        var actions: [MacroAction] = []
-        var activeTextBuffer = ""
-        var activeTextApp: AppReference?
-        var lastEventTimestamp: TimeInterval?
-        var lastClickMeta: (timestamp: TimeInterval, button: MouseButtonType, point: CodablePoint, appBundleID: String?)?
-        var lastActivatedBundleID: String?
-
-        func flushTextBuffer() {
-            guard !activeTextBuffer.isEmpty else { return }
-            actions.append(
-                MacroAction(
-                    kind: .typedText(text: activeTextBuffer),
-                    appScope: activeTextApp
-                )
-            )
-            activeTextBuffer = ""
-            activeTextApp = nil
-        }
-
-        func maybeInsertWait(at timestamp: TimeInterval, app: AppReference?) {
-            guard let threshold = options.insertWaitThresholdSeconds,
-                  let previous = lastEventTimestamp else { return }
-            let delta = timestamp - previous
-            if delta >= threshold {
-                flushTextBuffer()
-                let rounded = (delta * 10).rounded() / 10
-                actions.append(MacroAction(kind: .manualWait(seconds: rounded), appScope: app))
-            }
-        }
-
+        var reducer = IncrementalEventReducer(options: options)
         for event in events {
-            if let ignore = options.ignoreBundleID,
-               let bundleID = event.app?.bundleID,
-               bundleID.caseInsensitiveCompare(ignore) == .orderedSame {
-                continue
-            }
-
-            switch event.payload {
-            case .appActivated(let app, let windowTitle):
-                if lastActivatedBundleID?.caseInsensitiveCompare(app.bundleID) == .orderedSame {
-                    continue
-                }
-                flushTextBuffer()
-                lastActivatedBundleID = app.bundleID
-                lastClickMeta = nil
-                actions.append(
-                    MacroAction(
-                        kind: .activateApp(app: app, windowTitle: windowTitle),
-                        appScope: app
-                    )
-                )
-                lastEventTimestamp = event.timestamp
-
-            case .keyDown(let keystroke, let characters, _):
-                maybeInsertWait(at: event.timestamp, app: event.app)
-                lastClickMeta = nil
-
-                // Detect Cmd+V paste (never persist captured clipboard contents)
-                if keystroke.key == .v && keystroke.modifiers.hotkeyComparable == [.command] {
-                    flushTextBuffer()
-                    actions.append(
-                        MacroAction(
-                            kind: .pasteText(text: "", strategy: .currentClipboard),
-                            appScope: event.app
-                        )
-                    )
-                    lastEventTimestamp = event.timestamp
-                    continue
-                }
-
-                // Apply Backspace directly to active typed text buffer
-                if keystroke.key == .delete && keystroke.modifiers.hotkeyComparable.isEmpty && !activeTextBuffer.isEmpty {
-                    activeTextBuffer.removeLast()
-                    if activeTextBuffer.isEmpty {
-                        activeTextApp = nil
-                    }
-                    lastEventTimestamp = event.timestamp
-                    continue
-                }
-
-                let mods = keystroke.modifiers.hotkeyComparable
-                let isPlainPrintable = !mods.contains(.command)
-                    && !mods.contains(.control)
-                    && !mods.contains(.option)
-
-                if isPlainPrintable,
-                   let char = printableText(for: keystroke, fallbackCharacters: characters) {
-                    if let existingApp = activeTextApp,
-                       let currentApp = event.app,
-                       existingApp.bundleID != currentApp.bundleID {
-                        flushTextBuffer()
-                    }
-                    activeTextApp = activeTextApp ?? event.app
-                    activeTextBuffer.append(char)
-                    lastEventTimestamp = event.timestamp
-                } else {
-                    flushTextBuffer()
-                    actions.append(
-                        MacroAction(
-                            kind: .systemKeystroke(keystroke),
-                            appScope: event.app
-                        )
-                    )
-                    lastEventTimestamp = event.timestamp
-                }
-
-            case .mouseClick(
-                let button,
-                let modifiers,
-                let screenPoint,
-                let windowFrame,
-                let elementTarget,
-                let menuPath,
-                let menuBarItemTitle,
-                let dockItemName,
-                let dockTargetBundleID
-            ):
-                maybeInsertWait(at: event.timestamp, app: event.app)
-                flushTextBuffer()
-
-                let kind = classifyClick(
-                    button: button,
-                    modifiers: modifiers,
-                    screenPoint: screenPoint,
-                    windowFrame: windowFrame,
-                    elementTarget: elementTarget,
-                    menuPath: menuPath,
-                    menuBarItemTitle: menuBarItemTitle,
-                    dockItemName: dockItemName,
-                    dockTargetBundleID: dockTargetBundleID
-                )
-
-                guard case .systemClick = kind else {
-                    lastClickMeta = nil
-                    actions.append(MacroAction(kind: kind, appScope: event.app))
-                    lastEventTimestamp = event.timestamp
-                    continue
-                }
-
-                // Collapse rapid multi-clicks at the same location
-                if let prev = lastClickMeta,
-                   let lastAction = actions.last,
-                   case .systemClick(
-                       let prevButton,
-                       let prevCount,
-                       let prevMods,
-                       let prevStrategy,
-                       let prevTarget,
-                       let prevWinRel,
-                       let prevScreen,
-                       let prevWinSize
-                   ) = lastAction.kind,
-                   prevButton == button,
-                   prevMods == modifiers,
-                   prev.appBundleID == event.app?.bundleID,
-                   prevCount < 3,
-                   event.timestamp - prev.timestamp <= options.multiClickInterval,
-                   hypot(screenPoint.x - prev.point.x, screenPoint.y - prev.point.y) <= options.multiClickRadius {
-                    var updated = lastAction
-                    updated.kind = .systemClick(
-                        button: prevButton,
-                        clickCount: prevCount + 1,
-                        modifiers: prevMods,
-                        strategy: prevStrategy,
-                        elementTarget: prevTarget ?? elementTarget,
-                        windowRelative: prevWinRel,
-                        screenPoint: prevScreen,
-                        originalWindowSize: prevWinSize
-                    )
-                    actions[actions.count - 1] = updated
-                    lastClickMeta = (event.timestamp, button, screenPoint, event.app?.bundleID)
-                    lastEventTimestamp = event.timestamp
-                    continue
-                }
-
-                actions.append(MacroAction(kind: kind, appScope: event.app))
-                lastClickMeta = (event.timestamp, button, screenPoint, event.app?.bundleID)
-                lastEventTimestamp = event.timestamp
-            }
+            reducer.append(event)
         }
-
-        flushTextBuffer()
-        return actions
+        return reducer.finalize()
     }
 
-    private static func printableText(for keystroke: Keystroke, fallbackCharacters: String?) -> String? {
+    fileprivate static func printableText(for keystroke: Keystroke, fallbackCharacters: String?) -> String? {
         if let mapped = keystroke.key.character(withShift: keystroke.modifiers.contains(.shift)) {
             return mapped
         }

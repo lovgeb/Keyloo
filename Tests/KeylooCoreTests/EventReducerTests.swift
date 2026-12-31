@@ -1,3 +1,4 @@
+import Foundation
 import KeylooCore
 import XCTest
 
@@ -221,5 +222,196 @@ final class EventReducerTests: XCTestCase {
                 originalWindowSize: nil
             )
         )
+    }
+
+    func testIncrementalReducerMatchesBatchReduceAtEveryStep() {
+        let target = AXElementTarget(role: "AXButton", title: "Submit")
+        let windowFrame = CodableRect(x: 0, y: 0, width: 800, height: 600)
+        let events: [RecordedRawEvent] = [
+            // App activation and duplicate activation
+            .init(timestamp: 1.0, app: notesApp, payload: .appActivated(app: notesApp, windowTitle: "Draft")),
+            .init(timestamp: 1.1, app: notesApp, payload: .appActivated(app: notesApp, windowTitle: "Draft 2")),
+            // Ignored Keyloo event
+            .init(timestamp: 1.2, app: keylooApp, payload: .mouseClick(button: .left, modifiers: [], screenPoint: CodablePoint(x: 5, y: 5), windowFrame: nil, elementTarget: nil, menuPath: nil, menuBarItemTitle: nil, dockItemName: nil, dockTargetBundleID: nil)),
+            // Typing + Backspace emptying the pending text buffer
+            .init(timestamp: 1.3, app: notesApp, payload: .keyDown(keystroke: Keystroke(key: .h, modifiers: [.shift]), characters: "H", clipboardText: nil)),
+            .init(timestamp: 1.4, app: notesApp, payload: .keyDown(keystroke: Keystroke(key: .i), characters: "i", clipboardText: nil)),
+            .init(timestamp: 1.5, app: notesApp, payload: .keyDown(keystroke: Keystroke(key: .delete), characters: nil, clipboardText: nil)),
+            .init(timestamp: 1.6, app: notesApp, payload: .keyDown(keystroke: Keystroke(key: .delete), characters: nil, clipboardText: nil)),
+            // Backspace on empty buffer becomes a systemKeystroke
+            .init(timestamp: 1.7, app: notesApp, payload: .keyDown(keystroke: Keystroke(key: .delete), characters: nil, clipboardText: nil)),
+            // Typing across app change flushes previous buffer
+            .init(timestamp: 1.8, app: notesApp, payload: .keyDown(keystroke: Keystroke(key: .o), characters: "o", clipboardText: nil)),
+            .init(timestamp: 1.9, app: notesApp, payload: .keyDown(keystroke: Keystroke(key: .k), characters: "k", clipboardText: nil)),
+            .init(timestamp: 2.0, app: safariApp, payload: .keyDown(keystroke: Keystroke(key: .one, modifiers: [.shift]), characters: "!", clipboardText: nil)),
+            // Cmd+V paste and Cmd+S shortcut
+            .init(timestamp: 2.1, app: safariApp, payload: .keyDown(keystroke: Keystroke(key: .v, modifiers: [.command]), characters: "v", clipboardText: "secret")),
+            .init(timestamp: 2.2, app: safariApp, payload: .keyDown(keystroke: Keystroke(key: .s, modifiers: [.command]), characters: "s", clipboardText: nil)),
+            // Double, triple, and 4th click (4th starts a new action)
+            .init(timestamp: 3.0, app: notesApp, payload: .mouseClick(button: .left, modifiers: [], screenPoint: CodablePoint(x: 100, y: 200), windowFrame: windowFrame, elementTarget: target, menuPath: nil, menuBarItemTitle: nil, dockItemName: nil, dockTargetBundleID: nil)),
+            .init(timestamp: 3.1, app: notesApp, payload: .mouseClick(button: .left, modifiers: [], screenPoint: CodablePoint(x: 101, y: 200), windowFrame: windowFrame, elementTarget: target, menuPath: nil, menuBarItemTitle: nil, dockItemName: nil, dockTargetBundleID: nil)),
+            .init(timestamp: 3.2, app: notesApp, payload: .mouseClick(button: .left, modifiers: [], screenPoint: CodablePoint(x: 100, y: 201), windowFrame: windowFrame, elementTarget: target, menuPath: nil, menuBarItemTitle: nil, dockItemName: nil, dockTargetBundleID: nil)),
+            .init(timestamp: 3.3, app: notesApp, payload: .mouseClick(button: .left, modifiers: [], screenPoint: CodablePoint(x: 100, y: 200), windowFrame: windowFrame, elementTarget: target, menuPath: nil, menuBarItemTitle: nil, dockItemName: nil, dockTargetBundleID: nil)),
+            // Menu, dock, and menu bar clicks
+            .init(timestamp: 4.0, app: safariApp, payload: .mouseClick(button: .left, modifiers: [], screenPoint: CodablePoint(x: 50, y: 50), windowFrame: nil, elementTarget: nil, menuPath: ["File", "New Tab"], menuBarItemTitle: nil, dockItemName: nil, dockTargetBundleID: nil)),
+            .init(timestamp: 4.5, app: AppReference(bundleID: "com.apple.dock", name: "Dock"), payload: .mouseClick(button: .left, modifiers: [], screenPoint: CodablePoint(x: 300, y: 900), windowFrame: nil, elementTarget: nil, menuPath: nil, menuBarItemTitle: nil, dockItemName: "Notes", dockTargetBundleID: "com.apple.Notes")),
+            .init(timestamp: 5.0, app: AppReference(bundleID: "com.apple.systemuiserver", name: "SystemUIServer"), payload: .mouseClick(button: .left, modifiers: [], screenPoint: CodablePoint(x: 1100, y: 12), windowFrame: nil, elementTarget: nil, menuPath: nil, menuBarItemTitle: "Control Center", dockItemName: nil, dockTargetBundleID: nil)),
+            // Trailing text followed by long pause and more text (exercises wait insertion flushing activeTextBuffer)
+            .init(timestamp: 5.5, app: notesApp, payload: .keyDown(keystroke: Keystroke(key: .a), characters: "a", clipboardText: nil)),
+            .init(timestamp: 8.2, app: notesApp, payload: .keyDown(keystroke: Keystroke(key: .b), characters: "b", clipboardText: nil))
+        ]
+
+        let optionSets: [ReducerOptions] = [
+            ReducerOptions(),
+            ReducerOptions(insertWaitThresholdSeconds: 2.0)
+        ]
+
+        for options in optionSets {
+            var incremental = IncrementalEventReducer(options: options)
+            XCTAssertEqual(incremental.liveActionCount, 0)
+
+            var previousCount = 0
+            for index in events.indices {
+                incremental.append(events[index])
+                let expectedPrefix = EventReducer.reduce(Array(events[...index]), options: options)
+                XCTAssertEqual(
+                    incremental.liveActionCount,
+                    expectedPrefix.count,
+                    "liveActionCount mismatch at event index \(index) with options \(options)"
+                )
+
+                // Verify Backspace emptying the text buffer decrements liveActionCount
+                if index == 6 {
+                    XCTAssertEqual(incremental.liveActionCount, previousCount - 1)
+                }
+                // Verify 2nd and 3rd rapid clicks collapse without increasing liveActionCount
+                if index == 14 || index == 15 {
+                    XCTAssertEqual(incremental.liveActionCount, previousCount)
+                }
+                previousCount = incremental.liveActionCount
+            }
+
+            let incrementalFinal = incremental.finalize()
+            let batchFinal = EventReducer.reduce(events, options: options)
+            assertActionsEquivalent(incrementalFinal, batchFinal)
+            XCTAssertEqual(incremental.liveActionCount, incrementalFinal.count)
+
+            // finalize() should be idempotent
+            let finalizedAgain = incremental.finalize()
+            assertActionsEquivalent(finalizedAgain, batchFinal)
+        }
+    }
+
+    func testIncrementalReducerScalesLinearlyComparedToRepeatedFullReduction() {
+        let events2k = makeSyntheticEvents(count: 2_000)
+        let events5k = makeSyntheticEvents(count: 5_000)
+
+        let (inc2k, incTime2k) = measureIncrementalReduction(events2k)
+        let (full2k, fullTime2k) = measureRepeatedFullReduction(events2k)
+        assertActionsEquivalent(inc2k, full2k)
+
+        let (inc5k, incTime5k) = measureIncrementalReduction(events5k)
+        let (full5k, fullTime5k) = measureRepeatedFullReduction(events5k)
+        assertActionsEquivalent(inc5k, full5k)
+
+        XCTAssertLessThan(
+            incTime2k * 5,
+            fullTime2k,
+            "Expected incremental reduction on 2,000 events (\(incTime2k * 1000) ms) to be at least 5x faster than repeated full reduction (\(fullTime2k * 1000) ms)"
+        )
+        XCTAssertLessThan(
+            incTime5k * 10,
+            fullTime5k,
+            "Expected incremental reduction on 5,000 events (\(incTime5k * 1000) ms) to be at least 10x faster than repeated full reduction (\(fullTime5k * 1000) ms)"
+        )
+        XCTAssertLessThan(
+            incTime5k,
+            1.0,
+            "Expected incremental reduction on 5,000 events to complete well under 1 second (took \(incTime5k * 1000) ms)"
+        )
+    }
+
+    private func assertActionsEquivalent(
+        _ lhs: [MacroAction],
+        _ rhs: [MacroAction],
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        XCTAssertEqual(lhs.count, rhs.count, file: file, line: line)
+        for (index, pair) in zip(lhs, rhs).enumerated() {
+            XCTAssertEqual(pair.0.kind, pair.1.kind, "Action kind mismatch at index \(index)", file: file, line: line)
+            XCTAssertEqual(pair.0.appScope, pair.1.appScope, "Action appScope mismatch at index \(index)", file: file, line: line)
+            XCTAssertEqual(pair.0.waitBeforeSeconds, pair.1.waitBeforeSeconds, "waitBeforeSeconds mismatch at index \(index)", file: file, line: line)
+            XCTAssertEqual(pair.0.shouldAutoLaunchApp, pair.1.shouldAutoLaunchApp, "shouldAutoLaunchApp mismatch at index \(index)", file: file, line: line)
+        }
+    }
+
+    private func makeSyntheticEvents(count: Int) -> [RecordedRawEvent] {
+        let letters: [(KeyCode, String)] = [
+            (.a, "a"), (.b, "b"), (.h, "h"), (.i, "i"), (.k, "k"), (.o, "o"), (.s, "s"), (.x, "x")
+        ]
+        var events: [RecordedRawEvent] = []
+        events.reserveCapacity(count)
+
+        for i in 0..<count {
+            let timestamp = 1_000.0 + Double(i) * 0.05
+            let app = (i / 100) % 2 == 0 ? notesApp : safariApp
+            switch i % 20 {
+            case 0:
+                events.append(.init(timestamp: timestamp, app: app, payload: .appActivated(app: app, windowTitle: "Window \(i / 20)")))
+            case 10, 11:
+                // Rapid double-click at same location
+                events.append(.init(
+                    timestamp: timestamp,
+                    app: app,
+                    payload: .mouseClick(
+                        button: .left,
+                        modifiers: [],
+                        screenPoint: CodablePoint(x: 200, y: 300),
+                        windowFrame: CodableRect(x: 0, y: 0, width: 800, height: 600),
+                        elementTarget: nil,
+                        menuPath: nil,
+                        menuBarItemTitle: nil,
+                        dockItemName: nil,
+                        dockTargetBundleID: nil
+                    )
+                ))
+            case 15:
+                events.append(.init(timestamp: timestamp, app: app, payload: .keyDown(keystroke: Keystroke(key: .delete), characters: nil, clipboardText: nil)))
+            case 19:
+                events.append(.init(timestamp: timestamp, app: app, payload: .keyDown(keystroke: Keystroke(key: .s, modifiers: [.command]), characters: "s", clipboardText: nil)))
+            default:
+                let (code, char) = letters[i % letters.count]
+                events.append(.init(timestamp: timestamp, app: app, payload: .keyDown(keystroke: Keystroke(key: code), characters: char, clipboardText: nil)))
+            }
+        }
+        return events
+    }
+
+    private func measureIncrementalReduction(_ events: [RecordedRawEvent]) -> ([MacroAction], TimeInterval) {
+        let start = DispatchTime.now().uptimeNanoseconds
+        var reducer = IncrementalEventReducer()
+        var lastCount = 0
+        for event in events {
+            reducer.append(event)
+            lastCount = reducer.liveActionCount
+        }
+        let actions = reducer.finalize()
+        let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000_000.0
+        XCTAssertEqual(lastCount, actions.count)
+        return (actions, elapsed)
+    }
+
+    private func measureRepeatedFullReduction(_ events: [RecordedRawEvent]) -> ([MacroAction], TimeInterval) {
+        let start = DispatchTime.now().uptimeNanoseconds
+        var buffer: [RecordedRawEvent] = []
+        buffer.reserveCapacity(events.count)
+        var latestActions: [MacroAction] = []
+        for event in events {
+            buffer.append(event)
+            latestActions = EventReducer.reduce(buffer)
+        }
+        let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000_000.0
+        return (latestActions, elapsed)
     }
 }
