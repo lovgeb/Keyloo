@@ -38,8 +38,104 @@ public struct AXInspectResult {
     }
 }
 
+protocol AXAttributeProvider {
+    associatedtype Element
+
+    func isSameElement(_ lhs: Element, _ rhs: Element) -> Bool
+    func copyAttribute(_ element: Element, _ attribute: String) -> AnyObject?
+    /// Attempts to fetch `attributes` in a single batched Accessibility IPC call.
+    /// Returns `nil` when the target element/app rejects batching so callers fall back to `copyAttribute`.
+    func copyMultipleAttributes(_ element: Element, _ attributes: [String]) -> [String: AnyObject]?
+    func copyElement(_ element: Element, _ attribute: String) -> Element?
+    func copyElementArray(_ element: Element, _ attribute: String) -> [Element]?
+}
+
+struct SystemAXAttributeProvider: AXAttributeProvider, Sendable {
+    typealias Element = AXUIElement
+
+    func isSameElement(_ lhs: AXUIElement, _ rhs: AXUIElement) -> Bool {
+        CFEqual(lhs, rhs)
+    }
+
+    func copyAttribute(_ element: AXUIElement, _ attribute: String) -> AnyObject? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else {
+            return nil
+        }
+        return value
+    }
+
+    func copyMultipleAttributes(_ element: AXUIElement, _ attributes: [String]) -> [String: AnyObject]? {
+        guard !attributes.isEmpty else { return [:] }
+        var cfValues: CFArray?
+        let error = AXUIElementCopyMultipleAttributeValues(
+            element,
+            attributes as CFArray,
+            AXCopyMultipleAttributeOptions(rawValue: 0),
+            &cfValues
+        )
+        guard error == .success, let values = cfValues else {
+            return nil
+        }
+
+        let nsValues = values as NSArray
+        guard nsValues.count == attributes.count else {
+            return nil
+        }
+
+        var result: [String: AnyObject] = [:]
+        result.reserveCapacity(attributes.count)
+        for (index, attribute) in attributes.enumerated() {
+            let rawValue = nsValues[index] as AnyObject
+            if rawValue is NSNull {
+                continue
+            }
+            if CFGetTypeID(rawValue as CFTypeRef) == AXValueGetTypeID(),
+               AXValueGetType(rawValue as! AXValue) == .axError {
+                continue
+            }
+            result[attribute] = rawValue
+        }
+        return result
+    }
+
+    func copyElement(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
+        guard let value = copyAttribute(element, attribute) else { return nil }
+        guard CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
+    }
+
+    func copyElementArray(_ element: AXUIElement, _ attribute: String) -> [AXUIElement]? {
+        copyAttribute(element, attribute) as? [AXUIElement]
+    }
+}
+
+final class SiblingLabelCache {
+    private var labelsByParent: [Int: [Int: String?]] = [:]
+
+    func label(
+        forSiblingAt siblingIndex: Int,
+        parentID: Int?,
+        fetch: () -> String?
+    ) -> String? {
+        guard let parentID else {
+            return fetch()
+        }
+        if let parentLabels = labelsByParent[parentID],
+           let cached = parentLabels[siblingIndex] {
+            return cached
+        }
+        let resolved = fetch()
+        labelsByParent[parentID, default: [:]][siblingIndex] = resolved
+        return resolved
+    }
+}
+
 public enum AXElementInspector {
+    static let maxNeighborCount = 6
+
     private static let systemWide = AXUIElementCreateSystemWide()
+    private static let systemProvider = SystemAXAttributeProvider()
 
     public static func inspectElement(at screenPoint: CGPoint) -> AXInspectResult {
         guard AXIsProcessTrusted() else {
@@ -106,7 +202,13 @@ public enum AXElementInspector {
         let winFrame = windowElement.flatMap { frame(of: $0) }
         let winTitle = windowElement.flatMap { copyString($0, kAXTitleAttribute) }
 
-        let target = buildTarget(from: element, windowTitle: winTitle)
+        let target = buildTarget(
+            from: element,
+            windowTitle: winTitle,
+            knownRole: role,
+            includeValuePreview: true,
+            provider: systemProvider
+        )
         return AXInspectResult(
             app: appRef,
             pid: pid,
@@ -170,24 +272,57 @@ public enum AXElementInspector {
             return nil
         }
 
-        var visited = 0
-        var bestElement: AXUIElement?
-        var bestScore = 0
-        let winTitle = copyString(root, kAXTitleAttribute)
+        return findElement(
+            matching: target,
+            in: root,
+            maxDepth: maxDepth,
+            maxNodes: maxNodes,
+            provider: systemProvider
+        )
+    }
 
-        var stack: [(element: AXUIElement, depth: Int, ancestors: [String], index: Int)] = [
-            (root, 0, [], 0)
+    static func findElement<Provider: AXAttributeProvider>(
+        matching target: AXElementTarget,
+        in root: Provider.Element,
+        maxDepth: Int = 16,
+        maxNodes: Int = 1200,
+        provider: Provider
+    ) -> Provider.Element? {
+        var visited = 0
+        var bestElement: Provider.Element?
+        var bestScore = 0
+        let winTitle = provider.copyAttribute(root, kAXTitleAttribute) as? String
+        let needsNeighbors = !target.neighborTitles.isEmpty
+        let siblingLabelCache = needsNeighbors ? SiblingLabelCache() : nil
+        var nextParentID = 0
+
+        var stack: [(
+            element: Provider.Element,
+            depth: Int,
+            ancestors: [String],
+            index: Int,
+            siblings: [Provider.Element],
+            parentID: Int?
+        )] = [
+            (root, 0, [], 0, [], nil)
         ]
 
         while let current = stack.popLast(), visited < maxNodes {
             visited += 1
-            let role = copyString(current.element, kAXRoleAttribute) ?? ""
+            let role = (provider.copyAttribute(current.element, kAXRoleAttribute) as? String) ?? ""
             if role == target.role {
                 let candidate = buildTarget(
                     from: current.element,
                     windowTitle: winTitle,
+                    knownRole: role,
+                    includeValuePreview: false,
+                    includeNeighbors: needsNeighbors,
                     knownAncestors: current.ancestors,
-                    knownIndex: current.index
+                    knownIndex: current.index,
+                    knownSiblings: current.siblings,
+                    parentID: current.parentID,
+                    siblingLabelCache: siblingLabelCache,
+                    provider: provider
                 )
                 let score = target.matchScore(against: candidate)
                 if score > bestScore {
@@ -200,12 +335,14 @@ public enum AXElementInspector {
             }
 
             guard current.depth < maxDepth else { continue }
-            guard let children = copyElementArray(current.element, kAXChildrenAttribute), !children.isEmpty else { continue }
+            guard let children = provider.copyElementArray(current.element, kAXChildrenAttribute), !children.isEmpty else { continue }
             var nextAncestors = current.ancestors
             if !role.isEmpty { nextAncestors.append(role) }
+            nextParentID += 1
+            let currentParentID = nextParentID
 
             for (idx, child) in children.enumerated().reversed() {
-                stack.append((child, current.depth + 1, nextAncestors, idx))
+                stack.append((child, current.depth + 1, nextAncestors, idx, children, currentParentID))
             }
         }
 
@@ -302,49 +439,180 @@ public enum AXElementInspector {
         return path
     }
 
-    private static func buildTarget(
-        from element: AXUIElement,
+    static func fetchAttributes<Provider: AXAttributeProvider>(
+        _ attributes: [String],
+        from element: Provider.Element,
+        provider: Provider
+    ) -> [String: AnyObject] {
+        guard !attributes.isEmpty else { return [:] }
+        if let batched = provider.copyMultipleAttributes(element, attributes) {
+            return batched
+        }
+
+        var fallback: [String: AnyObject] = [:]
+        fallback.reserveCapacity(attributes.count)
+        for attribute in attributes {
+            if let value = provider.copyAttribute(element, attribute) {
+                fallback[attribute] = value
+            }
+        }
+        return fallback
+    }
+
+    static func fetchElementLabel<Provider: AXAttributeProvider>(
+        _ element: Provider.Element,
+        provider: Provider
+    ) -> String? {
+        let attributes = fetchAttributes(
+            [kAXTitleAttribute, kAXDescriptionAttribute],
+            from: element,
+            provider: provider
+        )
+        if let title = attributes[kAXTitleAttribute] as? String {
+            return title.isEmpty ? nil : title
+        }
+        if let desc = attributes[kAXDescriptionAttribute] as? String {
+            return desc.isEmpty ? nil : desc
+        }
+        return nil
+    }
+
+    static func collectNeighbors<Provider: AXAttributeProvider>(
+        for element: Provider.Element,
+        in siblings: [Provider.Element],
+        elementIndex: Int?,
+        parentID: Int? = nil,
+        siblingLabelCache: SiblingLabelCache? = nil,
+        maxNeighbors: Int = maxNeighborCount,
+        provider: Provider
+    ) -> [String] {
+        guard maxNeighbors > 0, !siblings.isEmpty else { return [] }
+        var neighbors: [String] = []
+        neighbors.reserveCapacity(min(maxNeighbors, siblings.count))
+
+        for (siblingIndex, sibling) in siblings.enumerated() {
+            if let elementIndex, siblingIndex == elementIndex {
+                continue
+            }
+            if elementIndex == nil, provider.isSameElement(sibling, element) {
+                continue
+            }
+
+            let label: String?
+            if let cache = siblingLabelCache {
+                label = cache.label(forSiblingAt: siblingIndex, parentID: parentID) {
+                    fetchElementLabel(sibling, provider: provider)
+                }
+            } else {
+                label = fetchElementLabel(sibling, provider: provider)
+            }
+
+            if let label, !label.isEmpty {
+                neighbors.append(label)
+                if neighbors.count == maxNeighbors {
+                    break
+                }
+            }
+        }
+
+        return neighbors
+    }
+
+    static func buildTarget<Provider: AXAttributeProvider>(
+        from element: Provider.Element,
         windowTitle: String?,
+        knownRole: String? = nil,
+        includeValuePreview: Bool = true,
+        includeNeighbors: Bool = true,
         knownAncestors: [String]? = nil,
-        knownIndex: Int? = nil
+        knownIndex: Int? = nil,
+        knownSiblings: [Provider.Element]? = nil,
+        parentID: Int? = nil,
+        siblingLabelCache: SiblingLabelCache? = nil,
+        provider: Provider
     ) -> AXElementTarget {
-        let role = copyString(element, kAXRoleAttribute) ?? ""
-        let subrole = copyString(element, kAXSubroleAttribute)
-        let title = copyString(element, kAXTitleAttribute)
-        let desc = copyString(element, kAXDescriptionAttribute)
-        let identifier = copyString(element, kAXIdentifierAttribute)
-        let rawValue = copyAttribute(element, kAXValueAttribute)
-        let valuePreview = (rawValue as? String).map { String($0.prefix(64)) }
+        var requestedAttributes: [String] = []
+        requestedAttributes.reserveCapacity(6)
+        if knownRole == nil {
+            requestedAttributes.append(kAXRoleAttribute)
+        }
+        requestedAttributes.append(kAXSubroleAttribute)
+        requestedAttributes.append(kAXTitleAttribute)
+        requestedAttributes.append(kAXDescriptionAttribute)
+        requestedAttributes.append(kAXIdentifierAttribute)
+        if includeValuePreview {
+            requestedAttributes.append(kAXValueAttribute)
+        }
+
+        let attributes = fetchAttributes(requestedAttributes, from: element, provider: provider)
+        let role = knownRole ?? (attributes[kAXRoleAttribute] as? String) ?? ""
+        let subrole = attributes[kAXSubroleAttribute] as? String
+        let title = attributes[kAXTitleAttribute] as? String
+        let desc = attributes[kAXDescriptionAttribute] as? String
+        let identifier = attributes[kAXIdentifierAttribute] as? String
+        let valuePreview: String?
+        if includeValuePreview {
+            valuePreview = (attributes[kAXValueAttribute] as? String).map { String($0.prefix(64)) }
+        } else {
+            valuePreview = nil
+        }
 
         let ancestors: [String]
+        var fetchedFirstParent: Provider.Element?
+        var didFetchFirstParent = false
         if let knownAncestors = knownAncestors {
             ancestors = knownAncestors
         } else {
             var collected: [String] = []
-            var parent = copyElement(element, kAXParentAttribute)
+            let firstParent = provider.copyElement(element, kAXParentAttribute)
+            fetchedFirstParent = firstParent
+            didFetchFirstParent = true
+            var parent = firstParent
             var hops = 0
             while let p = parent, hops < 8 {
                 hops += 1
-                let pr = copyString(p, kAXRoleAttribute) ?? ""
+                let pr = (provider.copyAttribute(p, kAXRoleAttribute) as? String) ?? ""
                 if !pr.isEmpty { collected.insert(pr, at: 0) }
                 if pr == "AXWindow" || pr == "AXApplication" { break }
-                parent = copyElement(p, kAXParentAttribute)
+                parent = provider.copyElement(p, kAXParentAttribute)
             }
             ancestors = collected
         }
 
         var indexInParent = knownIndex
         var neighbors: [String] = []
-        if let parent = copyElement(element, kAXParentAttribute),
-           let siblings = copyElementArray(parent, kAXChildrenAttribute) {
+        if let knownSiblings = knownSiblings {
             if indexInParent == nil {
-                indexInParent = siblings.firstIndex(where: { CFEqual($0, element) })
+                indexInParent = knownSiblings.firstIndex(where: { provider.isSameElement($0, element) })
             }
-            for sibling in siblings where !CFEqual(sibling, element) {
-                if let st = copyString(sibling, kAXTitleAttribute) ?? copyString(sibling, kAXDescriptionAttribute),
-                   !st.isEmpty,
-                   neighbors.count < 6 {
-                    neighbors.append(st)
+            if includeNeighbors {
+                neighbors = collectNeighbors(
+                    for: element,
+                    in: knownSiblings,
+                    elementIndex: indexInParent,
+                    parentID: parentID,
+                    siblingLabelCache: siblingLabelCache,
+                    provider: provider
+                )
+            }
+        } else if indexInParent == nil || includeNeighbors {
+            let parent = didFetchFirstParent
+                ? fetchedFirstParent
+                : provider.copyElement(element, kAXParentAttribute)
+            if let parent,
+               let siblings = provider.copyElementArray(parent, kAXChildrenAttribute) {
+                if indexInParent == nil {
+                    indexInParent = siblings.firstIndex(where: { provider.isSameElement($0, element) })
+                }
+                if includeNeighbors {
+                    neighbors = collectNeighbors(
+                        for: element,
+                        in: siblings,
+                        elementIndex: indexInParent,
+                        parentID: parentID,
+                        siblingLabelCache: siblingLabelCache,
+                        provider: provider
+                    )
                 }
             }
         }
