@@ -6,7 +6,6 @@ import KeylooEngine
 import UniformTypeIdentifiers
 
 public struct KeylooPreferences: Codable, Equatable {
-    public var launchAtLogin: Bool = false
     public var showMenuBarIcon: Bool = true
     public var hideMainWindowOnClose: Bool = true
     public var enableMouseWiggleAbort: Bool = true
@@ -25,7 +24,6 @@ public struct KeylooPreferences: Codable, Equatable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case launchAtLogin
         case showMenuBarIcon
         case hideMainWindowOnClose
         case enableMouseWiggleAbort
@@ -42,7 +40,6 @@ public struct KeylooPreferences: Codable, Equatable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.launchAtLogin = try container.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
         self.showMenuBarIcon = try container.decodeIfPresent(Bool.self, forKey: .showMenuBarIcon) ?? true
         self.hideMainWindowOnClose = try container.decodeIfPresent(Bool.self, forKey: .hideMainWindowOnClose) ?? true
         self.enableMouseWiggleAbort = try container.decodeIfPresent(Bool.self, forKey: .enableMouseWiggleAbort) ?? true
@@ -124,11 +121,6 @@ public final class AppState: ObservableObject {
         loadMacros()
         setupEngine()
         refreshShortcutsList()
-    }
-
-    public var selectedMacro: Macro? {
-        guard let id = selectedMacroID else { return nil }
-        return macros.first(where: { $0.id == id })
     }
 
     public var filteredMacros: [Macro] {
@@ -479,26 +471,6 @@ public final class AppState: ObservableObject {
                 list[idx] = macro
             }
         }
-    }
-
-    public func selectNextMacro() {
-        let list = filteredMacros
-        guard !list.isEmpty else { return }
-        guard let id = selectedMacroID, let idx = list.firstIndex(where: { $0.id == id }) else {
-            selectedMacroID = list.first?.id
-            return
-        }
-        selectedMacroID = list[(idx + 1) % list.count].id
-    }
-
-    public func selectPreviousMacro() {
-        let list = filteredMacros
-        guard !list.isEmpty else { return }
-        guard let id = selectedMacroID, let idx = list.firstIndex(where: { $0.id == id }) else {
-            selectedMacroID = list.last?.id
-            return
-        }
-        selectedMacroID = list[(idx - 1 + list.count) % list.count].id
     }
 
     // MARK: - Action Editing
