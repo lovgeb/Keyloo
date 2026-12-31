@@ -79,7 +79,7 @@ final class MacroRecorderTests: XCTestCase {
             "mouseClickObserver should return in under 1 ms when AX inspection sleeps for 150 ms (took \(elapsedSeconds * 1000) ms)"
         )
 
-        let captured = await waitUntil { inspectionFinished.value && recorder.rawEventCount == 1 }
+        let captured = await waitUntil { inspectionFinished.value && recorder.liveActions.count == 1 }
         XCTAssertTrue(captured, "Expected delayed click inspection to append recorded event")
 
         let result = recorder.stopRecording()
@@ -167,13 +167,13 @@ final class MacroRecorderTests: XCTestCase {
         monitor.keyObserver?(Keystroke(key: .a), "a", 100.1)
         monitor.keyObserver?(Keystroke(key: .b), "b", 100.2)
 
-        let keysRecorded = await waitUntil { recorder.rawEventCount == 2 }
+        let keysRecorded = await waitUntil { recorder.liveActions.count == 1 }
         XCTAssertTrue(keysRecorded, "Expected keystrokes to be recorded before delayed click completes")
 
         // Release the delayed click inspection.
         allowInspectionToFinish.signal()
 
-        let allRecorded = await waitUntil { recorder.rawEventCount == 3 }
+        let allRecorded = await waitUntil { recorder.liveActions.count == 2 }
         XCTAssertTrue(allRecorded, "Expected delayed click to be inserted into rawEvents")
 
         let result = recorder.stopRecording()
@@ -221,7 +221,6 @@ final class MacroRecorderTests: XCTestCase {
         XCTAssertTrue(finished)
         try? await Task.sleep(nanoseconds: 50_000_000)
 
-        XCTAssertEqual(recorder.rawEventCount, 0)
         XCTAssertTrue(recorder.liveActions.isEmpty)
         _ = recorder.stopRecording()
     }
