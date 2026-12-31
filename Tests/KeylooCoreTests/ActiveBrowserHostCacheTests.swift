@@ -1,6 +1,7 @@
+import ApplicationServices
 import Foundation
 import KeylooCore
-import KeylooEngine
+@testable import KeylooEngine
 import XCTest
 
 private final class LockedBox<Value>: @unchecked Sendable {
@@ -343,5 +344,178 @@ final class ActiveBrowserHostCacheTests: XCTestCase {
         )
         XCTAssertEqual(rerankedResults.first?.macro.id, linearMacro.id)
         XCTAssertEqual(rerankedResults.first?.matchesCurrentContext, true)
+    }
+
+    func testRapidTitleChangeNotificationsDebounceIntoSingleRefresh() {
+        let fetchCount = LockedBox(0)
+        let currentHost = LockedBox("tab-1.example.com")
+        let fetchCompleted = expectation(description: "Single debounced title refresh completes")
+
+        let cache = ActiveBrowserHostCache(titleChangeDebounceInterval: 0.06) { _ in
+            let count = fetchCount.withLock { value -> Int in
+                value += 1
+                return value
+            }
+            if count == 1 {
+                fetchCompleted.fulfill()
+            }
+            return currentHost.withLock { $0 }
+        }
+
+        cache.updateActiveApplication(bundleID: "com.google.Chrome", refreshIfBrowser: false)
+
+        // Emit 5 rapid title changes within the debounce window
+        for i in 1...5 {
+            currentHost.withLock { $0 = "tab-\(i).example.com" }
+            cache.handleAXNotification(kAXTitleChangedNotification, bundleID: "com.google.Chrome")
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+
+        wait(for: [fetchCompleted], timeout: 2.0)
+        // Wait past another debounce interval to verify no extra refreshes fire
+        Thread.sleep(forTimeInterval: 0.1)
+
+        XCTAssertEqual(fetchCount.withLock { $0 }, 1)
+        XCTAssertEqual(cache.cachedHost(for: "com.google.Chrome"), "tab-5.example.com")
+    }
+
+    func testWindowFocusNotificationRefreshesImmediatelyAndCancelsPendingTitleDebounce() {
+        let fetchCount = LockedBox(0)
+        let focusRefreshCompleted = expectation(description: "Focused window refresh completes immediately")
+
+        let cache = ActiveBrowserHostCache(titleChangeDebounceInterval: 0.25) { _ in
+            let count = fetchCount.withLock { value -> Int in
+                value += 1
+                return value
+            }
+            if count == 1 {
+                focusRefreshCompleted.fulfill()
+            }
+            return "docs.swift.org"
+        }
+
+        cache.updateActiveApplication(bundleID: "com.google.Chrome", refreshIfBrowser: false)
+
+        // Schedule a debounced title change, then immediately fire a focused-window change
+        cache.handleAXNotification(kAXTitleChangedNotification, bundleID: "com.google.Chrome")
+        let start = CFAbsoluteTimeGetCurrent()
+        cache.handleAXNotification(kAXFocusedWindowChangedNotification, bundleID: "com.google.Chrome")
+
+        wait(for: [focusRefreshCompleted], timeout: 2.0)
+        let elapsedSeconds = CFAbsoluteTimeGetCurrent() - start
+        XCTAssertLessThan(
+            elapsedSeconds,
+            0.2,
+            "Focused window notification should trigger an immediate refresh rather than waiting for debounce"
+        )
+
+        // Wait past the original 250ms debounce window to confirm it was cancelled
+        Thread.sleep(forTimeInterval: 0.35)
+        XCTAssertEqual(fetchCount.withLock { $0 }, 1)
+        XCTAssertEqual(cache.cachedHost(for: "com.google.Chrome"), "docs.swift.org")
+    }
+
+    func testSwitchingAppsOrStoppingCancelsPendingDebouncedTitleRefresh() {
+        let fetchCount = LockedBox(0)
+        let cache = ActiveBrowserHostCache(titleChangeDebounceInterval: 0.08) { _ in
+            fetchCount.withLock { $0 += 1 }
+            return "github.com"
+        }
+
+        // 1. Switching to a non-browser app cancels pending debounced refresh
+        cache.updateActiveApplication(bundleID: "com.google.Chrome", refreshIfBrowser: false)
+        cache.handleAXNotification(kAXTitleChangedNotification, bundleID: "com.google.Chrome")
+        cache.updateActiveApplication(bundleID: "com.apple.Notes")
+
+        Thread.sleep(forTimeInterval: 0.15)
+        XCTAssertEqual(fetchCount.withLock { $0 }, 0)
+
+        // 2. Calling stop() cancels pending debounced refresh
+        cache.updateActiveApplication(bundleID: "com.google.Chrome", refreshIfBrowser: false)
+        cache.handleAXNotification(kAXTitleChangedNotification, bundleID: "com.google.Chrome")
+        cache.stop()
+
+        Thread.sleep(forTimeInterval: 0.15)
+        XCTAssertEqual(fetchCount.withLock { $0 }, 0)
+    }
+
+    func testAXObserverAttachAndDetachExecuteOffMainThreadWithoutBlocking() {
+        XCTAssertTrue(Thread.isMainThread)
+
+        let attachCalls = LockedBox<[(pid: pid_t, bundleID: String, isMainThread: Bool)]>([])
+        let detachCalls = LockedBox<[Bool]>([])
+
+        let firstAttachExp = expectation(description: "updateActiveApplication AX attach finishes off main thread")
+        let refreshAttachExp = expectation(description: "refreshAXObserverIfNeeded AX attach finishes off main thread")
+        let detachExp = expectation(description: "stop AX detach finishes off main thread")
+
+        let cache = ActiveBrowserHostCache.makeForTesting(
+            trustProvider: { true },
+            frontmostAppProvider: { ("com.google.Chrome", 4321) },
+            axAttachHandler: { pid, bundleID in
+                let onMain = Thread.isMainThread
+                Thread.sleep(forTimeInterval: 0.15)
+                let count = attachCalls.withLock { list -> Int in
+                    list.append((pid: pid, bundleID: bundleID, isMainThread: onMain))
+                    return list.count
+                }
+                if count == 1 {
+                    firstAttachExp.fulfill()
+                } else if count == 2 {
+                    refreshAttachExp.fulfill()
+                }
+            },
+            axDetachHandler: {
+                let onMain = Thread.isMainThread
+                Thread.sleep(forTimeInterval: 0.15)
+                let count = detachCalls.withLock { list -> Int in
+                    list.append(onMain)
+                    return list.count
+                }
+                if count == 1 {
+                    detachExp.fulfill()
+                }
+            },
+            hostFetcher: { _ in "github.com" }
+        )
+
+        let updateStart = CFAbsoluteTimeGetCurrent()
+        cache.updateActiveApplication(bundleID: "com.google.Chrome", pid: 4321, refreshIfBrowser: false)
+        let updateElapsed = CFAbsoluteTimeGetCurrent() - updateStart
+        XCTAssertLessThan(
+            updateElapsed,
+            0.05,
+            "updateActiveApplication must not block the main thread on 150 ms AX attach"
+        )
+
+        let refreshStart = CFAbsoluteTimeGetCurrent()
+        cache.refreshAXObserverIfNeeded()
+        let refreshElapsed = CFAbsoluteTimeGetCurrent() - refreshStart
+        XCTAssertLessThan(
+            refreshElapsed,
+            0.05,
+            "refreshAXObserverIfNeeded must not block the main thread on 150 ms AX attach"
+        )
+
+        let stopStart = CFAbsoluteTimeGetCurrent()
+        cache.stop()
+        let stopElapsed = CFAbsoluteTimeGetCurrent() - stopStart
+        XCTAssertLessThan(
+            stopElapsed,
+            0.05,
+            "stop must not block the main thread on 150 ms AX detach"
+        )
+
+        wait(for: [firstAttachExp, refreshAttachExp, detachExp], timeout: 3.0)
+
+        let recordedAttaches = attachCalls.withLock { $0 }
+        XCTAssertEqual(recordedAttaches.count, 2)
+        XCTAssertTrue(recordedAttaches.allSatisfy { !$0.isMainThread })
+        XCTAssertEqual(recordedAttaches.map(\.pid), [4321, 4321])
+        XCTAssertEqual(recordedAttaches.map(\.bundleID), ["com.google.chrome", "com.google.chrome"])
+
+        let recordedDetaches = detachCalls.withLock { $0 }
+        XCTAssertEqual(recordedDetaches.count, 1)
+        XCTAssertEqual(recordedDetaches, [false])
     }
 }
