@@ -402,6 +402,7 @@ public final class MacroRunner: ObservableObject {
     @Published public private(set) var totalSteps: Int = 0
     @Published public private(set) var currentIteration: Int = 1
     @Published public private(set) var totalIterations: Int = 1
+    public private(set) var lastRunWasAborted: Bool = false
 
     public var onRunLogAppended: ((UUID, MacroRunLog) -> Void)?
 
@@ -426,6 +427,7 @@ public final class MacroRunner: ObservableObject {
         let startTime = startedAt.timeIntervalSince1970
 
         abortFlag = false
+        lastRunWasAborted = false
         isRunning = true
         isWaitingForCyborg = false
         cyborgPrompt = ""
@@ -474,6 +476,7 @@ public final class MacroRunner: ObservableObject {
             executedActionCount: executedCount
         )
 
+        lastRunWasAborted = wasAborted
         isRunning = false
         isWaitingForCyborg = false
         cyborgPrompt = ""
@@ -500,6 +503,7 @@ public final class MacroRunner: ObservableObject {
 
     public func abort() {
         abortFlag = true
+        lastRunWasAborted = true
         activeTask?.cancel()
         if let cont = cyborgContinuation {
             cyborgContinuation = nil
@@ -578,9 +582,9 @@ public final class MacroRunner: ObservableObject {
 
     private func waitForCyborg(prompt: String, continueOnEnter: Bool) async throws {
         if abortFlag { throw MacroRunnerError.aborted }
-        isWaitingForCyborg = true
         cyborgPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         cyborgContinueOnEnter = continueOnEnter
+        isWaitingForCyborg = true
 
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             if abortFlag {

@@ -36,6 +36,7 @@ public final class FloatingHUDPanel: NSPanel {
                 FloatingHUDView(
                     recorder: appState.recorder,
                     runner: appState.runner,
+                    preferencesStore: appState.preferencesStore,
                     onStopRecording: { [weak appState] in
                         appState?.stopRecording()
                     }
@@ -69,6 +70,7 @@ public final class FloatingHUDPanel: NSPanel {
 private struct FloatingHUDView: View {
     @ObservedObject var recorder: MacroRecorder
     @ObservedObject var runner: MacroRunner
+    @ObservedObject var preferencesStore: PreferencesStore
     let onStopRecording: @MainActor () -> Void
 
     var body: some View {
@@ -99,6 +101,7 @@ private struct FloatingHUDView: View {
             Circle()
                 .fill(Color.red)
                 .frame(width: 11, height: 11)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Recording Macro")
                     .font(.system(size: 13, weight: .semibold))
@@ -113,6 +116,7 @@ private struct FloatingHUDView: View {
             .buttonStyle(.borderedProminent)
             .tint(.red)
             .controlSize(.small)
+            .accessibilityLabel("Stop recording macro")
         }
     }
 
@@ -137,20 +141,27 @@ private struct FloatingHUDView: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
+            .accessibilityLabel("Abort running macro")
         }
     }
 
     private var cyborgWaitContent: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let continueShortcut = preferencesStore.preferences.cyborgContinueHotkey.displayString
+        let instructionText = runner.cyborgContinueOnEnter
+            ? "Press Return or \(continueShortcut) to continue"
+            : "Press \(continueShortcut) to continue"
+
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: "hand.raised.fill")
                     .foregroundColor(Color.keylooAccent)
+                    .accessibilityHidden(true)
                 Text(runner.cyborgPrompt.isEmpty ? "Paused for your input" : runner.cyborgPrompt)
                     .font(.system(size: 12, weight: .semibold))
                     .lineLimit(3)
             }
             HStack {
-                Text(runner.cyborgContinueOnEnter ? "Press Return to continue" : "Click Continue when ready")
+                Text(instructionText)
                     .font(.system(size: 10))
                     .foregroundColor(.secondary)
                 Spacer()
@@ -159,11 +170,13 @@ private struct FloatingHUDView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .accessibilityLabel("Abort running macro")
                 Button("Continue") {
                     runner.resumeCyborgWait()
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
+                .accessibilityLabel("Continue macro (\(continueShortcut))")
             }
         }
     }

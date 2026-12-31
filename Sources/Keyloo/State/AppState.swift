@@ -20,6 +20,7 @@ public struct KeylooPreferences: Codable, Equatable {
     public var quickRecordHotkey: Keystroke = Keystroke(key: .r, modifiers: [.control, .option, .command])
     public var runLastRecordedHotkey: Keystroke = Keystroke(key: .l, modifiers: [.control, .option, .command])
     public var repeatLastRecordedHotkey: Keystroke = Keystroke(key: .p, modifiers: [.control, .option, .command])
+    public var cyborgContinueHotkey: Keystroke = Keystroke(key: .return, modifiers: [.control, .option])
 
     public init() {}
 
@@ -36,6 +37,7 @@ public struct KeylooPreferences: Codable, Equatable {
         case quickRecordHotkey
         case runLastRecordedHotkey
         case repeatLastRecordedHotkey
+        case cyborgContinueHotkey
     }
 
     public init(from decoder: Decoder) throws {
@@ -56,6 +58,8 @@ public struct KeylooPreferences: Codable, Equatable {
             ?? Keystroke(key: .l, modifiers: [.control, .option, .command])
         self.repeatLastRecordedHotkey = try container.decodeIfPresent(Keystroke.self, forKey: .repeatLastRecordedHotkey)
             ?? Keystroke(key: .p, modifiers: [.control, .option, .command])
+        self.cyborgContinueHotkey = try container.decodeIfPresent(Keystroke.self, forKey: .cyborgContinueHotkey)
+            ?? Keystroke(key: .return, modifiers: [.control, .option])
     }
 }
 
@@ -202,6 +206,9 @@ public final class AppState {
     private var recordingTargetMacroID: UUID?
     private var cancellables = Set<AnyCancellable>()
     private var toastTask: Task<Void, Never>?
+    private var wasRecording: Bool = false
+    private var wasRunning: Bool = false
+    private var wasWaitingForCyborg: Bool = false
     private let preferencesKey = "app.keyloo.preferences.v1"
 
     public init(
@@ -323,19 +330,54 @@ public final class AppState {
             }
             .store(in: &cancellables)
 
-        // React to recording/running state for HUD & menu bar icon
+        // React to recording/running state for HUD, menu bar icon, and VoiceOver announcements
         Publishers.CombineLatest3(recorder.$isRecording, runner.$isRunning, runner.$isWaitingForCyborg)
             .receive(on: RunLoop.main)
             .sink { [weak self] isRec, isRun, isWait in
                 guard let self = self else { return }
+                let prevRec = self.wasRecording
+                let prevRun = self.wasRunning
+                let prevWait = self.wasWaitingForCyborg
+                self.wasRecording = isRec
+                self.wasRunning = isRun
+                self.wasWaitingForCyborg = isWait
+
                 self.eventMonitor.trackMouseMoves = isRun && self.preferences.enableMouseWiggleAbort
-                self.shortcutRecognizer.isWaitingForCyborgEnter = isWait
+                self.shortcutRecognizer.isWaitingForCyborg = isWait
+                self.shortcutRecognizer.isWaitingForCyborgEnter = isWait && self.runner.cyborgContinueOnEnter
                 if isRec || isRun || isWait {
                     self.onShowHUD?()
                 } else {
                     self.onHideHUD?()
                 }
                 self.onStatusIconStateChanged?()
+
+                if !prevRec && isRec {
+                    AccessibilityAnnouncer.shared.announce("Recording started", priority: .medium)
+                } else if prevRec && !isRec {
+                    AccessibilityAnnouncer.shared.announce("Recording stopped", priority: .medium)
+                }
+
+                if !prevRun && isRun {
+                    let name = self.runner.runningMacroName.isEmpty ? "Macro" : self.runner.runningMacroName
+                    AccessibilityAnnouncer.shared.announce("Running \(name)", priority: .medium)
+                } else if prevRun && !isRun && self.runner.lastRunWasAborted {
+                    AccessibilityAnnouncer.shared.announce("Macro aborted", priority: .high)
+                }
+
+                if !prevWait && isWait {
+                    let prompt = self.runner.cyborgPrompt.isEmpty
+                        ? "Paused for your input"
+                        : self.runner.cyborgPrompt
+                    let continueShortcut = self.preferences.cyborgContinueHotkey.displayString
+                    let resumeInstruction = self.runner.cyborgContinueOnEnter
+                        ? "Press Return or \(continueShortcut) to continue"
+                        : "Press \(continueShortcut) to continue"
+                    AccessibilityAnnouncer.shared.announce(
+                        "\(prompt). \(resumeInstruction).",
+                        priority: .high
+                    )
+                }
             }
             .store(in: &cancellables)
 
@@ -367,6 +409,7 @@ public final class AppState {
 
     public func syncHotkeys() {
         shortcutRecognizer.macros = macros
+        shortcutRecognizer.cyborgContinueHotkey = preferences.cyborgContinueHotkey
         shortcutRecognizer.globalActions = [
             RegisteredGlobalAction(
                 id: "quick-launcher",
@@ -1016,9 +1059,10 @@ public final class AppState {
 
     // MARK: - Alerts & Toasts
 
-    public func showToast(_ message: String) {
+    public func showToast(_ message: String, priority: NSAccessibilityPriorityLevel = .medium) {
         toastTask?.cancel()
         statusMessage = message
+        AccessibilityAnnouncer.shared.announce(message, priority: priority)
         toastTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 2_600_000_000)
             if !Task.isCancelled {

@@ -96,6 +96,32 @@ public struct PreferencesView: View {
                 get: { preferencesStore.preferences.repeatLastRecordedHotkey },
                 set: { if let k = $0 { preferencesStore.preferences.repeatLastRecordedHotkey = k } }
             ))
+            hotkeyRow("Continue Cyborg Wait", keystroke: Binding(
+                get: { preferencesStore.preferences.cyborgContinueHotkey },
+                set: { if let k = $0 { preferencesStore.preferences.cyborgContinueHotkey = k } }
+            ))
+
+            let cyborgConflicts = HotkeyValidator.validate(
+                preferencesStore.preferences.cyborgContinueHotkey,
+                scope: .global,
+                forMacroID: nil,
+                against: appState.macros,
+                globalActions: preferencesStore.globalActionDefinitions.filter { $0.name != "Continue Cyborg Wait" }
+            )
+            if !cyborgConflicts.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(Array(cyborgConflicts.enumerated()), id: \.offset) { _, conflict in
+                        HStack(spacing: 5) {
+                            Image(systemName: conflict.isSevere ? "exclamationmark.triangle.fill" : "info.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundColor(conflict.isSevere ? .red : .orange)
+                            Text(conflict.message)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundColor(conflict.isSevere ? .red : .orange)
+                        }
+                    }
+                }
+            }
         }
         .formStyle(.grouped)
     }
