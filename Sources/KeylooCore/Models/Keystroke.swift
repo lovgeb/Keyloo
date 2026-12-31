@@ -55,6 +55,21 @@ public struct ModifierFlags: OptionSet, Codable, Hashable, Sendable {
     }
 }
 
+public struct NormalizedKeystroke: Hashable, Sendable {
+    public let key: KeyCode
+    public let modifiers: ModifierFlags
+
+    public init(_ keystroke: Keystroke) {
+        self.key = keystroke.key
+        self.modifiers = keystroke.modifiers.hotkeyComparable
+    }
+
+    public init(key: KeyCode, modifiers: ModifierFlags = []) {
+        self.key = key
+        self.modifiers = modifiers.hotkeyComparable
+    }
+}
+
 public struct Keystroke: Codable, Hashable, Sendable {
     public var key: KeyCode
     public var modifiers: ModifierFlags
@@ -66,6 +81,10 @@ public struct Keystroke: Codable, Hashable, Sendable {
 
     public var displayString: String {
         modifiers.displaySymbols + key.displaySymbol
+    }
+
+    public var normalized: NormalizedKeystroke {
+        NormalizedKeystroke(self)
     }
 
     public func matches(_ other: Keystroke) -> Bool {
@@ -114,7 +133,12 @@ public enum ShortcutScope: Codable, Hashable, Sendable {
         }
     }
 
-    public func matchesContext(activeAppBundleID: String?, activeWebsiteHost: String?) -> Bool {
+    public func matchesContext(
+        activeAppBundleID: String?,
+        activeWebsiteHost: String?,
+        isActiveWebsiteHostNormalized: Bool = false,
+        normalizedTargetHost: String? = nil
+    ) -> Bool {
         switch self {
         case .global:
             return true
@@ -123,8 +147,9 @@ public enum ShortcutScope: Codable, Hashable, Sendable {
             return active.caseInsensitiveCompare(bundleID) == .orderedSame
         case .website(let host):
             guard let activeHost = activeWebsiteHost, !activeHost.isEmpty else { return false }
-            let target = Self.normalizeHost(host)
-            let current = Self.normalizeHost(activeHost)
+            let target = normalizedTargetHost ?? Self.normalizeHost(host)
+            let current = isActiveWebsiteHostNormalized ? activeHost : Self.normalizeHost(activeHost)
+            guard !target.isEmpty, !current.isEmpty else { return false }
             return current == target || current.hasSuffix("." + target)
         }
     }
@@ -211,15 +236,51 @@ public enum HotkeyValidator {
         activeAppBundleID: String?,
         activeWebsiteHost: String?
     ) -> Macro? {
-        macros
-            .filter { macro in
-                guard let shortcut = macro.keyboardShortcut else { return false }
-                return shortcut.matches(keystroke)
-                    && macro.keyboardShortcutScope.matchesContext(
-                        activeAppBundleID: activeAppBundleID,
-                        activeWebsiteHost: activeWebsiteHost
-                    )
+        let normalizedKey = keystroke.normalized
+        var cachedNormalizedActiveHost: String?
+        var hasNormalizedActiveHost = false
+        var bestMatch: Macro?
+        var bestSpecificity = -1
+
+        for macro in macros {
+            guard let shortcut = macro.keyboardShortcut,
+                  shortcut.normalized == normalizedKey else {
+                continue
             }
-            .max(by: { $0.keyboardShortcutScope.specificity < $1.keyboardShortcutScope.specificity })
+
+            let specificity = macro.keyboardShortcutScope.specificity
+            // Strictly greater preserves first-match insertion order on specificity ties.
+            if specificity <= bestSpecificity {
+                continue
+            }
+
+            let matches: Bool
+            if case .website = macro.keyboardShortcutScope {
+                if !hasNormalizedActiveHost {
+                    if let activeWebsiteHost, !activeWebsiteHost.isEmpty {
+                        cachedNormalizedActiveHost = ShortcutScope.normalizeHost(activeWebsiteHost)
+                    }
+                    hasNormalizedActiveHost = true
+                }
+                matches = macro.keyboardShortcutScope.matchesContext(
+                    activeAppBundleID: activeAppBundleID,
+                    activeWebsiteHost: cachedNormalizedActiveHost,
+                    isActiveWebsiteHostNormalized: true
+                )
+            } else {
+                matches = macro.keyboardShortcutScope.matchesContext(
+                    activeAppBundleID: activeAppBundleID,
+                    activeWebsiteHost: nil,
+                    isActiveWebsiteHostNormalized: true
+                )
+            }
+
+            if matches {
+                bestMatch = macro
+                bestSpecificity = specificity
+            }
+        }
+
+        return bestMatch
     }
 }

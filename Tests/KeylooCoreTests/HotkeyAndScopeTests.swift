@@ -1,4 +1,6 @@
+import Foundation
 import KeylooCore
+import KeylooEngine
 import XCTest
 
 final class HotkeyAndScopeTests: XCTestCase {
@@ -87,5 +89,302 @@ final class HotkeyAndScopeTests: XCTestCase {
     func testDisplayStringFormatting() {
         let ks = Keystroke(key: .r, modifiers: [.command, .shift, .option, .control])
         XCTAssertEqual(ks.displayString, "⌃⌥⇧⌘R")
+    }
+
+    func testNormalizedKeystrokeMatchesWithFunctionModifierSet() {
+        let withoutFn = Keystroke(key: .f5, modifiers: [.command, .option])
+        let withFn = Keystroke(key: .f5, modifiers: [.command, .option, .function])
+        let differentMods = Keystroke(key: .f5, modifiers: [.command])
+
+        XCTAssertEqual(withoutFn.normalized, withFn.normalized)
+        XCTAssertEqual(withoutFn.normalized.hashValue, withFn.normalized.hashValue)
+        XCTAssertNotEqual(withoutFn.normalized, differentMods.normalized)
+
+        let macro = Macro(name: "Refresh", keyboardShortcut: withoutFn, keyboardShortcutScope: .global)
+        let recognizer = GlobalShortcutRecognizer(activeAppBundleIDProvider: { nil })
+        recognizer.macros = [macro]
+
+        var triggered: Macro?
+        recognizer.onMacroTriggered = { triggered = $0 }
+
+        XCTAssertTrue(recognizer.handleKeystroke(withFn))
+        XCTAssertEqual(triggered?.id, macro.id)
+    }
+
+    func testPreNormalizedWebsiteHostMatchingAndSubdomains() {
+        let scope = ShortcutScope.website(host: "https://www.GitHub.com/orgs/keyloo")
+        let preNormalizedTarget = ShortcutScope.normalizeHost("https://www.GitHub.com/orgs/keyloo")
+        XCTAssertEqual(preNormalizedTarget, "github.com")
+
+        // Exact normalized host
+        XCTAssertTrue(
+            scope.matchesContext(
+                activeAppBundleID: "com.google.Chrome",
+                activeWebsiteHost: "github.com",
+                isActiveWebsiteHostNormalized: true,
+                normalizedTargetHost: preNormalizedTarget
+            )
+        )
+
+        // Subdomain match
+        XCTAssertTrue(
+            scope.matchesContext(
+                activeAppBundleID: "com.google.Chrome",
+                activeWebsiteHost: "api.gist.github.com",
+                isActiveWebsiteHostNormalized: true,
+                normalizedTargetHost: preNormalizedTarget
+            )
+        )
+
+        // Partial label suffix must NOT match
+        XCTAssertFalse(
+            scope.matchesContext(
+                activeAppBundleID: "com.google.Chrome",
+                activeWebsiteHost: "notgithub.com",
+                isActiveWebsiteHostNormalized: true,
+                normalizedTargetHost: preNormalizedTarget
+            )
+        )
+
+        // Empty active host must NOT match
+        XCTAssertFalse(
+            scope.matchesContext(
+                activeAppBundleID: "com.google.Chrome",
+                activeWebsiteHost: "",
+                isActiveWebsiteHostNormalized: true,
+                normalizedTargetHost: preNormalizedTarget
+            )
+        )
+    }
+
+    func testTieBreakingAndInPlaceMacroMutationKeepIndexInSync() {
+        let shortcut = Keystroke(key: .m, modifiers: [.control, .option])
+        let firstGlobal = Macro(name: "First Global", keyboardShortcut: shortcut, keyboardShortcutScope: .global)
+        let secondGlobal = Macro(name: "Second Global", keyboardShortcut: shortcut, keyboardShortcutScope: .global)
+
+        // HotkeyValidator preserves first-match insertion order on specificity ties
+        let resolved = HotkeyValidator.resolveMacro(
+            for: shortcut,
+            in: [firstGlobal, secondGlobal],
+            activeAppBundleID: nil,
+            activeWebsiteHost: nil
+        )
+        XCTAssertEqual(resolved?.id, firstGlobal.id)
+
+        // GlobalShortcutRecognizer preserves identical tie-breaking and updates on in-place mutation
+        let recognizer = GlobalShortcutRecognizer(activeAppBundleIDProvider: { "com.apple.Notes" })
+        var triggeredName: String?
+        recognizer.onMacroTriggered = { triggeredName = $0.name }
+
+        recognizer.macros.append(firstGlobal)
+        recognizer.macros.append(secondGlobal)
+        XCTAssertTrue(recognizer.handleKeystroke(shortcut))
+        XCTAssertEqual(triggeredName, "First Global")
+
+        // Mutate in place to higher-specificity app macro
+        let appMacro = Macro(
+            name: "Notes Override",
+            keyboardShortcut: shortcut,
+            keyboardShortcutScope: .app(bundleID: "com.apple.Notes", appName: "Notes")
+        )
+        recognizer.macros.append(appMacro)
+        triggeredName = nil
+        XCTAssertTrue(recognizer.handleKeystroke(shortcut))
+        XCTAssertEqual(triggeredName, "Notes Override")
+
+        // Remove all in place -> index must clear and not serve stale shortcuts
+        recognizer.macros.removeAll()
+        triggeredName = nil
+        XCTAssertFalse(recognizer.handleKeystroke(shortcut))
+        XCTAssertNil(triggeredName)
+    }
+
+    func testZeroMatchAndGlobalOnlyBucketsSkipWorkspaceQueries() {
+        var workspaceQueryCount = 0
+        let cache = ActiveBrowserHostCache { _ in "gist.github.com" }
+        cache.updateActiveApplication(bundleID: "com.google.Chrome", refreshIfBrowser: false)
+        let seedExp = expectation(description: "Seed browser host cache")
+        cache.requestRefresh(for: "com.google.Chrome") { _ in seedExp.fulfill() }
+        wait(for: [seedExp], timeout: 2.0)
+
+        let globalShortcut = Keystroke(key: .g, modifiers: [.control, .option])
+        let appShortcut = Keystroke(key: .a, modifiers: [.control, .option])
+        let webShortcut = Keystroke(key: .w, modifiers: [.control, .option])
+        let unmatchedShortcut = Keystroke(key: .z, modifiers: [])
+
+        let recognizer = GlobalShortcutRecognizer(
+            browserHostCache: cache,
+            activeAppBundleIDProvider: {
+                workspaceQueryCount += 1
+                return "com.google.Chrome"
+            }
+        )
+        recognizer.macros = [
+            Macro(name: "Global", keyboardShortcut: globalShortcut, keyboardShortcutScope: .global),
+            Macro(name: "Chrome", keyboardShortcut: appShortcut, keyboardShortcutScope: .app(bundleID: "com.google.Chrome", appName: "Chrome")),
+            Macro(name: "GitHub", keyboardShortcut: webShortcut, keyboardShortcutScope: .website(host: "github.com"))
+        ]
+
+        var lastTriggered: String?
+        recognizer.onMacroTriggered = { lastTriggered = $0.name }
+
+        // Non-matching keystroke returns false immediately without querying workspace
+        XCTAssertFalse(recognizer.handleKeystroke(unmatchedShortcut))
+        XCTAssertNil(lastTriggered)
+        XCTAssertEqual(workspaceQueryCount, 0)
+
+        // Global-only bucket does not need workspace query either
+        XCTAssertTrue(recognizer.handleKeystroke(globalShortcut))
+        XCTAssertEqual(lastTriggered, "Global")
+        XCTAssertEqual(workspaceQueryCount, 0)
+
+        // App-scoped bucket queries workspace once
+        lastTriggered = nil
+        XCTAssertTrue(recognizer.handleKeystroke(appShortcut))
+        XCTAssertEqual(lastTriggered, "Chrome")
+        XCTAssertEqual(workspaceQueryCount, 1)
+
+        // Website-scoped bucket queries workspace once and matches subdomain
+        lastTriggered = nil
+        XCTAssertTrue(recognizer.handleKeystroke(webShortcut))
+        XCTAssertEqual(lastTriggered, "GitHub")
+        XCTAssertEqual(workspaceQueryCount, 2)
+    }
+
+    func testGlobalActionPrecedenceEscapeAbortCyborgEnterAndSuppression() {
+        let sharedShortcut = Keystroke(key: .space, modifiers: [.option, .command])
+        let recognizer = GlobalShortcutRecognizer(activeAppBundleIDProvider: { nil })
+
+        var globalActionFired = false
+        var macroFired = false
+        var escapeAbortFired = false
+        var cyborgEnterFired = false
+
+        recognizer.globalActions = [
+            RegisteredGlobalAction(id: "launcher", name: "Quick Launcher", keystroke: sharedShortcut) {
+                globalActionFired = true
+            }
+        ]
+        recognizer.macros = [
+            Macro(name: "Shadowed Macro", keyboardShortcut: sharedShortcut, keyboardShortcutScope: .global)
+        ]
+        recognizer.onMacroTriggered = { _ in macroFired = true }
+        recognizer.onDoubleEscapeAbort = { escapeAbortFired = true }
+        recognizer.onCyborgEnterPressed = { cyborgEnterFired = true }
+
+        // Global action takes precedence over macro with the same keystroke
+        XCTAssertTrue(recognizer.handleKeystroke(sharedShortcut))
+        XCTAssertTrue(globalActionFired)
+        XCTAssertFalse(macroFired)
+
+        // suppressMacroTriggers blocks both global actions and macros
+        globalActionFired = false
+        recognizer.suppressMacroTriggers = true
+        XCTAssertFalse(recognizer.handleKeystroke(sharedShortcut))
+        XCTAssertFalse(globalActionFired)
+        recognizer.suppressMacroTriggers = false
+
+        // Double-tap Escape aborts without swallowing the keystroke
+        XCTAssertFalse(recognizer.handleKeystroke(Keystroke(key: .escape), now: 10.0))
+        XCTAssertFalse(escapeAbortFired)
+        XCTAssertFalse(recognizer.handleKeystroke(Keystroke(key: .escape), now: 10.2))
+        XCTAssertTrue(escapeAbortFired)
+
+        // Cyborg Wait Enter continuation consumes Return
+        recognizer.isWaitingForCyborgEnter = true
+        XCTAssertTrue(recognizer.handleKeystroke(Keystroke(key: .return)))
+        XCTAssertTrue(cyborgEnterFired)
+    }
+
+    func testNonMatchingKeystrokeDispatchLatencyAcross500Macros() {
+        let modifierCombos: [ModifierFlags] = [
+            [.control],
+            [.option],
+            [.command],
+            [.control, .option],
+            [.control, .command],
+            [.option, .command],
+            [.control, .shift],
+            [.option, .shift],
+            [.command, .shift],
+            [.control, .option, .command]
+        ]
+        let keys = KeyCode.allCases.filter { $0 != .a && $0 != .escape && $0 != .return && $0 != .keypadEnter }
+
+        var generatedMacros: [Macro] = []
+        generatedMacros.reserveCapacity(500)
+        for index in 0..<500 {
+            let key = keys[index % keys.count]
+            let mods = modifierCombos[(index / keys.count) % modifierCombos.count]
+            let scope: ShortcutScope
+            switch index % 3 {
+            case 0:
+                scope = .website(host: "https://www.site\(index).example.com/path")
+            case 1:
+                scope = .app(bundleID: "com.example.app\(index)", appName: "App \(index)")
+            default:
+                scope = .global
+            }
+            generatedMacros.append(
+                Macro(
+                    name: "Macro \(index)",
+                    keyboardShortcut: Keystroke(key: key, modifiers: mods),
+                    keyboardShortcutScope: scope
+                )
+            )
+        }
+
+        var workspaceQueries = 0
+        let recognizer = GlobalShortcutRecognizer(activeAppBundleIDProvider: {
+            workspaceQueries += 1
+            return "com.google.Chrome"
+        })
+        recognizer.macros = generatedMacros
+
+        let nonMatching = Keystroke(key: .a, modifiers: [])
+        let iterations = 1_000
+
+        // Warm up
+        _ = recognizer.handleKeystroke(nonMatching)
+
+        let indexedStart = CFAbsoluteTimeGetCurrent()
+        for _ in 0..<iterations {
+            XCTAssertFalse(recognizer.handleKeystroke(nonMatching))
+        }
+        let indexedElapsed = CFAbsoluteTimeGetCurrent() - indexedStart
+
+        XCTAssertEqual(
+            workspaceQueries,
+            0,
+            "Non-matching keystrokes must never query frontmostApplication"
+        )
+
+        // Compare against linear scan baseline across the same 500 macros
+        let linearStart = CFAbsoluteTimeGetCurrent()
+        for _ in 0..<iterations {
+            XCTAssertNil(
+                HotkeyValidator.resolveMacro(
+                    for: nonMatching,
+                    in: generatedMacros,
+                    activeAppBundleID: "com.google.Chrome",
+                    activeWebsiteHost: "example.com"
+                )
+            )
+        }
+        let linearElapsed = CFAbsoluteTimeGetCurrent() - linearStart
+
+        // Constant-time indexed dispatch should average well under 50 microseconds per keystroke
+        // and outperform the 500-macro linear scan.
+        let avgMicroseconds = (indexedElapsed / Double(iterations)) * 1_000_000
+        XCTAssertLessThan(
+            avgMicroseconds,
+            50.0,
+            "Expected indexed non-matching dispatch under 50 µs/keystroke, got \(avgMicroseconds) µs (linear: \((linearElapsed / Double(iterations)) * 1_000_000) µs)"
+        )
+        XCTAssertLessThan(
+            indexedElapsed,
+            linearElapsed,
+            "Expected O(1) indexed dispatch (\(indexedElapsed)s) to beat 500-macro linear scan (\(linearElapsed)s)"
+        )
     }
 }
