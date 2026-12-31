@@ -91,6 +91,72 @@ final class HotkeyAndScopeTests: XCTestCase {
         XCTAssertEqual(ks.displayString, "⌃⌥⇧⌘R")
     }
 
+    func testHotkeyCaptureActionTabEscapeDeleteAndModifiedShortcuts() {
+        // Unmodified Tab and Shift+Tab must exit capture and pass through to AppKit
+        XCTAssertEqual(
+            HotkeyCaptureAction.evaluate(keyCode: KeyCode.tab.virtualKeyCode, modifiers: []),
+            .cancelAndPassThrough
+        )
+        XCTAssertEqual(
+            HotkeyCaptureAction.evaluate(keyCode: KeyCode.tab.virtualKeyCode, modifiers: [.shift]),
+            .cancelAndPassThrough
+        )
+
+        // Tab combined with a non-shift modifier remains recordable
+        XCTAssertEqual(
+            HotkeyCaptureAction.evaluate(keyCode: KeyCode.tab.virtualKeyCode, modifiers: [.control]),
+            .record(Keystroke(key: .tab, modifiers: [.control]))
+        )
+        XCTAssertEqual(
+            HotkeyCaptureAction.evaluate(keyCode: KeyCode.tab.virtualKeyCode, modifiers: [.option]),
+            .record(Keystroke(key: .tab, modifiers: [.option]))
+        )
+        XCTAssertEqual(
+            HotkeyCaptureAction.evaluate(keyCode: KeyCode.tab.virtualKeyCode, modifiers: [.command]),
+            .record(Keystroke(key: .tab, modifiers: [.command]))
+        )
+        XCTAssertEqual(
+            HotkeyCaptureAction.evaluate(keyCode: KeyCode.tab.virtualKeyCode, modifiers: [.control, .shift]),
+            .record(Keystroke(key: .tab, modifiers: [.control, .shift]))
+        )
+
+        // Unmodified Escape cancels; modified Escape is recordable
+        XCTAssertEqual(
+            HotkeyCaptureAction.evaluate(keyCode: KeyCode.escape.virtualKeyCode, modifiers: []),
+            .cancel
+        )
+        XCTAssertEqual(
+            HotkeyCaptureAction.evaluate(keyCode: KeyCode.escape.virtualKeyCode, modifiers: [.command]),
+            .record(Keystroke(key: .escape, modifiers: [.command]))
+        )
+
+        // Unmodified Delete clears; modified Delete is recordable
+        XCTAssertEqual(
+            HotkeyCaptureAction.evaluate(keyCode: KeyCode.delete.virtualKeyCode, modifiers: []),
+            .clear
+        )
+        XCTAssertEqual(
+            HotkeyCaptureAction.evaluate(keyCode: KeyCode.delete.virtualKeyCode, modifiers: [.command]),
+            .record(Keystroke(key: .delete, modifiers: [.command]))
+        )
+
+        // Standard modified shortcuts record as expected
+        XCTAssertEqual(
+            HotkeyCaptureAction.evaluate(keyCode: KeyCode.k.virtualKeyCode, modifiers: [.command, .shift]),
+            .record(Keystroke(key: .k, modifiers: [.command, .shift]))
+        )
+        XCTAssertEqual(
+            HotkeyCaptureAction.evaluate(keyCode: KeyCode.space.virtualKeyCode, modifiers: [.option, .command]),
+            .record(Keystroke(key: .space, modifiers: [.option, .command]))
+        )
+
+        // Unrecognized virtual key codes are ignored
+        XCTAssertEqual(
+            HotkeyCaptureAction.evaluate(keyCode: 0xFFFF, modifiers: [.command]),
+            .ignore
+        )
+    }
+
     func testNormalizedKeystrokeMatchesWithFunctionModifierSet() {
         let withoutFn = Keystroke(key: .f5, modifiers: [.command, .option])
         let withFn = Keystroke(key: .f5, modifiers: [.command, .option, .function])
