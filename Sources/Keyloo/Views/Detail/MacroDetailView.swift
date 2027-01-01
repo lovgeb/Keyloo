@@ -243,7 +243,7 @@ public struct MacroDetailView: View {
                         HStack(alignment: .top, spacing: 5) {
                             Image(systemName: conflict.isSevere ? "exclamationmark.triangle.fill" : "info.circle.fill")
                                 .font(KeylooTypography.smallIcon)
-                                .foregroundColor(conflict.isSevere ? Color.keylooRecordIcon : Color.keylooStatusWarning)
+                                .foregroundColor(conflict.isSevere ? KeylooTheme.recordIcon : KeylooTheme.statusWarning)
                             Text(conflict.message)
                                 .font(KeylooTypography.footnoteMedium)
                                 .foregroundColor(conflict.isSevere ? KeylooTheme.recordText : KeylooTheme.warningText)
@@ -562,13 +562,13 @@ public struct MacroDetailView: View {
         case .global:
             Image(systemName: "globe")
                 .font(KeylooTypography.smallIcon)
-                .foregroundColor(.accentColor)
+                .foregroundColor(KeylooTheme.accentText)
         case .app(let bundleID, _):
             AppIconView(bundleID: bundleID, size: metrics.appIconSmall)
         case .website:
             Image(systemName: "link")
                 .font(KeylooTypography.smallIcon)
-                .foregroundColor(.accentColor)
+                .foregroundColor(KeylooTheme.accentText)
         }
     }
 
@@ -603,8 +603,8 @@ public struct MacroDetailView: View {
                             )
                             .foregroundColor(
                                 log.succeeded
-                                    ? Color.keylooStatusSuccess
-                                    : (log.aborted ? Color.keylooStatusWarning : Color.keylooRecordIcon)
+                                    ? KeylooTheme.statusSuccess
+                                    : (log.aborted ? KeylooTheme.statusWarning : KeylooTheme.recordIcon)
                             )
                             .font(KeylooTypography.controlIcon)
                             .accessibilityHidden(true)
@@ -721,10 +721,10 @@ private struct DetailRecordButton: View {
                 Text(isActiveTarget ? "Stop" : "Record Steps")
             } icon: {
                 Image(systemName: isActiveTarget ? "stop.fill" : "record.circle")
-                    .foregroundColor(isActiveTarget ? .white : Color.keylooRecordIcon)
+                    .foregroundColor(isActiveTarget ? KeylooTheme.onAccentText : KeylooTheme.recordIcon)
             }
             .font(KeylooTypography.calloutMedium)
-            .foregroundColor(isActiveTarget ? .white : KeylooTheme.recordText)
+            .foregroundColor(isActiveTarget ? KeylooTheme.onAccentText : KeylooTheme.recordText)
         }
         .buttonStyle(.bordered)
         .tint(isActiveTarget ? KeylooTheme.recordFill : nil)

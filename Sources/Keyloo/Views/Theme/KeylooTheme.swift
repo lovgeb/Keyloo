@@ -49,7 +49,19 @@ public enum KeylooTheme {
     public static let interactivePressedFill = dynamicColor(for: KeylooColorPalette.interactivePressedFill)
     public static let accentHoverFill = dynamicColor(for: KeylooColorPalette.accentHoverFill)
     public static let accentPressedFill = dynamicColor(for: KeylooColorPalette.accentPressedFill)
-    public static let focusRing = selectedAccent
+
+    public static let floatingPanelBorder = dynamicColor(for: KeylooColorPalette.floatingPanelBorder)
+    public static let focusRing = dynamicColor(for: KeylooColorPalette.focusRing)
+    public static let focusRingOnAccent = dynamicColor(for: KeylooColorPalette.focusRingOnAccent)
+
+    public static let toastBackground = dynamicColor(for: KeylooColorPalette.toastBackground)
+    public static let toastText = dynamicColor(for: KeylooColorPalette.toastText)
+    public static let toastActionText = dynamicColor(for: KeylooColorPalette.toastActionText)
+    public static let toastShadow = dynamicColor(for: KeylooColorPalette.toastShadow)
+
+    public static let inactiveSelectedRowText = dynamicColor(for: KeylooColorPalette.inactiveSelectedRowText)
+    public static let inactiveSelectedRowSubtitle = dynamicColor(for: KeylooColorPalette.inactiveSelectedRowSubtitle)
+    public static let inactiveSelectedRowPillFill = dynamicColor(for: KeylooColorPalette.inactiveSelectedRowPillFill)
 
     public static func dynamicNSColor(for token: DynamicSRGBColor) -> NSColor {
         NSColor(name: nil) { appearance in

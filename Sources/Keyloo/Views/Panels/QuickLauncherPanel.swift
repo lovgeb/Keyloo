@@ -249,7 +249,7 @@ private struct QuickLauncherView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(Color.white.opacity(0.25), lineWidth: 0.8)
+                .stroke(KeylooTheme.floatingPanelBorder, lineWidth: 0.8)
         )
         .onAppear {
             resetLauncherSession()

@@ -296,7 +296,7 @@ public struct PreferencesView: View {
                     HStack(alignment: .top, spacing: 5) {
                         Image(systemName: conflict.isSevere ? "exclamationmark.triangle.fill" : "info.circle.fill")
                             .font(KeylooTypography.smallIcon)
-                            .foregroundColor(conflict.isSevere ? Color.keylooRecordIcon : Color.keylooStatusWarning)
+                            .foregroundColor(conflict.isSevere ? KeylooTheme.recordIcon : KeylooTheme.statusWarning)
                             .accessibilityHidden(true)
                         Text(conflict.message)
                             .font(KeylooTypography.footnoteMedium)
@@ -330,11 +330,11 @@ private struct PermissionsTabView: View {
         var iconColor: Color {
             switch self {
             case .granted:
-                return Color.keylooStatusSuccess
+                return KeylooTheme.statusSuccess
             case .notGranted:
-                return Color.keylooStatusWarning
+                return KeylooTheme.statusWarning
             case .perApp:
-                return Color.keylooSelectedAccent
+                return KeylooTheme.selectedAccent
             }
         }
 

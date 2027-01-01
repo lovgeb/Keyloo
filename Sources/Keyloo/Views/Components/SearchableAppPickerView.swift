@@ -147,7 +147,7 @@ public struct SearchableAppPickerView: View {
                 if isSelected {
                     Image(systemName: "checkmark")
                         .font(KeylooTypography.smallIconSemibold)
-                        .foregroundColor(.accentColor)
+                        .foregroundColor(KeylooTheme.accentText)
                         .accessibilityHidden(true)
                 }
             }
