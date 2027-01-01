@@ -374,10 +374,4 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
 
         return bestMatch
     }
-
-    /// Best-effort synchronous active-tab host lookup for major macOS browsers.
-    /// Intended for background worker execution only (never called from `handleKeystroke`).
-    public static func activeBrowserHost(for bundleID: String?) -> String? {
-        ActiveBrowserHostCache.fetchBrowserHost(for: bundleID)
-    }
 }
