@@ -16,7 +16,6 @@ public struct KeylooPreferences: Codable, Equatable {
 
     public var enableURLTriggers: Bool = false
     public var confirmURLTriggers: Bool = true
-    public var urlTriggerSecret: String = ""
 
     public var quickLauncherHotkey: Keystroke = Keystroke(key: .space, modifiers: [.option, .command])
     public var quickRecordHotkey: Keystroke = Keystroke(key: .r, modifiers: [.control, .option, .command])
@@ -35,7 +34,6 @@ public struct KeylooPreferences: Codable, Equatable {
         case insertWaitThresholdSeconds
         case enableURLTriggers
         case confirmURLTriggers
-        case urlTriggerSecret
         case quickLauncherHotkey
         case quickRecordHotkey
         case runLastRecordedHotkey
@@ -53,7 +51,6 @@ public struct KeylooPreferences: Codable, Equatable {
         self.insertWaitThresholdSeconds = try container.decodeIfPresent(Double.self, forKey: .insertWaitThresholdSeconds) ?? 2.0
         self.enableURLTriggers = try container.decodeIfPresent(Bool.self, forKey: .enableURLTriggers) ?? false
         self.confirmURLTriggers = try container.decodeIfPresent(Bool.self, forKey: .confirmURLTriggers) ?? true
-        self.urlTriggerSecret = try container.decodeIfPresent(String.self, forKey: .urlTriggerSecret) ?? ""
         self.quickLauncherHotkey = try container.decodeIfPresent(Keystroke.self, forKey: .quickLauncherHotkey)
             ?? Keystroke(key: .space, modifiers: [.option, .command])
         self.quickRecordHotkey = try container.decodeIfPresent(Keystroke.self, forKey: .quickRecordHotkey)
@@ -223,6 +220,13 @@ public final class AppState {
 
     public private(set) var activeAppWhenRepeatOpened: AppReference?
 
+    public static let concealedPasteboardType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+    public static let transientPasteboardType = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+
+    private struct LegacyURLTriggerSecretPayload: Decodable {
+        let urlTriggerSecret: String?
+    }
+
     private var recordingTargetMacroID: UUID?
     private var cancellables = Set<AnyCancellable>()
     private var toastTask: Task<Void, Never>?
@@ -230,11 +234,17 @@ public final class AppState {
     private var wasRunning: Bool = false
     private var wasWaitingForCyborg: Bool = false
     private let preferencesKey = "app.keyloo.preferences.v1"
+    private let userDefaults: UserDefaults
+    private let urlTriggerSecretStore: any URLTriggerSecretStore
+    private let pasteboard: NSPasteboard
 
     public init(
         persistence: MacroStorePersistence = MacroStorePersistence(),
         persistenceDebounceInterval: TimeInterval = 0.3,
-        browserHostCache: ActiveBrowserHostCache = ActiveBrowserHostCache()
+        browserHostCache: ActiveBrowserHostCache = ActiveBrowserHostCache(),
+        userDefaults: UserDefaults = .standard,
+        urlTriggerSecretStore: any URLTriggerSecretStore = KeychainURLTriggerSecretStore(),
+        pasteboard: NSPasteboard = .general
     ) {
         self.persistence = persistence
         self.persistenceWriter = DebouncedMacroPersistence(
@@ -243,6 +253,9 @@ public final class AppState {
         )
         self.browserHostCache = browserHostCache
         self.shortcutRecognizer = GlobalShortcutRecognizer(browserHostCache: browserHostCache)
+        self.userDefaults = userDefaults
+        self.urlTriggerSecretStore = urlTriggerSecretStore
+        self.pasteboard = pasteboard
         loadPreferences()
         loadMacros()
         setupPersistenceCallbacks()
@@ -405,9 +418,8 @@ public final class AppState {
                     self.preferences.hideMainWindowOnClose = false
                     return
                 }
-                if prefs.enableURLTriggers && prefs.urlTriggerSecret.isEmpty {
-                    self.preferences.urlTriggerSecret = MacroURLParser.generateSecretToken()
-                    return
+                if prefs.enableURLTriggers {
+                    _ = self.ensureURLTriggerSecret()
                 }
                 self.savePreferences(prefs)
                 self.recorder.insertWaitThresholdSeconds = prefs.insertWaitThresholdEnabled
@@ -600,16 +612,34 @@ public final class AppState {
     }
 
     private func loadPreferences() {
-        guard let data = UserDefaults.standard.data(forKey: preferencesKey),
+        guard let data = userDefaults.data(forKey: preferencesKey),
               let decoded = try? JSONDecoder().decode(KeylooPreferences.self, from: data) else {
             return
         }
         preferences = decoded
+
+        if let legacy = try? JSONDecoder().decode(LegacyURLTriggerSecretPayload.self, from: data),
+           let legacySecret = legacy.urlTriggerSecret {
+            let trimmed = legacySecret.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                do {
+                    let existingSecret = try urlTriggerSecretStore.loadSecret()
+                    if existingSecret?.isEmpty ?? true {
+                        try urlTriggerSecretStore.saveSecret(trimmed)
+                    }
+                    savePreferences(decoded)
+                } catch {
+                    showToast("Failed to migrate URL trigger secret to Keychain: \(error.localizedDescription)")
+                }
+            } else {
+                savePreferences(decoded)
+            }
+        }
     }
 
     private func savePreferences(_ prefs: KeylooPreferences) {
         if let data = try? JSONEncoder().encode(prefs) {
-            UserDefaults.standard.set(data, forKey: preferencesKey)
+            userDefaults.set(data, forKey: preferencesKey)
         }
     }
 
@@ -1140,7 +1170,9 @@ public final class AppState {
             AccessibilityAnnouncer.shared.announce(message, priority: .medium)
             return (false, message)
         }
-        copyRunURL(for: macro)
+        guard copyRunURL(for: macro) else {
+            return (false, statusMessage ?? "Failed to copy run URL")
+        }
         return (true, "Copied run URL for \"\(macro.name)\"")
     }
 
@@ -1156,17 +1188,33 @@ public final class AppState {
 
     // MARK: - URL Scheme & Import/Export
 
-    public func regenerateURLTriggerSecret() {
-        preferences.urlTriggerSecret = MacroURLParser.generateSecretToken()
-        showToast("Regenerated URL trigger secret; existing links must be re-copied")
+    @discardableResult
+    public func regenerateURLTriggerSecret() -> Bool {
+        let newSecret = MacroURLParser.generateSecretToken()
+        do {
+            try urlTriggerSecretStore.saveSecret(newSecret)
+            showToast("Regenerated URL trigger secret; existing links must be re-copied")
+            return true
+        } catch {
+            showToast("Failed to save URL trigger secret to Keychain: \(error.localizedDescription)")
+            return false
+        }
     }
 
     @discardableResult
-    private func ensureURLTriggerSecret() -> String {
-        if preferences.urlTriggerSecret.isEmpty {
-            preferences.urlTriggerSecret = MacroURLParser.generateSecretToken()
+    private func ensureURLTriggerSecret() -> String? {
+        do {
+            if let existing = try urlTriggerSecretStore.loadSecret(),
+               !existing.isEmpty {
+                return existing
+            }
+            let generated = MacroURLParser.generateSecretToken()
+            try urlTriggerSecretStore.saveSecret(generated)
+            return generated
+        } catch {
+            showToast("Failed to access URL trigger secret in Keychain: \(error.localizedDescription)")
+            return nil
         }
-        return preferences.urlTriggerSecret
     }
 
     public func handleIncomingURL(_ url: URL) {
@@ -1185,8 +1233,17 @@ public final class AppState {
             return
         }
 
-        guard !preferences.urlTriggerSecret.isEmpty,
-              MacroURLParser.constantTimeEquals(command.token, preferences.urlTriggerSecret) else {
+        let storedSecret: String?
+        do {
+            storedSecret = try urlTriggerSecretStore.loadSecret()
+        } catch {
+            showToast("Failed to read URL trigger secret from Keychain: \(error.localizedDescription)")
+            return
+        }
+
+        guard let storedSecret,
+              !storedSecret.isEmpty,
+              MacroURLParser.constantTimeEquals(command.token, storedSecret) else {
             showToast("Rejected keyloo:// URL with invalid token")
             return
         }
@@ -1221,12 +1278,15 @@ public final class AppState {
         runMacro(macro, repeatCount: command.repeatCount)
     }
 
-    public func copyRunURL(for macro: Macro) {
+    @discardableResult
+    public func copyRunURL(for macro: Macro) -> Bool {
         guard preferences.enableURLTriggers else {
             showToast("Enable URL triggers in Settings → General before copying a run URL")
-            return
+            return false
         }
-        let secret = ensureURLTriggerSecret()
+        guard let secret = ensureURLTriggerSecret() else {
+            return false
+        }
         if !macro.allowURLTrigger {
             mutateMacros { list in
                 if let idx = list.firstIndex(where: { $0.id == macro.id }) {
@@ -1235,9 +1295,17 @@ public final class AppState {
             }
         }
         let url = MacroURLParser.makeRunURL(for: macro, token: secret)
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+        let item = NSPasteboardItem()
+        item.setString(url.absoluteString, forType: .string)
+        item.setData(Data(), forType: Self.concealedPasteboardType)
+        item.setData(Data(), forType: Self.transientPasteboardType)
+        pasteboard.clearContents()
+        guard pasteboard.writeObjects([item]) else {
+            showToast("Failed to copy run URL to clipboard")
+            return false
+        }
         showToast("Copied authorized run URL for \"\(macro.name)\"")
+        return true
     }
 
     public func exportMacros(_ list: [Macro], suggestedName: String) {
