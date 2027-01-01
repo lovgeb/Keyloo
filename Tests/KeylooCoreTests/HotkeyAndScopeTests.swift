@@ -1,8 +1,9 @@
 import Foundation
 import Keyloo
 import KeylooCore
-import KeylooEngine
 import XCTest
+
+@testable import KeylooEngine
 
 final class HotkeyAndScopeTests: XCTestCase {
     func testScopePrecedenceWebsiteOverAppOverGlobal() {
@@ -807,5 +808,138 @@ final class HotkeyAndScopeTests: XCTestCase {
         XCTAssertFalse(appState.shortcutRecognizer.suppressMacroTriggers)
         XCTAssertEqual(hideCount, 1)
         XCTAssertTrue(appState.conflictPaletteStore.entries.isEmpty)
+    }
+
+    func testWebsiteScopeBlockedCallbackFiresAsynchronouslyAndThrottlesPerBundleID() {
+        let cache = ActiveBrowserHostCache.makeForTesting(
+            trustProvider: { false },
+            appleScriptLookupFetcher: { bundleID in
+                .automationDenied(bundleID: bundleID)
+            },
+            registeredBrowserBundleIDs: ["com.operasoftware.Opera"]
+        )
+
+        let seedExp = expectation(description: "Seed Safari automationDenied state")
+        cache.updateActiveApplication(bundleID: "com.apple.Safari", refreshIfBrowser: false)
+        cache.requestRefresh(for: "com.apple.Safari") { _ in seedExp.fulfill() }
+        wait(for: [seedExp], timeout: 2.0)
+
+        let shortcut = Keystroke(key: .k, modifiers: [.control, .option])
+        let websiteMacro = Macro(
+            name: "GitHub Action",
+            keyboardShortcut: shortcut,
+            keyboardShortcutScope: .website(host: "github.com")
+        )
+
+        let activeAppLock = NSLock()
+        var currentActiveApp: String? = "com.apple.Safari"
+        let noticeQueue = DispatchQueue(label: "app.keyloo.test.website-scope-notices")
+        let recognizer = GlobalShortcutRecognizer(
+            browserHostCache: cache,
+            activeAppBundleIDProvider: {
+                activeAppLock.lock()
+                defer { activeAppLock.unlock() }
+                return currentActiveApp
+            },
+            websiteScopeBlockedThrottleInterval: 10.0,
+            noticeQueue: noticeQueue
+        )
+        recognizer.macros = [websiteMacro]
+
+        let noticesLock = NSLock()
+        var receivedReasons: [WebsiteScopeBlockedReason] = []
+        recognizer.onWebsiteScopeBlocked = { reason in
+            noticesLock.lock()
+            receivedReasons.append(reason)
+            noticesLock.unlock()
+        }
+
+        // First press in Safari triggers .automationDenied and passes keystroke through.
+        XCTAssertFalse(recognizer.handleKeystroke(shortcut, now: 100.0))
+        // Repeated press within 10s throttle window must NOT emit another notice.
+        XCTAssertFalse(recognizer.handleKeystroke(shortcut, now: 105.0))
+        // Press after throttle window emits again.
+        XCTAssertFalse(recognizer.handleKeystroke(shortcut, now: 112.0))
+
+        // Different bundle ID (unsupported browser) is tracked independently.
+        activeAppLock.lock()
+        currentActiveApp = "com.operasoftware.Opera"
+        activeAppLock.unlock()
+        XCTAssertFalse(recognizer.handleKeystroke(shortcut, now: 113.0))
+        XCTAssertFalse(recognizer.handleKeystroke(shortcut, now: 114.0))
+
+        // Non-browser app (Notes) must never trigger onWebsiteScopeBlocked.
+        activeAppLock.lock()
+        currentActiveApp = "com.apple.Notes"
+        activeAppLock.unlock()
+        XCTAssertFalse(recognizer.handleKeystroke(shortcut, now: 130.0))
+
+        let drainExp = expectation(description: "Drain async notice queue")
+        noticeQueue.async { drainExp.fulfill() }
+        wait(for: [drainExp], timeout: 2.0)
+
+        noticesLock.lock()
+        let snapshot = receivedReasons
+        noticesLock.unlock()
+
+        XCTAssertEqual(
+            snapshot,
+            [
+                .automationDenied(bundleID: "com.apple.safari"),
+                .automationDenied(bundleID: "com.apple.safari"),
+                .unsupportedBrowser(bundleID: "com.operasoftware.opera")
+            ]
+        )
+    }
+
+    func testWebsiteScopeBlockedDoesNotFireWhenFallbackMacroMatches() {
+        let cache = ActiveBrowserHostCache.makeForTesting(
+            registeredBrowserBundleIDs: ["com.operasoftware.Opera"]
+        )
+
+        let shortcut = Keystroke(key: .j, modifiers: [.control, .option])
+        let websiteMacro = Macro(
+            name: "GitHub Only",
+            keyboardShortcut: shortcut,
+            keyboardShortcutScope: .website(host: "github.com")
+        )
+        let globalFallback = Macro(
+            name: "Global Fallback",
+            keyboardShortcut: shortcut,
+            keyboardShortcutScope: .global
+        )
+
+        let noticeQueue = DispatchQueue(label: "app.keyloo.test.fallback-notices")
+        let recognizer = GlobalShortcutRecognizer(
+            browserHostCache: cache,
+            activeAppBundleIDProvider: { "com.operasoftware.Opera" },
+            websiteScopeBlockedThrottleInterval: 0.0,
+            noticeQueue: noticeQueue
+        )
+        recognizer.macros = [websiteMacro, globalFallback]
+
+        var triggeredMacro: Macro?
+        recognizer.onMacroTriggered = { triggeredMacro = $0 }
+
+        let blockedLock = NSLock()
+        var blockedCount = 0
+        recognizer.onWebsiteScopeBlocked = { _ in
+            blockedLock.lock()
+            blockedCount += 1
+            blockedLock.unlock()
+        }
+
+        // Global fallback matches -> consumes keystroke and must NOT fire onWebsiteScopeBlocked.
+        XCTAssertTrue(recognizer.handleKeystroke(shortcut, now: 200.0))
+        XCTAssertEqual(triggeredMacro?.id, globalFallback.id)
+
+        let drainExp = expectation(description: "Drain fallback notice queue")
+        noticeQueue.async { drainExp.fulfill() }
+        wait(for: [drainExp], timeout: 2.0)
+
+        blockedLock.lock()
+        let finalBlockedCount = blockedCount
+        blockedLock.unlock()
+        XCTAssertEqual(finalBlockedCount, 0)
     }
 }

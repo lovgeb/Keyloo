@@ -96,6 +96,11 @@ public final class AppState {
         set { feedbackStore.statusMessage = newValue }
     }
 
+    public var browserScopeNotice: BrowserScopeNotice? {
+        get { feedbackStore.browserScopeNotice }
+        set { feedbackStore.browserScopeNotice = newValue }
+    }
+
     public var alertTitle: String? {
         get { feedbackStore.alertTitle }
         set { feedbackStore.alertTitle = newValue }
@@ -189,9 +194,10 @@ public final class AppState {
     }
 
     private var pendingImportContext: PendingImportContext?
-    private var cancellables = Set<AnyCancellable>()
+    internal var cancellables = Set<AnyCancellable>()
     private var toastTask: Task<Void, Never>?
     private var errorHUDDismissTask: Task<Void, Never>?
+    internal var browserScopeNoticeDismissTask: Task<Void, Never>?
     private var isHoveringErrorHUD: Bool = false
     private var importTask: Task<Void, Never>?
     private var wasRecording: Bool = false
@@ -327,6 +333,8 @@ public final class AppState {
                 self?.runner.resumeCyborgWait()
             }
         }
+
+        setupBrowserScopeObservers()
 
         runner.onRunLogAppended = { [weak self] macroID, log in
             guard let self = self else { return }
@@ -1626,6 +1634,7 @@ public final class AppState {
             isRunning: runner.isRunning,
             isWaitingForCyborg: runner.isWaitingForCyborg,
             hasFailure: runner.lastFailure != nil,
+            hasBrowserScopeNotice: feedbackStore.browserScopeNotice != nil,
             hasStatusMessage: feedbackStore.statusMessage != nil,
             isMainWindowKey: isMainWindowKey?() ?? false
         )

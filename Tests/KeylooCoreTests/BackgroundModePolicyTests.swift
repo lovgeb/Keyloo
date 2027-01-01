@@ -128,6 +128,19 @@ final class BackgroundModePolicyTests: XCTestCase {
                 isMainWindowKey: false
             )
         )
+
+        // Browser scope notice always shows floating HUD even when main window is key
+        XCTAssertTrue(
+            BackgroundModePolicy.shouldShowFloatingHUD(
+                isRecording: false,
+                isRunning: false,
+                isWaitingForCyborg: false,
+                hasFailure: false,
+                hasBrowserScopeNotice: true,
+                hasStatusMessage: false,
+                isMainWindowKey: true
+            )
+        )
     }
 
     func testLoginItemStateEnabledOrPendingFlag() {

@@ -96,10 +96,39 @@ public final class PreferencesStore: ObservableObject {
     }
 }
 
-/// Domain store for transient status toasts and modal alerts.
+/// Transient actionable HUD notice shown when a website-scoped hotkey cannot evaluate the active browser tab.
+public struct BrowserScopeNotice: Equatable, Identifiable, Sendable {
+    public enum Kind: Equatable, Sendable {
+        case automationDenied(bundleID: String)
+        case unsupportedBrowser(bundleID: String)
+    }
+
+    public let id: UUID
+    public let kind: Kind
+    public let title: String
+    public let message: String
+    public let showsOpenSettingsButton: Bool
+
+    public init(
+        id: UUID = UUID(),
+        kind: Kind,
+        title: String,
+        message: String,
+        showsOpenSettingsButton: Bool
+    ) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.message = message
+        self.showsOpenSettingsButton = showsOpenSettingsButton
+    }
+}
+
+/// Domain store for transient status toasts, actionable browser scope notices, and modal alerts.
 @MainActor
 public final class FeedbackStore: ObservableObject {
     @Published public var statusMessage: String?
+    @Published public var browserScopeNotice: BrowserScopeNotice?
     @Published public var alertTitle: String?
     @Published public var alertMessage: String?
 

@@ -311,7 +311,7 @@ private struct PermissionsTabView: View {
                     description:
                         "Needed when running AppleScript steps or matching website scopes "
                         + "in Safari, Chrome, Arc, Brave, or Edge.",
-                    granted: nil,
+                    granted: permissions.isAutomationGranted,
                     primaryTitle: "Open Settings",
                     secondaryTitle: nil,
                     onPrimary: { permissions.openAutomationSettings() },
@@ -319,6 +319,9 @@ private struct PermissionsTabView: View {
                 )
             }
             .padding(8)
+        }
+        .onAppear {
+            permissions.refreshAutomationStatus()
         }
     }
 

@@ -44,6 +44,12 @@ public final class FloatingHUDPanel: FloatingHostingPanel {
                     onOpenAccessibility: { [weak appState] in
                         appState?.permissions.openAccessibilitySettings()
                     },
+                    onOpenAutomationSettings: { [weak appState] in
+                        appState?.openAutomationSettingsFromNotice()
+                    },
+                    onDismissBrowserScopeNotice: { [weak appState] in
+                        appState?.dismissBrowserScopeNotice()
+                    },
                     onRepickElement: { [weak appState] failure in
                         appState?.repickFailedElement(failure)
                     },
@@ -114,6 +120,8 @@ private struct FloatingHUDView: View {
     @ObservedObject var feedbackStore: FeedbackStore
     let onStopRecording: @MainActor () -> Void
     let onOpenAccessibility: @MainActor () -> Void
+    let onOpenAutomationSettings: @MainActor () -> Void
+    let onDismissBrowserScopeNotice: @MainActor () -> Void
     let onRepickElement: @MainActor (MacroRunFailure) -> Void
     let onRetryFailure: @MainActor (MacroRunFailure) -> Void
     let onInspectFailure: @MainActor (MacroRunFailure) -> Void
@@ -126,6 +134,14 @@ private struct FloatingHUDView: View {
         !recorder.isRecording && !runner.isWaitingForCyborg && !runner.isRunning && runner.lastFailure != nil
     }
 
+    private var isShowingBrowserScopeWarning: Bool {
+        !recorder.isRecording
+            && !runner.isWaitingForCyborg
+            && !runner.isRunning
+            && runner.lastFailure == nil
+            && feedbackStore.browserScopeNotice?.showsOpenSettingsButton == true
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: metrics.controlSpacing) {
             if recorder.isRecording {
@@ -136,6 +152,8 @@ private struct FloatingHUDView: View {
                 runningContent
             } else if let failure = runner.lastFailure {
                 errorContent(failure)
+            } else if let notice = feedbackStore.browserScopeNotice {
+                browserScopeNoticeContent(notice)
             } else if let toast = feedbackStore.statusMessage {
                 toastContent(toast)
             }
@@ -154,10 +172,65 @@ private struct FloatingHUDView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(
-                    isShowingFailure ? Color.keylooRecordIcon.opacity(0.65) : Color.white.opacity(0.22),
-                    lineWidth: isShowingFailure ? 1.2 : 0.8
+                    isShowingFailure
+                        ? Color.keylooRecordIcon.opacity(0.65)
+                        : (isShowingBrowserScopeWarning
+                            ? Color.keylooStatusWarning.opacity(0.65)
+                            : Color.white.opacity(0.22)),
+                    lineWidth: (isShowingFailure || isShowingBrowserScopeWarning) ? 1.2 : 0.8
                 )
         )
+    }
+
+    private func browserScopeNoticeContent(_ notice: BrowserScopeNotice) -> some View {
+        VStack(alignment: .leading, spacing: metrics.controlSpacing) {
+            HStack(alignment: .top, spacing: metrics.sectionSpacing) {
+                Image(
+                    systemName: notice.showsOpenSettingsButton
+                        ? "exclamationmark.triangle.fill"
+                        : "info.circle.fill"
+                )
+                .font(KeylooTypography.bannerIcon)
+                .foregroundColor(
+                    notice.showsOpenSettingsButton
+                        ? Color.keylooStatusWarning
+                        : KeylooTheme.accentText
+                )
+                .padding(.top, 1)
+                .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(notice.title)
+                        .font(KeylooTypography.bodySemibold)
+                        .lineLimit(1)
+                    Text(notice.message)
+                        .font(KeylooTypography.footnote)
+                        .foregroundColor(.secondary)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+
+            HStack(spacing: metrics.compactSpacing) {
+                Spacer(minLength: 0)
+                if notice.showsOpenSettingsButton {
+                    Button("Open Settings") {
+                        onOpenAutomationSettings()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(KeylooTheme.accentFill)
+                    .controlSize(.small)
+                    .accessibilityLabel("Open macOS Automation Settings")
+                }
+                Button("Dismiss") {
+                    onDismissBrowserScopeNotice()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .accessibilityLabel("Dismiss browser scope notice")
+            }
+        }
     }
 
     private func errorContent(_ failure: MacroRunFailure) -> some View {
