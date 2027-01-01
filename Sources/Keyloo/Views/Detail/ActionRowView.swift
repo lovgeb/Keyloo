@@ -49,6 +49,7 @@ public struct ActionRowView: View, Equatable {
     private let onRepickClickElement: @MainActor () -> Void
     private let onConvertClickToCoordinate: @MainActor () -> Void
     private let onHotkeyRecordingChanged: (Bool) -> Void
+    private let hotkeyCaptureCoordinator: HotkeyCaptureCoordinator
     private let onRefreshShortcuts: @MainActor () -> Void
     private let onOpenAccessibility: @MainActor () -> Void
     private let onRetryMacro: @MainActor () -> Void
@@ -84,7 +85,8 @@ public struct ActionRowView: View, Equatable {
         onConvertTypedTextToKeystrokes: @escaping @MainActor () -> Void,
         onRepickClickElement: @escaping @MainActor () -> Void,
         onConvertClickToCoordinate: @escaping @MainActor () -> Void,
-        onHotkeyRecordingChanged: @escaping (Bool) -> Void,
+        onHotkeyRecordingChanged: @escaping (Bool) -> Void = { _ in },
+        hotkeyCaptureCoordinator: HotkeyCaptureCoordinator = .shared,
         onRefreshShortcuts: @escaping @MainActor () -> Void,
         onOpenAccessibility: @escaping @MainActor () -> Void = {},
         onRetryMacro: @escaping @MainActor () -> Void = {}
@@ -112,6 +114,7 @@ public struct ActionRowView: View, Equatable {
         self.onRepickClickElement = onRepickClickElement
         self.onConvertClickToCoordinate = onConvertClickToCoordinate
         self.onHotkeyRecordingChanged = onHotkeyRecordingChanged
+        self.hotkeyCaptureCoordinator = hotkeyCaptureCoordinator
         self.onRefreshShortcuts = onRefreshShortcuts
         self.onOpenAccessibility = onOpenAccessibility
         self.onRetryMacro = onRetryMacro
@@ -463,11 +466,11 @@ public struct ActionRowView: View, Equatable {
                 spacing: metrics.controlSpacing
             ) {
                 HotkeyRecorderView(
-                    keystroke: Binding(
+                    requiredKeystroke: Binding(
                         get: { keystroke },
-                        set: { if let k = $0 { updateKind(.systemKeystroke(k)) } }
+                        set: { updateKind(.systemKeystroke($0)) }
                     ),
-                    allowsClear: false,
+                    coordinator: hotkeyCaptureCoordinator,
                     onRecordingStateChanged: onHotkeyRecordingChanged
                 )
             }

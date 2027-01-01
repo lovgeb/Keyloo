@@ -86,13 +86,21 @@ public final class PreferencesStore: ObservableObject {
     public init() {}
 
     public var globalActionDefinitions: [(name: String, keystroke: Keystroke)] {
-        [
-            ("Quick Launcher", preferences.quickLauncherHotkey),
-            ("Quick Record", preferences.quickRecordHotkey),
-            ("Run Last Recorded", preferences.runLastRecordedHotkey),
-            ("Repeat Last Recorded", preferences.repeatLastRecordedHotkey),
-            ("Continue Cyborg Wait", preferences.cyborgContinueHotkey)
-        ]
+        var definitions: [(name: String, keystroke: Keystroke)] = []
+        if let quickLauncherHotkey = preferences.quickLauncherHotkey {
+            definitions.append(("Quick Launcher", quickLauncherHotkey))
+        }
+        if let quickRecordHotkey = preferences.quickRecordHotkey {
+            definitions.append(("Quick Record", quickRecordHotkey))
+        }
+        if let runLastRecordedHotkey = preferences.runLastRecordedHotkey {
+            definitions.append(("Run Last Recorded", runLastRecordedHotkey))
+        }
+        if let repeatLastRecordedHotkey = preferences.repeatLastRecordedHotkey {
+            definitions.append(("Repeat Last Recorded", repeatLastRecordedHotkey))
+        }
+        definitions.append(("Continue Cyborg Wait", preferences.cyborgContinueHotkey))
+        return definitions
     }
 }
 

@@ -146,6 +146,7 @@ public final class AppState {
     }
 
     public let permissions: PermissionsManager
+    public let hotkeyCaptureCoordinator: HotkeyCaptureCoordinator
     public let enhancedAX = EnhancedAXModeManager()
     public let browserHostCache: ActiveBrowserHostCache
     public let eventMonitor = SystemEventMonitor()
@@ -211,9 +212,11 @@ public final class AppState {
         urlTriggerSecretStore: any URLTriggerSecretStore = KeychainURLTriggerSecretStore(),
         pasteboard: NSPasteboard = .general,
         runner: MacroRunner? = nil,
-        permissions: PermissionsManager? = nil
+        permissions: PermissionsManager? = nil,
+        hotkeyCaptureCoordinator: HotkeyCaptureCoordinator = .shared
     ) {
         self.permissions = permissions ?? PermissionsManager()
+        self.hotkeyCaptureCoordinator = hotkeyCaptureCoordinator
         self.persistence = persistence
         self.persistenceWriter = DebouncedMacroPersistence(
             persistence: persistence,
@@ -437,6 +440,14 @@ public final class AppState {
             }
             .store(in: &cancellables)
 
+        hotkeyCaptureCoordinator.$activeRecorderID
+            .map { $0 != nil }
+            .removeDuplicates()
+            .sink { [weak self] isCapturing in
+                self?.isRecordingHotkey = isCapturing
+            }
+            .store(in: &cancellables)
+
         preferencesStore.$preferences
             .dropFirst()
             .sink { [weak self] prefs in
@@ -482,44 +493,28 @@ public final class AppState {
         let currentPreferences = prefs ?? preferences
         lastSyncedGlobalHotkeyRevision = preferencesStore.globalHotkeyRevision
         shortcutRecognizer.cyborgContinueHotkey = currentPreferences.cyborgContinueHotkey
-        shortcutRecognizer.globalActions = [
-            RegisteredGlobalAction(
-                id: "quick-launcher",
-                name: "Quick Launcher",
-                keystroke: currentPreferences.quickLauncherHotkey
-            ) { [weak self] in
+        let entries:
+            [(id: String, name: String, keystroke: Keystroke?, action: @MainActor @Sendable (AppState) -> Void)] = [
+            ("quick-launcher", "Quick Launcher", currentPreferences.quickLauncherHotkey, { $0.toggleQuickLauncher() }),
+            ("quick-record", "Quick Record", currentPreferences.quickRecordHotkey, { $0.toggleQuickRecord() }),
+            ("run-last", "Run Last Recorded", currentPreferences.runLastRecordedHotkey, { $0.runLastRecordedMacro() }),
+            (
+                "repeat-last",
+                "Repeat Last Recorded",
+                currentPreferences.repeatLastRecordedHotkey,
+                { $0.promptRepeatLastRecordedMacro() }
+            )
+        ]
+        shortcutRecognizer.globalActions = entries.compactMap { entry in
+            guard let keystroke = entry.keystroke else { return nil }
+            let action = entry.action
+            return RegisteredGlobalAction(id: entry.id, name: entry.name, keystroke: keystroke) { [weak self] in
                 Task { @MainActor [weak self] in
-                    self?.toggleQuickLauncher()
-                }
-            },
-            RegisteredGlobalAction(
-                id: "quick-record",
-                name: "Quick Record",
-                keystroke: currentPreferences.quickRecordHotkey
-            ) { [weak self] in
-                Task { @MainActor [weak self] in
-                    self?.toggleQuickRecord()
-                }
-            },
-            RegisteredGlobalAction(
-                id: "run-last",
-                name: "Run Last Recorded",
-                keystroke: currentPreferences.runLastRecordedHotkey
-            ) { [weak self] in
-                Task { @MainActor [weak self] in
-                    self?.runLastRecordedMacro()
-                }
-            },
-            RegisteredGlobalAction(
-                id: "repeat-last",
-                name: "Repeat Last Recorded",
-                keystroke: currentPreferences.repeatLastRecordedHotkey
-            ) { [weak self] in
-                Task { @MainActor [weak self] in
-                    self?.promptRepeatLastRecordedMacro()
+                    guard let self else { return }
+                    action(self)
                 }
             }
-        ]
+        }
     }
 
     // MARK: - Persistence

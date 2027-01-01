@@ -171,9 +171,10 @@ public struct MacroDetailView: View {
                     labelColor: .secondary,
                     spacing: 6
                 ) {
-                    HotkeyRecorderView(keystroke: binding.keyboardShortcut) { isRec in
-                        appState.isRecordingHotkey = isRec
-                    }
+                    HotkeyRecorderView(
+                        keystroke: binding.keyboardShortcut,
+                        coordinator: appState.hotkeyCaptureCoordinator
+                    )
                 }
 
                 LabeledFieldRow(
@@ -381,9 +382,7 @@ public struct MacroDetailView: View {
                                 onConvertClickToCoordinate: {
                                     appState.convertClickToCoordinate(actionID: action.id, in: macro.id)
                                 },
-                                onHotkeyRecordingChanged: { isRec in
-                                    appState.isRecordingHotkey = isRec
-                                },
+                                hotkeyCaptureCoordinator: appState.hotkeyCaptureCoordinator,
                                 onRefreshShortcuts: {
                                     appState.refreshShortcutsList()
                                 },

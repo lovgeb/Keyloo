@@ -2,28 +2,61 @@ import AppKit
 import KeylooCore
 import SwiftUI
 
+@MainActor
 public struct HotkeyRecorderView: View {
     private enum FocusTarget: Hashable {
         case recorder
         case clear
     }
 
-    @Binding var keystroke: Keystroke?
-    public var allowsClear: Bool
-    var onRecordingStateChanged: ((Bool) -> Void)?
+    @Binding private var keystroke: Keystroke?
+    public let mode: HotkeyRecorderMode
+    private let onRecordingStateChanged: ((Bool) -> Void)?
 
-    @State private var isCapturing = false
-    @State private var eventMonitor: Any?
+    @ObservedObject private var coordinator: HotkeyCaptureCoordinator
+    @State private var recorderID = UUID()
+    @State private var anchorView: NSView?
     @FocusState private var focusedControl: FocusTarget?
     private var metrics = KeylooScaledMetrics()
 
+    public var allowsClear: Bool {
+        mode == .clearableShortcut
+    }
+
+    private var isCapturing: Bool {
+        coordinator.isCapturing(recorderID)
+    }
+
+    /// Clearable shortcut mode for optional shortcut bindings (`Binding<Keystroke?>`).
     public init(
         keystroke: Binding<Keystroke?>,
         allowsClear: Bool = true,
+        coordinator: HotkeyCaptureCoordinator = .shared,
         onRecordingStateChanged: ((Bool) -> Void)? = nil
     ) {
         self._keystroke = keystroke
-        self.allowsClear = allowsClear
+        self.mode = allowsClear ? .clearableShortcut : .requiredKeystroke
+        self._coordinator = ObservedObject(wrappedValue: coordinator)
+        self.onRecordingStateChanged = onRecordingStateChanged
+    }
+
+    /// Required keystroke mode for non-optional keystroke bindings (`Binding<Keystroke>`).
+    /// Hides the Clear button and records unmodified Escape and Delete as valid keystrokes.
+    public init(
+        requiredKeystroke: Binding<Keystroke>,
+        coordinator: HotkeyCaptureCoordinator = .shared,
+        onRecordingStateChanged: ((Bool) -> Void)? = nil
+    ) {
+        self._keystroke = Binding(
+            get: { requiredKeystroke.wrappedValue },
+            set: { updated in
+                if let updated {
+                    requiredKeystroke.wrappedValue = updated
+                }
+            }
+        )
+        self.mode = .requiredKeystroke
+        self._coordinator = ObservedObject(wrappedValue: coordinator)
         self.onRecordingStateChanged = onRecordingStateChanged
     }
 
@@ -31,7 +64,7 @@ public struct HotkeyRecorderView: View {
         HStack(spacing: 4) {
             Button {
                 if isCapturing {
-                    stopCapture(announceCancellation: true)
+                    coordinator.stopCapture(for: recorderID, announceCancellation: true)
                 } else {
                     startCapture()
                 }
@@ -46,7 +79,7 @@ public struct HotkeyRecorderView: View {
                                 Text("Type shortcut…")
                                     .font(KeylooTypography.calloutMedium)
                             }
-                            Text(allowsClear ? "Esc to cancel, Delete to clear" : "Esc to cancel")
+                            Text(captureCaptionText)
                                 .font(KeylooTypography.caption)
                                 .foregroundColor(.secondary)
                         }
@@ -69,6 +102,13 @@ public struct HotkeyRecorderView: View {
                                 ? KeylooTheme.accentSubtleFill
                                 : Color(NSColor.controlBackgroundColor)
                         )
+                )
+                .background(
+                    HotkeyRecorderAnchorView { view in
+                        if anchorView !== view {
+                            anchorView = view
+                        }
+                    }
                 )
                 .keylooInputBorder(cornerRadius: 7, isHighlighted: isCapturing)
             }
@@ -95,11 +135,20 @@ public struct HotkeyRecorderView: View {
         }
         .onChange(of: focusedControl) { newFocus in
             if isCapturing && newFocus != .recorder {
-                stopCapture(announceCancellation: true)
+                coordinator.stopCapture(for: recorderID, announceCancellation: true)
             }
         }
         .onDisappear {
-            stopCapture(announceCancellation: false)
+            coordinator.stopCapture(for: recorderID, announceCancellation: false)
+        }
+    }
+
+    private var captureCaptionText: String {
+        switch mode {
+        case .clearableShortcut:
+            return "Esc to cancel, Delete to clear"
+        case .requiredKeystroke:
+            return "Tab or click outside to cancel"
         }
     }
 
@@ -115,89 +164,62 @@ public struct HotkeyRecorderView: View {
 
     private var accessibilityHintText: String {
         if isCapturing {
-            return allowsClear
-                ? "Type a key combination, press Escape or Tab to cancel, or press Delete to clear."
-                : "Type a key combination, or press Escape or Tab to cancel."
+            switch mode {
+            case .clearableShortcut:
+                return "Type a key combination, press Escape or Tab to cancel, or press Delete to clear."
+            case .requiredKeystroke:
+                return "Type any key combination including Escape or Delete, or press Tab or click outside to cancel."
+            }
         } else {
             return "Activate to record a keyboard shortcut."
         }
     }
 
     private func clearHotkey() {
+        guard allowsClear else { return }
         keystroke = nil
-        announce("Hotkey cleared.")
+        coordinator.announce("Hotkey cleared.")
     }
 
     private func startCapture() {
-        stopCapture(announceCancellation: false)
-        isCapturing = true
-        onRecordingStateChanged?(true)
-        announce(
-            allowsClear
-                ? "Recording shortcut. Press Escape or Tab to cancel, or Delete to clear."
-                : "Recording shortcut. Press Escape or Tab to cancel."
-        )
-
-        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            let code = UInt16(event.keyCode)
-            let flags = event.modifierFlags
-            let mods: ModifierFlags = {
-                var m: ModifierFlags = []
-                if flags.contains(.control) { m.insert(.control) }
-                if flags.contains(.option) { m.insert(.option) }
-                if flags.contains(.shift) { m.insert(.shift) }
-                if flags.contains(.command) { m.insert(.command) }
-                if flags.contains(.function) { m.insert(.function) }
-                return m
-            }()
-
-            switch HotkeyCaptureAction.evaluate(keyCode: code, modifiers: mods, allowsClear: allowsClear) {
-            case .cancelAndPassThrough:
-                stopCapture(announceCancellation: true)
-                return event
-            case .cancel:
-                stopCapture(announceCancellation: true)
-                return nil
-            case .clear:
-                keystroke = nil
-                stopCapture(announceCancellation: false)
-                announce("Hotkey cleared.")
-                return nil
-            case .record(let recorded):
+        coordinator.startCapture(
+            for: recorderID,
+            mode: mode,
+            anchorView: anchorView,
+            onRecord: { recorded in
                 keystroke = recorded
-                stopCapture(announceCancellation: false)
-                announce("Hotkey set to \(recorded.displayString).")
-                return nil
-            case .ignore:
-                return nil
-            }
-        }
+            },
+            onClear: {
+                if allowsClear {
+                    keystroke = nil
+                }
+            },
+            onRecordingStateChanged: onRecordingStateChanged
+        )
     }
+}
 
-    private func stopCapture(announceCancellation: Bool = false) {
-        if let monitor = eventMonitor {
-            NSEvent.removeMonitor(monitor)
-            eventMonitor = nil
-        }
-        if isCapturing {
-            isCapturing = false
-            onRecordingStateChanged?(false)
-            if announceCancellation {
-                announce("Shortcut recording cancelled.")
-            }
-        }
+private final class PassthroughAnchorNSView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        nil
     }
+}
 
-    private func announce(_ message: String) {
+private struct HotkeyRecorderAnchorView: NSViewRepresentable {
+    let onResolveView: @MainActor (NSView) -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = PassthroughAnchorNSView()
+        view.translatesAutoresizingMaskIntoConstraints = false
         DispatchQueue.main.async {
-            NSAccessibility.post(
-                element: NSApplication.shared,
-                notification: .announcementRequested,
-                userInfo: [
-                    .announcement: message,
-                    .priority: NSAccessibilityPriorityLevel.high.rawValue
-                ]
-            )
+            onResolveView(view)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async {
+            onResolveView(nsView)
         }
     }
 }
