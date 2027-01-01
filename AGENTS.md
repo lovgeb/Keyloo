@@ -60,7 +60,7 @@ This creates `.build/release/Keyloo-<version>-macos-<arch>.zip` and `.build/rele
 ## Git Remote & Stitch Loop Workflow
 
 - Remote `origin` points to `git@github-lovgeb:lovgeb/Keyloo.git` (public repo under `lovgeb`).
-- Pull Requests from Stitch Loop are verified locally in an isolated worktree using the checks above before merging into `main` (never wait on congested hosted macOS runners to block local verification).
-- When hosted macOS runners are congested, maintainers can trigger `.github/workflows/ci.yml` manually via `workflow_dispatch` with an optional `macos_runner` override (or configure repository variable `vars.MACOS_RUNNER`).
+- Pull Requests from Stitch Loop are verified locally in an isolated worktree using `make check` before merging into `main` (never wait on congested hosted macOS runners to block local verification).
+- Hosted CI (`.github/workflows/ci.yml`) and Release (`.github/workflows/release.yml`) workflows default to `macos-15-intel` (`x86_64`) to avoid `macOS arm64` runner capacity constraints. Maintainers can override the runner label for `arm64` builds (e.g. `macos-15` or `macos-14`) via the `vars.MACOS_RUNNER` repository variable or the `workflow_dispatch` `macos_runner` input.
 - Preserve PR commit SHAs with `git merge --no-ff` when integrating verified PRs.
 - Push to `origin` (`main`) only after local verification passes (and in unattended Stitch Loop nightly cycles, only after explicit human approval).
