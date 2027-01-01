@@ -117,7 +117,7 @@ private struct QuickLauncherView: View {
                         .padding(.vertical, 3)
                         .background(RoundedRectangle(cornerRadius: 4).fill(Color(NSColor.separatorColor).opacity(0.3)))
                 }
-                .buttonStyle(.accessibleIcon(cornerRadius: 5, isFocused: focusedField == .closeButton))
+                .buttonStyle(.interactiveSubtle(cornerRadius: 5, isFocused: focusedField == .closeButton))
                 .focused($focusedField, equals: .closeButton)
                 .accessibilityLabel("Close Quick Launcher")
             }
@@ -168,10 +168,16 @@ private struct QuickLauncherView: View {
                                     selectedIndex = idx
                                     appState.runMacroFromLauncher(item.macro)
                                 } label: {
-                                    launcherRow(item: item, isSelected: isSelected, isFocused: isFocused)
-                                        .contentShape(Rectangle())
+                                    launcherRow(item: item, isSelected: isSelected)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(
+                                    InteractiveRowButtonStyle(
+                                        isSelected: isSelected,
+                                        cornerRadius: 9,
+                                        prominence: .filled,
+                                        isFocused: isFocused
+                                    )
+                                )
                                 .focused($focusedField, equals: .row(item.id))
                                 .id(item.id)
                                 .accessibilityElement(children: .combine)
@@ -332,7 +338,7 @@ private struct QuickLauncherView: View {
         )
     }
 
-    private func launcherRow(item: QuickLauncherResult, isSelected: Bool, isFocused: Bool) -> some View {
+    private func launcherRow(item: QuickLauncherResult, isSelected: Bool) -> some View {
         HStack(spacing: metrics.sectionSpacing) {
             ZStack {
                 if case .app(let bundleID, _) = item.macro.keyboardShortcutScope {
@@ -386,17 +392,6 @@ private struct QuickLauncherView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 9)
-                .fill(isSelected ? KeylooTheme.accentFill : Color.clear)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 9)
-                .strokeBorder(
-                    isFocused ? (isSelected ? Color.white : Color.keylooAccent) : Color.clear,
-                    lineWidth: 2
-                )
-        )
     }
 
     @ViewBuilder

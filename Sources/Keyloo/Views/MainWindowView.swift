@@ -302,10 +302,9 @@ private struct ToastOverlayView: View {
                         Button(actionTitle) {
                             action()
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.interactiveSubtle(cornerRadius: 5, focusRingColor: KeylooTheme.onAccentText))
                         .font(KeylooTypography.calloutSemibold)
                         .foregroundColor(Color(red: 0.678, green: 0.776, blue: 1.0))
-                        .contentShape(Rectangle())
                         .accessibilityLabel(actionTitle)
                     }
                 }

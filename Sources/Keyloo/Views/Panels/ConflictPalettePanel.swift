@@ -114,7 +114,7 @@ private struct ConflictPaletteView: View {
                                 .fill(Color(NSColor.separatorColor).opacity(0.3))
                         )
                 }
-                .buttonStyle(.accessibleIcon(cornerRadius: 5))
+                .buttonStyle(.interactiveSubtle(cornerRadius: 5))
                 .accessibilityLabel("Dismiss Conflict Palette")
             }
             .padding(.horizontal, 16)
@@ -132,9 +132,8 @@ private struct ConflictPaletteView: View {
                                 appState.runMacroFromConflictPalette(entry.macro)
                             } label: {
                                 paletteRow(entry: entry, isSelected: isSelected)
-                                    .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(.interactiveRow(isSelected: isSelected, cornerRadius: 9, prominence: .filled))
                             .id(entry.id)
                             .accessibilityElement(children: .combine)
                             .accessibilityLabel(accessibilityRowLabel(for: entry, index: idx))
@@ -233,10 +232,6 @@ private struct ConflictPaletteView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(isSelected ? KeylooTheme.accentFill : Color.clear)
-        )
     }
 
     private func highlightedNameText(for entry: ConflictPaletteEntry, isSelected: Bool) -> Text {

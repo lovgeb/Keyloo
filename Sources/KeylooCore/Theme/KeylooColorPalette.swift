@@ -284,4 +284,40 @@ public enum KeylooColorPalette {
         lightHighContrast: SRGBColor(hex: 0x0F387D),
         darkHighContrast: SRGBColor(hex: 0x9CC9FF)
     )
+
+    // MARK: - Interactive Hover and Pressed Tokens
+
+    /// Subtle neutral hover overlay for interactive controls (pills, icons, rows, chips).
+    public static let interactiveHoverFill = DynamicSRGBColor(
+        light: SRGBColor(hex: 0x000000, alpha: 0.06),
+        dark: SRGBColor(hex: 0xFFFFFF, alpha: 0.09),
+        lightHighContrast: SRGBColor(hex: 0x000000, alpha: 0.10),
+        darkHighContrast: SRGBColor(hex: 0xFFFFFF, alpha: 0.15)
+    )
+
+    /// Subtle neutral pressed overlay for interactive controls.
+    public static let interactivePressedFill = DynamicSRGBColor(
+        light: SRGBColor(hex: 0x000000, alpha: 0.12),
+        dark: SRGBColor(hex: 0xFFFFFF, alpha: 0.16),
+        lightHighContrast: SRGBColor(hex: 0x000000, alpha: 0.18),
+        darkHighContrast: SRGBColor(hex: 0xFFFFFF, alpha: 0.22)
+    )
+
+    /// Subtle accent hover fill for accent-tinted pills and selected popover rows.
+    /// Preserves WCAG 2.2 AA contrast with `accentText` across Light, Dark, and High Contrast modes.
+    public static let accentHoverFill = DynamicSRGBColor(
+        light: SRGBColor(hex: 0x1D5EC9, alpha: 0.18),
+        dark: SRGBColor(hex: 0x1D5EC9, alpha: 0.26),
+        lightHighContrast: SRGBColor(hex: 0x12408F, alpha: 0.18),
+        darkHighContrast: SRGBColor(hex: 0x1D5EC9, alpha: 0.30)
+    )
+
+    /// Subtle accent pressed fill for accent-tinted pills and selected popover rows.
+    /// Preserves WCAG 2.2 AA contrast with `accentText` across Light, Dark, and High Contrast modes.
+    public static let accentPressedFill = DynamicSRGBColor(
+        light: SRGBColor(hex: 0x1D5EC9, alpha: 0.25),
+        dark: SRGBColor(hex: 0x1D5EC9, alpha: 0.36),
+        lightHighContrast: SRGBColor(hex: 0x12408F, alpha: 0.24),
+        darkHighContrast: SRGBColor(hex: 0x1D5EC9, alpha: 0.40)
+    )
 }

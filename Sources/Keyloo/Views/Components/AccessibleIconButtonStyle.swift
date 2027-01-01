@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Draws a high-contrast accent focus ring when a control has keyboard focus.
-/// Respects system accent color and macOS Increase Contrast preferences in Light and Dark modes.
+/// Respects `KeylooTheme` dynamic colors and macOS Increase Contrast preferences in Light and Dark modes.
 public struct AccessibleFocusRingModifier: ViewModifier {
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
@@ -9,17 +9,20 @@ public struct AccessibleFocusRingModifier: ViewModifier {
     private let cornerRadius: CGFloat
     private let lineWidth: CGFloat
     private let padding: CGFloat
+    private let color: Color
 
     public init(
         isFocused: Bool,
         cornerRadius: CGFloat = 6,
         lineWidth: CGFloat = 2,
-        padding: CGFloat = 0
+        padding: CGFloat = 0,
+        color: Color = KeylooTheme.focusRing
     ) {
         self.isFocused = isFocused
         self.cornerRadius = cornerRadius
         self.lineWidth = lineWidth
         self.padding = padding
+        self.color = color
     }
 
     public func body(content: Content) -> some View {
@@ -31,7 +34,7 @@ public struct AccessibleFocusRingModifier: ViewModifier {
         content
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(Color.accentColor, lineWidth: effectiveLineWidth)
+                    .strokeBorder(color, lineWidth: effectiveLineWidth)
                     .padding(-padding)
                     .opacity(isFocused ? 1 : 0)
                     .allowsHitTesting(false)
@@ -44,22 +47,25 @@ extension View {
         isFocused: Bool,
         cornerRadius: CGFloat = 6,
         lineWidth: CGFloat = 2,
-        padding: CGFloat = 0
+        padding: CGFloat = 0,
+        color: Color = KeylooTheme.focusRing
     ) -> some View {
         modifier(
             AccessibleFocusRingModifier(
                 isFocused: isFocused,
                 cornerRadius: cornerRadius,
                 lineWidth: lineWidth,
-                padding: padding
+                padding: padding,
+                color: color
             )
         )
     }
 }
 
-/// Shared accessible button style replacing `.buttonStyle(.plain)` on compact icon,
+/// Shared accessible button style replacing plain styling on compact icon,
 /// chip, and custom row buttons. Enforces at least a 24×24 pt pointer hit target
-/// (WCAG 2.2 SC 2.5.8) and draws a visible 2 pt accent focus ring (WCAG 2.2 SC 2.4.7).
+/// (WCAG 2.2 SC 2.5.8), tracks pointer hover and pressed states, and draws a
+/// visible 2 pt high-contrast focus ring (WCAG 2.2 SC 2.4.7).
 public struct AccessibleIconButtonStyle: ButtonStyle {
     private let cornerRadius: CGFloat
     private let minWidth: CGFloat
@@ -82,40 +88,14 @@ public struct AccessibleIconButtonStyle: ButtonStyle {
     }
 
     public func makeBody(configuration: Configuration) -> some View {
-        AccessibleIconButtonBody(
-            configuration: configuration,
+        let style = InteractiveIconButtonStyle(
             cornerRadius: cornerRadius,
             minWidth: minWidth,
             minHeight: minHeight,
             ringPadding: ringPadding,
-            isFocusedOverride: isFocusedOverride
+            isFocused: isFocusedOverride
         )
-    }
-}
-
-private struct AccessibleIconButtonBody: View {
-    @Environment(\.isFocused) private var environmentIsFocused
-
-    let configuration: ButtonStyle.Configuration
-    let cornerRadius: CGFloat
-    let minWidth: CGFloat
-    let minHeight: CGFloat
-    let ringPadding: CGFloat
-    let isFocusedOverride: Bool?
-
-    var body: some View {
-        let isFocused = (isFocusedOverride ?? false) || environmentIsFocused
-
-        configuration.label
-            .frame(minWidth: minWidth, minHeight: minHeight)
-            .contentShape(Rectangle())
-            .opacity(configuration.isPressed ? 0.72 : 1.0)
-            .accessibleFocusRing(
-                isFocused: isFocused,
-                cornerRadius: cornerRadius,
-                lineWidth: 2,
-                padding: ringPadding
-            )
+        return style.makeBody(configuration: configuration)
     }
 }
 

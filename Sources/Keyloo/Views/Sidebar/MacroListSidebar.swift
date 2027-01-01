@@ -40,7 +40,7 @@ public struct MacroListSidebar: View {
                     ) {
                         searchStore.searchQuery = ""
                     }
-                    .buttonStyle(.accessibleIcon(cornerRadius: 6))
+                    .buttonStyle(.interactiveIcon(cornerRadius: 6))
                 }
             }
             .frame(minHeight: 24)

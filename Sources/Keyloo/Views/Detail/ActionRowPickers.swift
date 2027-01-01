@@ -43,7 +43,7 @@ struct ActivateAppPickerView: View {
             .background(RoundedRectangle(cornerRadius: 7).fill(Color(NSColor.controlBackgroundColor)))
             .keylooInputBorder(cornerRadius: 7)
         }
-        .buttonStyle(.accessibleIcon(cornerRadius: 7))
+        .buttonStyle(.interactivePill(cornerRadius: 7))
         .accessibilityLabel("Application to activate")
         .accessibilityValue(app.name)
         .popover(isPresented: $showAppPicker, arrowEdge: .bottom) {
