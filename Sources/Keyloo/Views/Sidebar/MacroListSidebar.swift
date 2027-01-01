@@ -8,12 +8,14 @@ public struct MacroListSidebar: View {
     @ObservedObject private var libraryStore: MacroLibraryStore
     @ObservedObject private var selectionStore: MacroSelectionStore
     @ObservedObject private var searchStore: MacroSearchStore
+    @ObservedObject private var preferencesStore: PreferencesStore
 
     public init(appState: AppState) {
         self.appState = appState
         self._libraryStore = ObservedObject(wrappedValue: appState.libraryStore)
         self._selectionStore = ObservedObject(wrappedValue: appState.selectionStore)
         self._searchStore = ObservedObject(wrappedValue: appState.searchStore)
+        self._preferencesStore = ObservedObject(wrappedValue: appState.preferencesStore)
     }
 
     public var body: some View {
@@ -54,8 +56,13 @@ public struct MacroListSidebar: View {
                 ForEach(filteredMacros) { macro in
                     let canMoveUp = appState.canMoveMacro(id: macro.id, offset: -1)
                     let canMoveDown = appState.canMoveMacro(id: macro.id, offset: 1)
+                    let conflicts = macro.keyboardShortcut != nil ? appState.hotkeyConflicts(for: macro) : []
 
-                    MacroSidebarRow(macro: macro, isSelected: selectionStore.selectedMacroID == macro.id)
+                    MacroSidebarRow(
+                        macro: macro,
+                        isSelected: selectionStore.selectedMacroID == macro.id,
+                        conflicts: conflicts
+                    )
                         .tag(macro.id)
                         .accessibilityAction(named: Text("Move Up")) {
                             if canMoveUp {
@@ -171,9 +178,87 @@ private struct SidebarRecordButton: View {
 }
 
 private struct MacroSidebarRow: View {
+    private enum ConflictBadgeKind {
+        case globalActionCollision
+        case sharedPaletteTie
+        case missingModifier
+
+        var iconName: String {
+            switch self {
+            case .globalActionCollision:
+                return "exclamationmark.triangle.fill"
+            case .sharedPaletteTie:
+                return "square.stack.fill"
+            case .missingModifier:
+                return "info.circle.fill"
+            }
+        }
+
+        func iconColor(isSelected: Bool) -> Color {
+            if isSelected {
+                return .white
+            }
+            switch self {
+            case .globalActionCollision:
+                return Color.keylooRecordIcon
+            case .sharedPaletteTie, .missingModifier:
+                return Color.keylooStatusWarning
+            }
+        }
+
+        func borderColor(isSelected: Bool) -> Color {
+            if isSelected {
+                return Color.white.opacity(0.45)
+            }
+            switch self {
+            case .globalActionCollision:
+                return Color.keylooRecordIcon.opacity(0.75)
+            case .sharedPaletteTie, .missingModifier:
+                return Color.keylooStatusWarning.opacity(0.75)
+            }
+        }
+
+        var accessibilitySummary: String {
+            switch self {
+            case .globalActionCollision:
+                return "global hotkey collision"
+            case .sharedPaletteTie:
+                return "shared hotkey opens Conflict Palette"
+            case .missingModifier:
+                return "missing modifier warning"
+            }
+        }
+    }
+
     let macro: Macro
     let isSelected: Bool
+    let conflicts: [HotkeyConflict]
     private var metrics = KeylooScaledMetrics()
+
+    private var conflictBadgeKind: ConflictBadgeKind? {
+        guard !conflicts.isEmpty else { return nil }
+        if conflicts.contains(where: {
+            if case .reservedGlobalAction = $0 { return true }
+            return false
+        }) {
+            return .globalActionCollision
+        }
+        if conflicts.contains(where: {
+            if case .duplicateMacro = $0 { return true }
+            return false
+        }) {
+            return .sharedPaletteTie
+        }
+        return .missingModifier
+    }
+
+    private var conflictTooltip: String {
+        var lines = conflicts.map(\.message)
+        if conflictBadgeKind == .sharedPaletteTie {
+            lines.append("Pressing this hotkey opens the Conflict Palette.")
+        }
+        return lines.joined(separator: "\n")
+    }
 
     private var iconBundleID: String? {
         if case .app(let bundleID, _) = macro.keyboardShortcutScope {
@@ -225,20 +310,38 @@ private struct MacroSidebarRow: View {
             Spacer(minLength: 4)
 
             if let shortcut = macro.keyboardShortcut {
-                Text(shortcut.displayString)
-                    .font(KeylooTypography.captionRoundedSemibold)
-                    .foregroundColor(isSelected ? .white : .secondary)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(
-                        RoundedRectangle(cornerRadius: 5)
-                            .fill(isSelected ? Color.white.opacity(0.22) : Color(NSColor.textBackgroundColor))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 5)
-                            .stroke(
-                                isSelected ? Color.white.opacity(0.28) : Color(NSColor.separatorColor), lineWidth: 0.6)
-                    )
+                let badgeKind = conflictBadgeKind
+                HStack(spacing: 4) {
+                    if let badgeKind {
+                        Image(systemName: badgeKind.iconName)
+                            .font(KeylooTypography.caption2Semibold)
+                            .foregroundColor(badgeKind.iconColor(isSelected: isSelected))
+                            .accessibilityHidden(true)
+                    }
+                    Text(shortcut.displayString)
+                        .font(KeylooTypography.captionRoundedSemibold)
+                        .foregroundColor(isSelected ? .white : .secondary)
+                }
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background(
+                    RoundedRectangle(cornerRadius: 5)
+                        .fill(isSelected ? Color.white.opacity(0.22) : Color(NSColor.textBackgroundColor))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 5)
+                        .stroke(
+                            badgeKind?.borderColor(isSelected: isSelected)
+                                ?? (isSelected ? Color.white.opacity(0.28) : Color(NSColor.separatorColor)),
+                            lineWidth: badgeKind != nil ? 1.0 : 0.6
+                        )
+                )
+                .help(badgeKind != nil ? conflictTooltip : shortcut.displayString)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(
+                    badgeKind.map { "Shortcut \(shortcut.displayString), \($0.accessibilitySummary)" }
+                        ?? "Shortcut \(shortcut.displayString)"
+                )
             }
         }
         .padding(.vertical, 3)

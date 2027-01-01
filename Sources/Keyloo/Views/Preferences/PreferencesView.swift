@@ -6,11 +6,13 @@ import SwiftUI
 public struct PreferencesView: View {
     private let appState: AppState
     @ObservedObject private var preferencesStore: PreferencesStore
+    @ObservedObject private var libraryStore: MacroLibraryStore
     private var metrics = KeylooScaledMetrics()
 
     public init(appState: AppState) {
         self.appState = appState
         self._preferencesStore = ObservedObject(wrappedValue: appState.preferencesStore)
+        self._libraryStore = ObservedObject(wrappedValue: appState.libraryStore)
     }
 
     public var body: some View {
@@ -181,52 +183,99 @@ public struct PreferencesView: View {
     }
 
     private var hotkeysTab: some View {
-        Form {
+        let allGlobalActions = preferencesStore.globalActionDefinitions
+        let macros = libraryStore.macros
+
+        return Form {
             hotkeyRow(
                 "Quick Launcher",
+                actionName: "Quick Launcher",
                 keystroke: Binding(
                     get: { preferencesStore.preferences.quickLauncherHotkey },
                     set: { if let k = $0 { preferencesStore.preferences.quickLauncherHotkey = k } }
-                ))
+                ),
+                currentKeystroke: preferencesStore.preferences.quickLauncherHotkey,
+                macros: macros,
+                globalActions: allGlobalActions
+            )
             hotkeyRow(
                 "Quick Record / Stop",
+                actionName: "Quick Record",
                 keystroke: Binding(
                     get: { preferencesStore.preferences.quickRecordHotkey },
                     set: { if let k = $0 { preferencesStore.preferences.quickRecordHotkey = k } }
-                ))
+                ),
+                currentKeystroke: preferencesStore.preferences.quickRecordHotkey,
+                macros: macros,
+                globalActions: allGlobalActions
+            )
             hotkeyRow(
                 "Run Last Recorded Macro",
+                actionName: "Run Last Recorded",
                 keystroke: Binding(
                     get: { preferencesStore.preferences.runLastRecordedHotkey },
                     set: { if let k = $0 { preferencesStore.preferences.runLastRecordedHotkey = k } }
-                ))
+                ),
+                currentKeystroke: preferencesStore.preferences.runLastRecordedHotkey,
+                macros: macros,
+                globalActions: allGlobalActions
+            )
             hotkeyRow(
                 "Repeat Last Recorded Macro",
+                actionName: "Repeat Last Recorded",
                 keystroke: Binding(
                     get: { preferencesStore.preferences.repeatLastRecordedHotkey },
                     set: { if let k = $0 { preferencesStore.preferences.repeatLastRecordedHotkey = k } }
-                ))
+                ),
+                currentKeystroke: preferencesStore.preferences.repeatLastRecordedHotkey,
+                macros: macros,
+                globalActions: allGlobalActions
+            )
             hotkeyRow(
                 "Continue Cyborg Wait",
+                actionName: "Continue Cyborg Wait",
                 keystroke: Binding(
                     get: { preferencesStore.preferences.cyborgContinueHotkey },
                     set: { if let k = $0 { preferencesStore.preferences.cyborgContinueHotkey = k } }
-                ))
-
-            let cyborgConflicts = HotkeyValidator.validate(
-                preferencesStore.preferences.cyborgContinueHotkey,
-                scope: .global,
-                forMacroID: nil,
-                against: appState.macros,
-                globalActions: preferencesStore.globalActionDefinitions.filter { $0.name != "Continue Cyborg Wait" }
+                ),
+                currentKeystroke: preferencesStore.preferences.cyborgContinueHotkey,
+                macros: macros,
+                globalActions: allGlobalActions
             )
-            if !cyborgConflicts.isEmpty {
+        }
+        .formStyle(.grouped)
+    }
+
+    private func hotkeyRow(
+        _ label: String,
+        actionName: String,
+        keystroke: Binding<Keystroke?>,
+        currentKeystroke: Keystroke,
+        macros: [Macro],
+        globalActions: [(name: String, keystroke: Keystroke)]
+    ) -> some View {
+        let conflicts = HotkeyValidator.validateGlobalAction(
+            currentKeystroke,
+            actionName: actionName,
+            against: macros,
+            globalActions: globalActions
+        )
+
+        return VStack(alignment: .leading, spacing: 6) {
+            LabeledContent(label) {
+                HotkeyRecorderView(keystroke: keystroke) { isRec in
+                    appState.isRecordingHotkey = isRec
+                }
+            }
+
+            if !conflicts.isEmpty {
                 VStack(alignment: .leading, spacing: 3) {
-                    ForEach(Array(cyborgConflicts.enumerated()), id: \.offset) { _, conflict in
-                        HStack(spacing: 5) {
+                    ForEach(Array(conflicts.enumerated()), id: \.offset) { _, conflict in
+                        HStack(alignment: .top, spacing: 5) {
                             Image(systemName: conflict.isSevere ? "exclamationmark.triangle.fill" : "info.circle.fill")
                                 .font(KeylooTypography.smallIcon)
                                 .foregroundColor(conflict.isSevere ? Color.keylooRecordIcon : Color.keylooStatusWarning)
+                                .accessibilityHidden(true)
                             Text(conflict.message)
                                 .font(KeylooTypography.footnoteMedium)
                                 .foregroundColor(conflict.isSevere ? KeylooTheme.recordText : KeylooTheme.warningText)
@@ -234,15 +283,6 @@ public struct PreferencesView: View {
                         }
                     }
                 }
-            }
-        }
-        .formStyle(.grouped)
-    }
-
-    private func hotkeyRow(_ label: String, keystroke: Binding<Keystroke?>) -> some View {
-        LabeledContent(label) {
-            HotkeyRecorderView(keystroke: keystroke) { isRec in
-                appState.isRecordingHotkey = isRec
             }
         }
     }
