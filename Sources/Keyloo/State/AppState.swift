@@ -580,21 +580,19 @@ public final class AppState {
         showToast("Reset macro library to starter defaults")
     }
 
-    private func mutateMacros(recordUndo: Bool = true, _ block: (inout [Macro]) -> Void) {
+    private func mutateMacros(_ block: (inout [Macro]) -> Void) {
         let previous = macros
         var next = macros
         block(&next)
         if next != previous {
-            if recordUndo {
-                undoRedo.record(previousState: previous, newState: next)
-            }
+            undoRedo.record(previousState: previous, newState: next)
             macros = next
             persistMacros()
         }
     }
 
-    private func mutateMacro(id macroID: UUID, recordUndo: Bool = true, _ block: (inout Macro) -> Void) {
-        mutateMacros(recordUndo: recordUndo) { list in
+    private func mutateMacro(id macroID: UUID, _ block: (inout Macro) -> Void) {
+        mutateMacros { list in
             guard let idx = list.firstIndex(where: { $0.id == macroID }) else { return }
             block(&list[idx])
         }
@@ -603,10 +601,9 @@ public final class AppState {
     private func mutateAction(
         id actionID: UUID,
         in macroID: UUID,
-        recordUndo: Bool = true,
         _ block: (inout [MacroAction], Int) -> Void
     ) {
-        mutateMacro(id: macroID, recordUndo: recordUndo) { macro in
+        mutateMacro(id: macroID) { macro in
             guard let idx = macro.actions.firstIndex(where: { $0.id == actionID }) else { return }
             block(&macro.actions, idx)
         }
