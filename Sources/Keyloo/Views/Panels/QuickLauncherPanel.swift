@@ -110,14 +110,14 @@ private struct QuickLauncherView: View {
                 Button {
                     appState.hideQuickLauncher(restorePreviousApp: true)
                 } label: {
-                    Text("ESC")
-                        .font(KeylooTypography.captionRoundedSemibold)
-                        .foregroundColor(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(RoundedRectangle(cornerRadius: 4).fill(Color(NSColor.separatorColor).opacity(0.3)))
+                    KeycapBadge("ESC", size: .compact)
                 }
-                .buttonStyle(.accessibleIcon(cornerRadius: 5, isFocused: focusedField == .closeButton))
+                .buttonStyle(
+                    .accessibleIcon(
+                        cornerRadius: KeylooTheme.CornerRadius.pill,
+                        isFocused: focusedField == .closeButton
+                    )
+                )
                 .focused($focusedField, equals: .closeButton)
                 .accessibilityLabel("Close Quick Launcher")
             }
@@ -237,14 +237,7 @@ private struct QuickLauncherView: View {
             idealHeight: KeylooLayoutBounds.quickLauncherIdealSize.height,
             maxHeight: KeylooLayoutBounds.quickLauncherMaxSize.height
         )
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(.ultraThickMaterial)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(Color.white.opacity(0.25), lineWidth: 0.8)
-        )
+        .keylooFloatingPanelSurface()
         .onAppear {
             resetLauncherSession()
         }
@@ -338,7 +331,7 @@ private struct QuickLauncherView: View {
                 if case .app(let bundleID, _) = item.macro.keyboardShortcutScope {
                     AppIconView(bundleID: bundleID, size: metrics.appIconRow)
                 } else {
-                    RoundedRectangle(cornerRadius: 6)
+                    RoundedRectangle(cornerRadius: KeylooTheme.CornerRadius.control, style: .continuous)
                         .fill(isSelected ? KeylooTheme.selectedRowPillFill : KeylooTheme.accentSubtleFill)
                         .frame(width: metrics.appIconRow, height: metrics.appIconRow)
                         .overlay(
@@ -374,24 +367,21 @@ private struct QuickLauncherView: View {
             Spacer()
 
             if let sc = item.macro.keyboardShortcut {
-                Text(sc.displayString)
-                    .font(KeylooTypography.footnoteRoundedSemibold)
-                    .foregroundColor(isSelected ? KeylooTheme.onAccentText : .secondary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(
-                        RoundedRectangle(cornerRadius: 5).fill(
-                            isSelected ? KeylooTheme.selectedRowPillFill : Color(NSColor.controlBackgroundColor)))
+                KeycapBadge(
+                    sc.displayString,
+                    size: .regular,
+                    style: isSelected ? .onAccent : .standard
+                )
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(
-            RoundedRectangle(cornerRadius: 9)
+            RoundedRectangle(cornerRadius: KeylooTheme.CornerRadius.control, style: .continuous)
                 .fill(isSelected ? KeylooTheme.accentFill : Color.clear)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 9)
+            RoundedRectangle(cornerRadius: KeylooTheme.CornerRadius.control, style: .continuous)
                 .strokeBorder(
                     isFocused ? (isSelected ? Color.white : Color.keylooAccent) : Color.clear,
                     lineWidth: 2

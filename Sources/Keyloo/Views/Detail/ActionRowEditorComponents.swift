@@ -104,11 +104,11 @@ public struct ClickStrategySelector: View {
                         .padding(.horizontal, 9)
                         .padding(.vertical, 3)
                         .background(
-                            RoundedRectangle(cornerRadius: 5)
+                            RoundedRectangle(cornerRadius: KeylooTheme.CornerRadius.pill, style: .continuous)
                                 .fill(isSelected ? KeylooTheme.accentSubtleFill : Color.clear)
                         )
                 }
-                .buttonStyle(.accessibleIcon(cornerRadius: 5))
+                .buttonStyle(.accessibleIcon(cornerRadius: KeylooTheme.CornerRadius.pill))
                 .disabled(!isEnabled)
                 .accessibilityLabel("Click strategy: \(strategy.displayName)")
                 .accessibilityValue(isSelected ? "Selected" : (isEnabled ? "Not selected" : "Unavailable"))
@@ -121,11 +121,7 @@ public struct ClickStrategySelector: View {
             }
         }
         .padding(2)
-        .background(
-            RoundedRectangle(cornerRadius: 7)
-                .fill(Color(NSColor.controlBackgroundColor))
-        )
-        .keylooInputBorder(cornerRadius: 7)
+        .keylooInputSurface()
     }
 }
 

@@ -187,46 +187,48 @@ public struct PreferencesView: View {
         let macros = libraryStore.macros
 
         return Form {
-            hotkeyRow(
-                "Quick Launcher",
-                actionName: "Quick Launcher",
-                keystroke: $preferencesStore.preferences.quickLauncherHotkey,
-                currentKeystroke: preferencesStore.preferences.quickLauncherHotkey,
-                macros: macros,
-                globalActions: allGlobalActions
-            )
-            hotkeyRow(
-                "Quick Record / Stop",
-                actionName: "Quick Record",
-                keystroke: $preferencesStore.preferences.quickRecordHotkey,
-                currentKeystroke: preferencesStore.preferences.quickRecordHotkey,
-                macros: macros,
-                globalActions: allGlobalActions
-            )
-            hotkeyRow(
-                "Run Last Recorded Macro",
-                actionName: "Run Last Recorded",
-                keystroke: $preferencesStore.preferences.runLastRecordedHotkey,
-                currentKeystroke: preferencesStore.preferences.runLastRecordedHotkey,
-                macros: macros,
-                globalActions: allGlobalActions
-            )
-            hotkeyRow(
-                "Repeat Last Recorded Macro",
-                actionName: "Repeat Last Recorded",
-                keystroke: $preferencesStore.preferences.repeatLastRecordedHotkey,
-                currentKeystroke: preferencesStore.preferences.repeatLastRecordedHotkey,
-                macros: macros,
-                globalActions: allGlobalActions
-            )
-            requiredHotkeyRow(
-                "Continue Cyborg Wait",
-                actionName: "Continue Cyborg Wait",
-                keystroke: $preferencesStore.preferences.cyborgContinueHotkey,
-                currentKeystroke: preferencesStore.preferences.cyborgContinueHotkey,
-                macros: macros,
-                globalActions: allGlobalActions
-            )
+            Section("Global Hotkeys") {
+                hotkeyRow(
+                    "Quick Launcher",
+                    actionName: "Quick Launcher",
+                    keystroke: $preferencesStore.preferences.quickLauncherHotkey,
+                    currentKeystroke: preferencesStore.preferences.quickLauncherHotkey,
+                    macros: macros,
+                    globalActions: allGlobalActions
+                )
+                hotkeyRow(
+                    "Quick Record / Stop",
+                    actionName: "Quick Record",
+                    keystroke: $preferencesStore.preferences.quickRecordHotkey,
+                    currentKeystroke: preferencesStore.preferences.quickRecordHotkey,
+                    macros: macros,
+                    globalActions: allGlobalActions
+                )
+                hotkeyRow(
+                    "Run Last Recorded Macro",
+                    actionName: "Run Last Recorded",
+                    keystroke: $preferencesStore.preferences.runLastRecordedHotkey,
+                    currentKeystroke: preferencesStore.preferences.runLastRecordedHotkey,
+                    macros: macros,
+                    globalActions: allGlobalActions
+                )
+                hotkeyRow(
+                    "Repeat Last Recorded Macro",
+                    actionName: "Repeat Last Recorded",
+                    keystroke: $preferencesStore.preferences.repeatLastRecordedHotkey,
+                    currentKeystroke: preferencesStore.preferences.repeatLastRecordedHotkey,
+                    macros: macros,
+                    globalActions: allGlobalActions
+                )
+                requiredHotkeyRow(
+                    "Continue Cyborg Wait",
+                    actionName: "Continue Cyborg Wait",
+                    keystroke: $preferencesStore.preferences.cyborgContinueHotkey,
+                    currentKeystroke: preferencesStore.preferences.cyborgContinueHotkey,
+                    macros: macros,
+                    globalActions: allGlobalActions
+                )
+            }
         }
         .formStyle(.grouped)
     }
@@ -364,9 +366,9 @@ private struct PermissionsTabView: View {
     @ObservedObject var permissions: PermissionsManager
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                permissionCard(
+        Form {
+            Section("Accessibility") {
+                permissionRow(
                     title: "Accessibility",
                     description:
                         "Required to record keystrokes/clicks, detect global hotkeys, and inspect UI elements.",
@@ -377,8 +379,10 @@ private struct PermissionsTabView: View {
                     onPrimary: { permissions.requestAccessibilityPrompt() },
                     onSecondary: { permissions.openAccessibilitySettings() }
                 )
+            }
 
-                permissionCard(
+            Section("Automation (AppleEvents)") {
+                permissionRow(
                     title: "Automation (AppleEvents)",
                     description:
                         "Needed when running AppleScript steps or matching website scopes "
@@ -391,8 +395,8 @@ private struct PermissionsTabView: View {
                     onSecondary: nil
                 )
             }
-            .padding(8)
         }
+        .formStyle(.grouped)
         .onAppear {
             permissions.refreshAutomationStatus()
         }
@@ -411,7 +415,7 @@ private struct PermissionsTabView: View {
         }
     }
 
-    private func permissionCard(
+    private func permissionRow(
         title: String,
         description: String,
         status: PermissionCardStatus,
@@ -425,8 +429,9 @@ private struct PermissionsTabView: View {
             Image(systemName: status.iconName)
                 .font(KeylooTypography.cardIcon)
                 .foregroundColor(status.iconColor)
+                .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 6) {
                 ViewThatFits(in: .horizontal) {
                     HStack {
                         SectionHeading(
@@ -468,13 +473,11 @@ private struct PermissionsTabView: View {
                         }
                     }
                 }
-                .padding(.top, 4)
+                .padding(.top, 2)
             }
             Spacer(minLength: 0)
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color(NSColor.controlBackgroundColor)))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(NSColor.separatorColor), lineWidth: 0.6))
+        .padding(.vertical, 2)
     }
 }
 
@@ -484,14 +487,9 @@ private struct BackupTabView: View {
     @ObservedObject var libraryStore: MacroLibraryStore
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+        Form {
+            Section("Macro Library Backup") {
                 VStack(alignment: .leading, spacing: 6) {
-                    SectionHeading(
-                        "Macro Library Backup",
-                        font: KeylooTypography.sectionHeader,
-                        level: .h1
-                    )
                     Text("Your macros are stored locally at:")
                         .font(KeylooTypography.caption)
                         .foregroundColor(.secondary)
@@ -501,45 +499,41 @@ private struct BackupTabView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(8)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(Color(NSColor.controlBackgroundColor)))
+                        .keylooInputSurface()
                 }
+                .padding(.vertical, 2)
+            }
 
+            Section("Import / Export") {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 12) {
-                        Button {
-                            appState.exportMacros(libraryStore.macros, suggestedName: "Keyloo-Macros")
-                        } label: {
-                            Label("Export All Macros…", systemImage: "square.and.arrow.up")
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(libraryStore.macros.isEmpty)
-
-                        Button {
-                            appState.promptImportBundle()
-                        } label: {
-                            Label("Import .keyloo / .keysmith…", systemImage: "square.and.arrow.down")
-                        }
-                        .buttonStyle(.bordered)
+                        backupButtons
                     }
                     VStack(alignment: .leading, spacing: 8) {
-                        Button {
-                            appState.exportMacros(libraryStore.macros, suggestedName: "Keyloo-Macros")
-                        } label: {
-                            Label("Export All Macros…", systemImage: "square.and.arrow.up")
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(libraryStore.macros.isEmpty)
-
-                        Button {
-                            appState.promptImportBundle()
-                        } label: {
-                            Label("Import .keyloo / .keysmith…", systemImage: "square.and.arrow.down")
-                        }
-                        .buttonStyle(.bordered)
+                        backupButtons
                     }
                 }
+                .padding(.vertical, 2)
             }
-            .padding(12)
         }
+        .formStyle(.grouped)
+    }
+
+    @ViewBuilder
+    private var backupButtons: some View {
+        Button {
+            appState.exportMacros(libraryStore.macros, suggestedName: "Keyloo-Macros")
+        } label: {
+            Label("Export All Macros…", systemImage: "square.and.arrow.up")
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(libraryStore.macros.isEmpty)
+
+        Button {
+            appState.promptImportBundle()
+        } label: {
+            Label("Import .keyloo / .keysmith…", systemImage: "square.and.arrow.down")
+        }
+        .buttonStyle(.bordered)
     }
 }

@@ -205,10 +205,9 @@ public struct MacroDetailView: View {
                         }
                         .padding(.horizontal, 9)
                         .padding(.vertical, 5)
-                        .background(RoundedRectangle(cornerRadius: 7).fill(Color(NSColor.controlBackgroundColor)))
-                        .keylooInputBorder(cornerRadius: 7)
+                        .keylooInputSurface()
                     }
-                    .buttonStyle(.accessibleIcon(cornerRadius: 7))
+                    .buttonStyle(.accessibleIcon(cornerRadius: KeylooTheme.CornerRadius.control))
                     .accessibilityLabel("Hotkey scope")
                     .accessibilityValue(macro.keyboardShortcutScope.displayName)
                     .popover(isPresented: $showScopePicker, arrowEdge: .bottom) {
@@ -550,7 +549,7 @@ public struct MacroDetailView: View {
             .foregroundColor(.secondary)
             .padding(.horizontal, 6)
         }
-        .buttonStyle(.accessibleIcon(cornerRadius: 6))
+        .buttonStyle(.accessibleIcon(cornerRadius: KeylooTheme.CornerRadius.control))
         .popover(isPresented: $showRunHistory, arrowEdge: .bottom) {
             runHistoryPopover(logs: logs, macro: macro)
         }
@@ -669,7 +668,10 @@ public struct MacroDetailView: View {
                             }
                         }
                         .padding(6)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(Color(NSColor.controlBackgroundColor)))
+                        .background(
+                            RoundedRectangle(cornerRadius: KeylooTheme.CornerRadius.control, style: .continuous)
+                                .fill(Color(NSColor.controlBackgroundColor))
+                        )
                     }
                 }
             }

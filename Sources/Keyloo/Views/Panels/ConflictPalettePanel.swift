@@ -84,19 +84,7 @@ private struct ConflictPaletteView: View {
                 )
 
                 if let keystroke = store.triggeredKeystroke {
-                    Text(keystroke.displayString)
-                        .font(KeylooTypography.captionRoundedSemibold)
-                        .foregroundColor(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(
-                            RoundedRectangle(cornerRadius: 5)
-                                .fill(Color(NSColor.controlBackgroundColor))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 5)
-                                .stroke(Color(NSColor.separatorColor), lineWidth: 0.6)
-                        )
+                    KeycapBadge(keystroke.displayString, size: .compact)
                 }
 
                 Spacer(minLength: 8)
@@ -104,17 +92,9 @@ private struct ConflictPaletteView: View {
                 Button {
                     appState.hideConflictPalette(restorePreviousApp: true)
                 } label: {
-                    Text("ESC")
-                        .font(KeylooTypography.captionRoundedSemibold)
-                        .foregroundColor(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(
-                            RoundedRectangle(cornerRadius: 4)
-                                .fill(Color(NSColor.separatorColor).opacity(0.3))
-                        )
+                    KeycapBadge("ESC", size: .compact)
                 }
-                .buttonStyle(.accessibleIcon(cornerRadius: 5))
+                .buttonStyle(.accessibleIcon(cornerRadius: KeylooTheme.CornerRadius.pill))
                 .accessibilityLabel("Dismiss Conflict Palette")
             }
             .padding(.horizontal, 16)
@@ -181,14 +161,7 @@ private struct ConflictPaletteView: View {
             idealWidth: KeylooLayoutBounds.conflictPaletteIdealWidth,
             maxWidth: KeylooLayoutBounds.conflictPaletteMaxWidth
         )
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(.ultraThickMaterial)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(Color.white.opacity(0.25), lineWidth: 0.8)
-        )
+        .keylooFloatingPanelSurface()
         .onAppear {
             selectedIndex = 0
             announceSelection(at: 0)
@@ -206,7 +179,7 @@ private struct ConflictPaletteView: View {
     private func paletteRow(entry: ConflictPaletteEntry, isSelected: Bool) -> some View {
         HStack(spacing: 10) {
             ZStack {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: KeylooTheme.CornerRadius.control, style: .continuous)
                     .fill(isSelected ? KeylooTheme.selectedRowPillFill : KeylooTheme.accentSubtleFill)
                     .frame(width: 26, height: 26)
                 Text(entry.triggerKey ?? "•")
@@ -234,7 +207,7 @@ private struct ConflictPaletteView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
+            RoundedRectangle(cornerRadius: KeylooTheme.CornerRadius.control, style: .continuous)
                 .fill(isSelected ? KeylooTheme.accentFill : Color.clear)
         )
     }

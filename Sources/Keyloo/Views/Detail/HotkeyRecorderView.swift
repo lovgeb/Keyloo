@@ -69,7 +69,11 @@ public struct HotkeyRecorderView: View {
                     startCapture()
                 }
             } label: {
-                Group {
+                KeycapBadge(
+                    size: .interactive,
+                    style: keycapStyle,
+                    isBorderEmphasized: isCapturing
+                ) {
                     if isCapturing {
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 5) {
@@ -93,16 +97,6 @@ public struct HotkeyRecorderView: View {
                             .foregroundColor(.secondary)
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(
-                    RoundedRectangle(cornerRadius: 7)
-                        .fill(
-                            isCapturing
-                                ? KeylooTheme.accentSubtleFill
-                                : Color(NSColor.controlBackgroundColor)
-                        )
-                )
                 .background(
                     HotkeyRecorderAnchorView { view in
                         if anchorView !== view {
@@ -110,9 +104,13 @@ public struct HotkeyRecorderView: View {
                         }
                     }
                 )
-                .keylooInputBorder(cornerRadius: 7, isHighlighted: isCapturing)
             }
-            .buttonStyle(.accessibleIcon(cornerRadius: 7, isFocused: focusedControl == .recorder))
+            .buttonStyle(
+                .accessibleIcon(
+                    cornerRadius: KeylooTheme.CornerRadius.pill,
+                    isFocused: focusedControl == .recorder
+                )
+            )
             .focused($focusedControl, equals: .recorder)
             .accessibilityLabel("Hotkey recorder")
             .accessibilityValue(accessibilityValueText)
@@ -129,7 +127,12 @@ public struct HotkeyRecorderView: View {
                 ) {
                     clearHotkey()
                 }
-                .buttonStyle(.accessibleIcon(cornerRadius: 12, isFocused: focusedControl == .clear))
+                .buttonStyle(
+                    .accessibleIcon(
+                        cornerRadius: KeylooTheme.CornerRadius.floatingPanel,
+                        isFocused: focusedControl == .clear
+                    )
+                )
                 .focused($focusedControl, equals: .clear)
             }
         }
@@ -141,6 +144,13 @@ public struct HotkeyRecorderView: View {
         .onDisappear {
             coordinator.stopCapture(for: recorderID, announceCancellation: false)
         }
+    }
+
+    private var keycapStyle: KeycapBadgeStyle {
+        if isCapturing {
+            return .recording
+        }
+        return keystroke != nil ? .standard : .placeholder
     }
 
     private var captureCaptionText: String {

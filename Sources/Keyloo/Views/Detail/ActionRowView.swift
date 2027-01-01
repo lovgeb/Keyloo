@@ -152,23 +152,14 @@ public struct ActionRowView: View, Equatable {
 
     public var body: some View {
         let hasFailure = failureInfo != nil
-        let borderColor: Color = {
+        let borderColor: Color? = {
             if hasFailure {
                 return Color.keylooRecordIcon
             }
             if isHighlighted {
                 return Color.keylooAccent
             }
-            return Color(NSColor.separatorColor).opacity(0.6)
-        }()
-        let borderWidth: CGFloat = {
-            if hasFailure {
-                return isHighlighted ? 2.0 : 1.5
-            }
-            if isHighlighted {
-                return 1.5
-            }
-            return 0.7
+            return nil
         }()
 
         HStack(alignment: .top, spacing: metrics.sectionSpacing) {
@@ -263,11 +254,11 @@ public struct ActionRowView: View, Equatable {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .background(
-                            RoundedRectangle(cornerRadius: 5)
+                            RoundedRectangle(cornerRadius: KeylooTheme.CornerRadius.pill, style: .continuous)
                                 .fill(showOptions ? KeylooTheme.accentSubtleFill : Color.clear)
                         )
                     }
-                    .buttonStyle(.accessibleIcon(cornerRadius: 5))
+                    .buttonStyle(.accessibleIcon(cornerRadius: KeylooTheme.CornerRadius.pill))
                     .accessibilityLabel(showOptions ? "Hide step options" : "Show step options")
                     .accessibilityValue(optionsAccessibilityValue)
                     .help("Step options (wait before, auto-launch)")
@@ -300,14 +291,7 @@ public struct ActionRowView: View, Equatable {
         .opacity(action.isEnabled ? 1.0 : 0.55)
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 10)
-                .fill(Color(NSColor.controlBackgroundColor))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(borderColor, lineWidth: borderWidth)
-        )
+        .keylooCardSurface(borderColor: borderColor, isHighlighted: hasFailure || isHighlighted)
         .contextMenu {
             rowMenuItems
         }
@@ -460,7 +444,7 @@ public struct ActionRowView: View, Equatable {
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
         .background(
-            RoundedRectangle(cornerRadius: 7)
+            RoundedRectangle(cornerRadius: KeylooTheme.CornerRadius.control, style: .continuous)
                 .fill(KeylooTheme.destructiveSubtleFill)
         )
     }
@@ -1466,17 +1450,15 @@ public struct ActionRowView: View, Equatable {
                             .foregroundColor(isSelected ? KeylooTheme.accentText : .secondary)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
-                            .background(
-                                RoundedRectangle(cornerRadius: 5)
-                                    .fill(
-                                        isSelected
-                                            ? KeylooTheme.accentSubtleFill
-                                            : Color(NSColor.controlBackgroundColor)
-                                    )
+                            .keylooInputSurface(
+                                cornerRadius: KeylooTheme.CornerRadius.pill,
+                                fill: isSelected
+                                    ? KeylooTheme.accentSubtleFill
+                                    : Color(NSColor.controlBackgroundColor),
+                                isHighlighted: isSelected
                             )
-                            .keylooInputBorder(cornerRadius: 5, isHighlighted: isSelected)
                     }
-                    .buttonStyle(.accessibleIcon(cornerRadius: 5))
+                    .buttonStyle(.accessibleIcon(cornerRadius: KeylooTheme.CornerRadius.pill))
                     .accessibilityLabel("\(option.name) modifier")
                     .accessibilityValue(isSelected ? "On" : "Off")
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -1540,9 +1522,12 @@ public struct ActionRowView: View, Equatable {
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 6).fill(KeylooTheme.accentSubtleFill))
+            .background(
+                RoundedRectangle(cornerRadius: KeylooTheme.CornerRadius.control, style: .continuous)
+                    .fill(KeylooTheme.accentSubtleFill)
+            )
         }
-        .buttonStyle(.accessibleIcon(cornerRadius: 6))
+        .buttonStyle(.accessibleIcon(cornerRadius: KeylooTheme.CornerRadius.control))
         .accessibilityLabel("Date format")
         .accessibilityValue(format.format(Date()))
         .popover(isPresented: $showDatePopover, arrowEdge: .bottom) {

@@ -40,14 +40,13 @@ public struct MacroListSidebar: View {
                     ) {
                         searchStore.searchQuery = ""
                     }
-                    .buttonStyle(.accessibleIcon(cornerRadius: 6))
+                    .buttonStyle(.accessibleIcon(cornerRadius: KeylooTheme.CornerRadius.control))
                 }
             }
             .frame(minHeight: 24)
             .padding(.horizontal, 9)
             .padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color(NSColor.controlBackgroundColor)))
-            .keylooInputBorder(cornerRadius: 8)
+            .keylooInputSurface()
             .padding(.horizontal, 12)
             .padding(.top, 10)
             .padding(.bottom, 8)
@@ -151,18 +150,11 @@ public struct MacroListSidebar: View {
 
     private var emptyLibraryState: some View {
         VStack(spacing: 8) {
-            RoundedRectangle(cornerRadius: 10)
-                .fill(Color(NSColor.controlBackgroundColor))
+            Image(systemName: "bolt.fill")
+                .font(KeylooTypography.bannerIcon)
+                .foregroundColor(.secondary)
                 .frame(width: 40, height: 40)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10)
-                        .stroke(Color.keylooControlBorder.opacity(0.6), lineWidth: 1)
-                )
-                .overlay(
-                    Image(systemName: "bolt.fill")
-                        .font(KeylooTypography.bannerIcon)
-                        .foregroundColor(.secondary)
-                )
+                .keylooCardSurface()
                 .accessibilityHidden(true)
 
             SectionHeading(
@@ -185,18 +177,11 @@ public struct MacroListSidebar: View {
         let trimmedQuery = searchStore.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
 
         return VStack(spacing: 8) {
-            RoundedRectangle(cornerRadius: 10)
-                .fill(Color(NSColor.controlBackgroundColor))
+            Image(systemName: "magnifyingglass")
+                .font(KeylooTypography.bannerIcon)
+                .foregroundColor(.secondary)
                 .frame(width: 40, height: 40)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10)
-                        .stroke(Color.keylooControlBorder.opacity(0.6), lineWidth: 1)
-                )
-                .overlay(
-                    Image(systemName: "magnifyingglass")
-                        .font(KeylooTypography.bannerIcon)
-                        .foregroundColor(.secondary)
-                )
+                .keylooCardSurface()
                 .accessibilityHidden(true)
 
             SectionHeading(
@@ -369,7 +354,7 @@ private struct MacroSidebarRow: View {
                 if let bundleID = iconBundleID {
                     AppIconView(bundleID: bundleID, size: metrics.appIconSidebar)
                 } else {
-                    RoundedRectangle(cornerRadius: 6)
+                    RoundedRectangle(cornerRadius: KeylooTheme.CornerRadius.control, style: .continuous)
                         .fill(
                             isSelected
                                 ? KeylooTheme.selectedRowPillFill
@@ -407,30 +392,14 @@ private struct MacroSidebarRow: View {
 
             if let shortcut = macro.keyboardShortcut {
                 let badgeKind = conflictBadgeKind
-                HStack(spacing: 4) {
-                    if let badgeKind {
-                        Image(systemName: badgeKind.iconName)
-                            .font(KeylooTypography.caption2Semibold)
-                            .foregroundColor(badgeKind.iconColor(isSelected: isSelected))
-                            .accessibilityHidden(true)
-                    }
-                    Text(shortcut.displayString)
-                        .font(KeylooTypography.captionRoundedSemibold)
-                        .foregroundColor(isSelected ? .white : .secondary)
-                }
-                .padding(.horizontal, 5)
-                .padding(.vertical, 2)
-                .background(
-                    RoundedRectangle(cornerRadius: 5)
-                        .fill(isSelected ? Color.white.opacity(0.22) : Color(NSColor.textBackgroundColor))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 5)
-                        .stroke(
-                            badgeKind?.borderColor(isSelected: isSelected)
-                                ?? (isSelected ? Color.white.opacity(0.28) : Color(NSColor.separatorColor)),
-                            lineWidth: badgeKind != nil ? 1.0 : 0.6
-                        )
+                KeycapBadge(
+                    shortcut.displayString,
+                    size: .compact,
+                    style: isSelected ? .onAccent : .standard,
+                    leadingSystemImage: badgeKind?.iconName,
+                    leadingIconColor: badgeKind?.iconColor(isSelected: isSelected),
+                    borderColorOverride: badgeKind?.borderColor(isSelected: isSelected),
+                    isBorderEmphasized: badgeKind != nil
                 )
                 .help(badgeKind != nil ? conflictTooltip : shortcut.displayString)
                 .accessibilityElement(children: .ignore)

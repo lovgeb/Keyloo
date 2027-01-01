@@ -469,7 +469,13 @@ private struct ImportConfirmationSheet: View {
                                 }
                                 .padding(8)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(RoundedRectangle(cornerRadius: 6).fill(KeylooTheme.warningSubtleFill))
+                                .background(
+                                    RoundedRectangle(
+                                        cornerRadius: KeylooTheme.CornerRadius.control,
+                                        style: .continuous
+                                    )
+                                    .fill(KeylooTheme.warningSubtleFill)
+                                )
                             }
                         }
                     }
@@ -494,7 +500,13 @@ private struct ImportConfirmationSheet: View {
                                 }
                                 .padding(8)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(RoundedRectangle(cornerRadius: 6).fill(KeylooTheme.warningSubtleFill))
+                                .background(
+                                    RoundedRectangle(
+                                        cornerRadius: KeylooTheme.CornerRadius.control,
+                                        style: .continuous
+                                    )
+                                    .fill(KeylooTheme.warningSubtleFill)
+                                )
                             }
                         }
                     }

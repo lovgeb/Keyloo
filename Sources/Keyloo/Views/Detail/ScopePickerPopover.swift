@@ -48,7 +48,7 @@ public struct ScopePickerPopover: View {
             } label: {
                 scopeRow(icon: "globe", title: "Everywhere", subtitle: "Works in all apps", selected: scope.isGlobal)
             }
-            .buttonStyle(.accessibleIcon(cornerRadius: 6))
+            .buttonStyle(.accessibleIcon(cornerRadius: KeylooTheme.CornerRadius.control))
 
             Divider()
 
@@ -204,12 +204,12 @@ public struct ScopePickerPopover: View {
             .padding(.vertical, 5)
             .contentShape(Rectangle())
             .background(
-                RoundedRectangle(cornerRadius: 6).fill(
+                RoundedRectangle(cornerRadius: KeylooTheme.CornerRadius.control, style: .continuous).fill(
                     isSelected ? Color.accentColor.opacity(0.12) : Color.accentColor.opacity(0.06)
                 )
             )
         }
-        .buttonStyle(.accessibleIcon(cornerRadius: 6))
+        .buttonStyle(.accessibleIcon(cornerRadius: KeylooTheme.CornerRadius.control))
         .accessibilityLabel("Use active browser tab \(recent.host)")
     }
 
@@ -282,8 +282,7 @@ public struct ScopePickerPopover: View {
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 5)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Color(NSColor.controlBackgroundColor)))
-        .keylooInputBorder(cornerRadius: 6)
+        .keylooInputSurface()
     }
 
     private func appGroupHeader(_ title: String) -> some View {
@@ -323,12 +322,12 @@ public struct ScopePickerPopover: View {
             .padding(.vertical, 4)
             .contentShape(Rectangle())
             .background(
-                RoundedRectangle(cornerRadius: 6).fill(
+                RoundedRectangle(cornerRadius: KeylooTheme.CornerRadius.control, style: .continuous).fill(
                     isSelected ? Color.accentColor.opacity(0.12) : Color.clear
                 )
             )
         }
-        .buttonStyle(.accessibleIcon(cornerRadius: 6))
+        .buttonStyle(.accessibleIcon(cornerRadius: KeylooTheme.CornerRadius.control))
     }
 
     private func chooseAppFromDisk() {
@@ -374,6 +373,9 @@ public struct ScopePickerPopover: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
         .contentShape(Rectangle())
-        .background(RoundedRectangle(cornerRadius: 6).fill(selected ? Color.accentColor.opacity(0.12) : Color.clear))
+        .background(
+            RoundedRectangle(cornerRadius: KeylooTheme.CornerRadius.control, style: .continuous)
+                .fill(selected ? Color.accentColor.opacity(0.12) : Color.clear)
+        )
     }
 }

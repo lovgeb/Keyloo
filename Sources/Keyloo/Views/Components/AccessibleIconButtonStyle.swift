@@ -12,7 +12,7 @@ public struct AccessibleFocusRingModifier: ViewModifier {
 
     public init(
         isFocused: Bool,
-        cornerRadius: CGFloat = 6,
+        cornerRadius: CGFloat = KeylooTheme.CornerRadius.control,
         lineWidth: CGFloat = 2,
         padding: CGFloat = 0
     ) {
@@ -42,7 +42,7 @@ public struct AccessibleFocusRingModifier: ViewModifier {
 extension View {
     public func accessibleFocusRing(
         isFocused: Bool,
-        cornerRadius: CGFloat = 6,
+        cornerRadius: CGFloat = KeylooTheme.CornerRadius.control,
         lineWidth: CGFloat = 2,
         padding: CGFloat = 0
     ) -> some View {
@@ -68,7 +68,7 @@ public struct AccessibleIconButtonStyle: ButtonStyle {
     private let isFocusedOverride: Bool?
 
     public init(
-        cornerRadius: CGFloat = 6,
+        cornerRadius: CGFloat = KeylooTheme.CornerRadius.control,
         minWidth: CGFloat = 24,
         minHeight: CGFloat = 24,
         ringPadding: CGFloat = 0,
@@ -125,7 +125,7 @@ extension ButtonStyle where Self == AccessibleIconButtonStyle {
     }
 
     public static func accessibleIcon(
-        cornerRadius: CGFloat = 6,
+        cornerRadius: CGFloat = KeylooTheme.CornerRadius.control,
         minWidth: CGFloat = 24,
         minHeight: CGFloat = 24,
         ringPadding: CGFloat = 0,

@@ -88,7 +88,7 @@ public struct SearchableAppPickerView: View {
                 .padding(.vertical, 4)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.accessibleIcon(cornerRadius: 6))
+            .buttonStyle(.accessibleIcon(cornerRadius: KeylooTheme.CornerRadius.control))
         }
     }
 
@@ -116,11 +116,7 @@ public struct SearchableAppPickerView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
-        .background(
-            RoundedRectangle(cornerRadius: 6)
-                .fill(Color(NSColor.controlBackgroundColor))
-        )
-        .keylooInputBorder(cornerRadius: 6)
+        .keylooInputSurface()
     }
 
     private func sectionHeader(_ title: String) -> some View {
@@ -156,11 +152,11 @@ public struct SearchableAppPickerView: View {
             .padding(.vertical, 4)
             .contentShape(Rectangle())
             .background(
-                RoundedRectangle(cornerRadius: 6)
+                RoundedRectangle(cornerRadius: KeylooTheme.CornerRadius.control, style: .continuous)
                     .fill(isSelected ? Color.accentColor.opacity(0.12) : Color.clear)
             )
         }
-        .buttonStyle(.accessibleIcon(cornerRadius: 6))
+        .buttonStyle(.accessibleIcon(cornerRadius: KeylooTheme.CornerRadius.control))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 

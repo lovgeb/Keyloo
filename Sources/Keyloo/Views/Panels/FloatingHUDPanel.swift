@@ -251,20 +251,11 @@ private struct FloatingHUDView: View {
             maxWidth: KeylooLayoutBounds.hudMaxWidth,
             alignment: .leading
         )
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(.ultraThickMaterial)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(
-                    isShowingFailure
-                        ? Color.keylooRecordIcon.opacity(0.65)
-                        : (isShowingBrowserScopeWarning
-                            ? Color.keylooStatusWarning.opacity(0.65)
-                            : Color.white.opacity(0.22)),
-                    lineWidth: (isShowingFailure || isShowingBrowserScopeWarning) ? 1.2 : 0.8
-                )
+        .keylooFloatingPanelSurface(
+            borderColor: isShowingFailure
+                ? Color.keylooRecordIcon
+                : (isShowingBrowserScopeWarning ? Color.keylooStatusWarning : nil),
+            isEmphasized: isShowingFailure || isShowingBrowserScopeWarning
         )
         .background(
             GeometryReader { proxy in
