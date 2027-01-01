@@ -608,9 +608,9 @@ public struct ActionRowView: View, Equatable {
                         accessibilityLabel: "Menu bar submenu path"
                     ) { updatedPath in
                         updateKind(
-                        .menuBarItemSelect(itemTitle: itemTitle, menuPath: updatedPath),
-                        coalescingField: "menuBarMenuPath"
-                    )
+                            .menuBarItemSelect(itemTitle: itemTitle, menuPath: updatedPath),
+                            coalescingField: "menuBarMenuPath"
+                        )
                     }
                 }
             }
@@ -619,14 +619,11 @@ public struct ActionRowView: View, Equatable {
             DockItemPickerView(
                 itemName: itemName,
                 targetBundleID: targetBundleID
-            ) { newName, newBundleID, isTextEdit in
+            ) { newName, newBundleID in
                 if let bundleID = newBundleID {
                     updateKind(.dockItemSelectingApp(name: newName, bundleID: bundleID))
                 } else {
-                    updateKind(
-                        .dockItemCustom(name: newName),
-                        coalescingField: isTextEdit ? "dockItemName" : nil
-                    )
+                    updateKind(.dockItemCustom(name: newName))
                 }
             }
 
@@ -1161,10 +1158,11 @@ public struct ActionRowView: View, Equatable {
             selected: strategy,
             canSelect: { candidate in
                 action.canSelectClickStrategy(candidate)
+            },
+            onSelect: { newStrategy in
+                updateKind(action.kind.updatingClickStrategy(newStrategy))
             }
-        ) { newStrategy in
-            updateKind(action.kind.updatingClickStrategy(newStrategy))
-        }
+        )
 
         let buttonPicker = Picker(
             "Mouse button",
