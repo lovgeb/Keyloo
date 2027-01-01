@@ -31,7 +31,7 @@ public struct AccessibleFocusRingModifier: ViewModifier {
         content
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(Color.accentColor, lineWidth: effectiveLineWidth)
+                    .strokeBorder(KeylooTheme.focusRing, lineWidth: effectiveLineWidth)
                     .padding(-padding)
                     .opacity(isFocused ? 1 : 0)
                     .allowsHitTesting(false)

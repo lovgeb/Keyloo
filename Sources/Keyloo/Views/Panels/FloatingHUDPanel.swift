@@ -259,10 +259,10 @@ private struct FloatingHUDView: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(
                     isShowingFailure
-                        ? Color.keylooRecordIcon.opacity(0.65)
+                        ? KeylooTheme.recordIcon.opacity(0.65)
                         : (isShowingBrowserScopeWarning
-                            ? Color.keylooStatusWarning.opacity(0.65)
-                            : Color.white.opacity(0.22)),
+                            ? KeylooTheme.statusWarning.opacity(0.65)
+                            : KeylooTheme.floatingPanelBorder),
                     lineWidth: (isShowingFailure || isShowingBrowserScopeWarning) ? 1.2 : 0.8
                 )
         )
@@ -288,7 +288,7 @@ private struct FloatingHUDView: View {
                 .font(KeylooTypography.bannerIcon)
                 .foregroundColor(
                     notice.showsOpenSettingsButton
-                        ? Color.keylooStatusWarning
+                        ? KeylooTheme.statusWarning
                         : KeylooTheme.accentText
                 )
                 .padding(.top, 1)
@@ -373,7 +373,7 @@ private struct FloatingHUDView: View {
             HStack(alignment: .top, spacing: metrics.sectionSpacing) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(KeylooTypography.bannerIcon)
-                    .foregroundColor(Color.keylooRecordIcon)
+                    .foregroundColor(KeylooTheme.recordIcon)
                     .padding(.top, 1)
                     .accessibilityHidden(true)
 
@@ -439,7 +439,7 @@ private struct FloatingHUDView: View {
     private var recordingContent: some View {
         let header = HStack(spacing: metrics.sectionSpacing) {
             Circle()
-                .fill(Color.red)
+                .fill(KeylooTheme.recordFill)
                 .frame(width: metrics.recordingDotSize, height: metrics.recordingDotSize)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {

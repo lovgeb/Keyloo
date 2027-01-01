@@ -148,7 +148,7 @@ public struct SearchableAppPickerView: View {
                 if isSelected {
                     Image(systemName: "checkmark")
                         .font(KeylooTypography.smallIconSemibold)
-                        .foregroundColor(.accentColor)
+                        .foregroundColor(KeylooTheme.accentText)
                         .accessibilityHidden(true)
                 }
             }
@@ -157,7 +157,7 @@ public struct SearchableAppPickerView: View {
             .contentShape(Rectangle())
             .background(
                 RoundedRectangle(cornerRadius: 6)
-                    .fill(isSelected ? Color.accentColor.opacity(0.12) : Color.clear)
+                    .fill(isSelected ? KeylooTheme.accentSubtleFill : Color.clear)
             )
         }
         .buttonStyle(.accessibleIcon(cornerRadius: 6))

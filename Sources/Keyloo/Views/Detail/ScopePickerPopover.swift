@@ -193,11 +193,11 @@ public struct ScopePickerPopover: View {
                 if isSelected {
                     Image(systemName: "checkmark")
                         .font(KeylooTypography.smallIconSemibold)
-                        .foregroundColor(.accentColor)
+                        .foregroundColor(KeylooTheme.accentText)
                 } else {
                     Text("Use")
                         .font(KeylooTypography.captionMedium)
-                        .foregroundColor(.accentColor)
+                        .foregroundColor(KeylooTheme.accentText)
                 }
             }
             .padding(.horizontal, 6)
@@ -205,7 +205,7 @@ public struct ScopePickerPopover: View {
             .contentShape(Rectangle())
             .background(
                 RoundedRectangle(cornerRadius: 6).fill(
-                    isSelected ? Color.accentColor.opacity(0.12) : Color.accentColor.opacity(0.06)
+                    isSelected ? KeylooTheme.accentSubtleFill : KeylooTheme.accentSubtleFill.opacity(0.5)
                 )
             )
         }
@@ -219,7 +219,7 @@ public struct ScopePickerPopover: View {
                 if permissions.automationStatus == .denied {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(KeylooTypography.caption)
-                        .foregroundColor(Color.keylooStatusWarning)
+                        .foregroundColor(KeylooTheme.statusWarning)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(
                             "macOS Automation permission is denied. Enable it in System Settings → "
@@ -247,7 +247,7 @@ public struct ScopePickerPopover: View {
                 } else {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(KeylooTypography.caption)
-                        .foregroundColor(Color.keylooStatusWarning)
+                        .foregroundColor(KeylooTheme.statusWarning)
                     Text(
                         "Grant Accessibility and macOS Automation permissions to detect active tabs "
                             + "in Safari, Chrome, Arc, Brave, Edge, Firefox, Zen, Vivaldi, and Orion."
@@ -316,7 +316,7 @@ public struct ScopePickerPopover: View {
                 if isSelected {
                     Image(systemName: "checkmark")
                         .font(KeylooTypography.smallIconSemibold)
-                        .foregroundColor(.accentColor)
+                        .foregroundColor(KeylooTheme.accentText)
                 }
             }
             .padding(.horizontal, 6)
@@ -324,7 +324,7 @@ public struct ScopePickerPopover: View {
             .contentShape(Rectangle())
             .background(
                 RoundedRectangle(cornerRadius: 6).fill(
-                    isSelected ? Color.accentColor.opacity(0.12) : Color.clear
+                    isSelected ? KeylooTheme.accentSubtleFill : Color.clear
                 )
             )
         }
@@ -354,7 +354,7 @@ public struct ScopePickerPopover: View {
             Image(systemName: icon)
                 .font(KeylooTypography.controlIcon)
                 .frame(width: metrics.appIconMedium)
-                .foregroundColor(.accentColor)
+                .foregroundColor(KeylooTheme.accentText)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(KeylooTypography.calloutMedium)
@@ -368,12 +368,12 @@ public struct ScopePickerPopover: View {
             if selected {
                 Image(systemName: "checkmark")
                     .font(KeylooTypography.smallIconSemibold)
-                    .foregroundColor(.accentColor)
+                    .foregroundColor(KeylooTheme.accentText)
             }
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
         .contentShape(Rectangle())
-        .background(RoundedRectangle(cornerRadius: 6).fill(selected ? Color.accentColor.opacity(0.12) : Color.clear))
+        .background(RoundedRectangle(cornerRadius: 6).fill(selected ? KeylooTheme.accentSubtleFill : Color.clear))
     }
 }

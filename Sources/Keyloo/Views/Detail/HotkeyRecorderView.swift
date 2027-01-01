@@ -74,7 +74,7 @@ public struct HotkeyRecorderView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 5) {
                                 Circle()
-                                    .fill(Color.red)
+                                    .fill(KeylooTheme.recordFill)
                                     .frame(width: metrics.smallDotSize, height: metrics.smallDotSize)
                                 Text("Type shortcut…")
                                     .font(KeylooTypography.calloutMedium)

@@ -133,10 +133,12 @@ public enum KeylooColorPalette {
     public static let lightButtonSurface = SRGBColor(hex: 0xF6F6F6)
     public static let lightControlSurface = SRGBColor(hex: 0xF5F5F5)
     public static let lightWindowSurface = SRGBColor(hex: 0xECECEC)
+    public static let lightInactiveSelectionSurface = SRGBColor(hex: 0xDCDCDC)
     public static let darkWindowSurface = SRGBColor(hex: 0x1E1E1E)
     public static let darkSidebarSurface = SRGBColor(hex: 0x262626)
     public static let darkSurface = SRGBColor(hex: 0x2A2A2A)
     public static let darkButtonSurface = SRGBColor(hex: 0x3C3C3C)
+    public static let darkInactiveSelectionSurface = SRGBColor(hex: 0x464646)
 
     /// Primary filled accent surface (e.g. Run button, Quick Launcher selected row).
     /// - Standard: `#1D5EC9` (6.01:1 with `#FFFFFF`)
@@ -283,5 +285,91 @@ public enum KeylooColorPalette {
         dark: SRGBColor(hex: 0x64A8FF),
         lightHighContrast: SRGBColor(hex: 0x0F387D),
         darkHighContrast: SRGBColor(hex: 0x9CC9FF)
+    )
+
+    /// Adaptive outer border for floating HUD, Quick Launcher, Conflict Palette, and Repeat panels.
+    /// - Light: `#6E6E73` (5.07:1 on `#FFFFFF`, 4.29:1 on `#ECECEC`)
+    /// - Dark: `#8E8E93` (5.11:1 on `#1E1E1E`, 4.40:1 on `#2A2A2A`)
+    public static let floatingPanelBorder = DynamicSRGBColor(
+        light: SRGBColor(hex: 0x6E6E73),
+        dark: SRGBColor(hex: 0x8E8E93),
+        lightHighContrast: SRGBColor(hex: 0x48484A),
+        darkHighContrast: SRGBColor(hex: 0xAEAEB2)
+    )
+
+    /// Keyboard focus ring stroke on neutral light and dark surfaces.
+    /// - Light: `#1D5EC9` (6.01:1 on `#FFFFFF`, 5.08:1 on `#ECECEC`)
+    /// - Dark: `#64A8FF` (6.82:1 on `#1E1E1E`, 5.87:1 on `#2A2A2A`)
+    public static let focusRing = DynamicSRGBColor(
+        light: SRGBColor(hex: 0x1D5EC9),
+        dark: SRGBColor(hex: 0x64A8FF),
+        lightHighContrast: SRGBColor(hex: 0x12408F),
+        darkHighContrast: SRGBColor(hex: 0x9CC9FF)
+    )
+
+    /// Keyboard focus ring stroke rendered on filled accent rows (e.g. Quick Launcher selected row).
+    /// - Standard: `#FFFFFF` (6.01:1 on `#1D5EC9`)
+    /// - High Contrast: `#FFFFFF` (9.74:1 on `#12408F`)
+    public static let focusRingOnAccent = DynamicSRGBColor(
+        constant: SRGBColor(hex: 0xFFFFFF)
+    )
+
+    // MARK: - Toast & Inactive Sidebar Selection Tokens
+
+    /// Translucent dark capsule background for `ToastOverlayView`.
+    public static let toastBackground = DynamicSRGBColor(
+        light: SRGBColor(hex: 0x1C1C1E, alpha: 0.90),
+        dark: SRGBColor(hex: 0x141416, alpha: 0.94),
+        lightHighContrast: SRGBColor(hex: 0x121214, alpha: 0.96),
+        darkHighContrast: SRGBColor(hex: 0x0A0A0C, alpha: 0.98)
+    )
+
+    /// Primary message foreground color on `toastBackground` (>= 13.0:1 standard, >= 17.2:1 HC).
+    public static let toastText = DynamicSRGBColor(
+        constant: SRGBColor(hex: 0xFFFFFF)
+    )
+
+    /// Action button foreground color on `toastBackground` (>= 7.5:1 standard, >= 11.9:1 HC).
+    public static let toastActionText = DynamicSRGBColor(
+        light: SRGBColor(hex: 0x9CC9FF),
+        dark: SRGBColor(hex: 0x9CC9FF),
+        lightHighContrast: SRGBColor(hex: 0xB8DAFF),
+        darkHighContrast: SRGBColor(hex: 0xC2DEFF)
+    )
+
+    /// Drop shadow color for floating toast pills.
+    public static let toastShadow = DynamicSRGBColor(
+        light: SRGBColor(hex: 0x000000, alpha: 0.22),
+        dark: SRGBColor(hex: 0x000000, alpha: 0.34),
+        lightHighContrast: SRGBColor(hex: 0x000000, alpha: 0.28),
+        darkHighContrast: SRGBColor(hex: 0x000000, alpha: 0.42)
+    )
+
+    /// Primary title and shortcut text on an inactive selected sidebar row.
+    /// - Light: `#1C1C1E` (12.41:1 on `#DCDCDC`)
+    /// - Dark: `#F2F2F7` (8.46:1 on `#464646`)
+    public static let inactiveSelectedRowText = DynamicSRGBColor(
+        light: SRGBColor(hex: 0x1C1C1E),
+        dark: SRGBColor(hex: 0xF2F2F7),
+        lightHighContrast: SRGBColor(hex: 0x000000),
+        darkHighContrast: SRGBColor(hex: 0xFFFFFF)
+    )
+
+    /// Secondary metadata text on an inactive selected sidebar row.
+    /// - Light: `#48484A` (6.65:1 on `#DCDCDC`, 10.16:1 HC)
+    /// - Dark: `#C7C7CC` (5.60:1 on `#464646`, 7.52:1 HC)
+    public static let inactiveSelectedRowSubtitle = DynamicSRGBColor(
+        light: SRGBColor(hex: 0x48484A),
+        dark: SRGBColor(hex: 0xC7C7CC),
+        lightHighContrast: SRGBColor(hex: 0x2C2C2E),
+        darkHighContrast: SRGBColor(hex: 0xE5E5EA)
+    )
+
+    /// Pill fill behind shortcut badges and icon tiles on an inactive selected sidebar row.
+    public static let inactiveSelectedRowPillFill = DynamicSRGBColor(
+        light: SRGBColor(hex: 0xFFFFFF, alpha: 0.72),
+        dark: SRGBColor(hex: 0x000000, alpha: 0.32),
+        lightHighContrast: SRGBColor(hex: 0xFFFFFF, alpha: 0.92),
+        darkHighContrast: SRGBColor(hex: 0x000000, alpha: 0.50)
     )
 }

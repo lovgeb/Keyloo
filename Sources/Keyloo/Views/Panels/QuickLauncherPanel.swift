@@ -243,7 +243,7 @@ private struct QuickLauncherView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(Color.white.opacity(0.25), lineWidth: 0.8)
+                .stroke(KeylooTheme.floatingPanelBorder, lineWidth: 0.8)
         )
         .onAppear {
             resetLauncherSession()
@@ -393,7 +393,7 @@ private struct QuickLauncherView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 9)
                 .strokeBorder(
-                    isFocused ? (isSelected ? Color.white : Color.keylooAccent) : Color.clear,
+                    isFocused ? (isSelected ? KeylooTheme.focusRingOnAccent : KeylooTheme.focusRing) : Color.clear,
                     lineWidth: 2
                 )
         )

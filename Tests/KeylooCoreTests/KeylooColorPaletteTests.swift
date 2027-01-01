@@ -66,6 +66,24 @@ final class KeylooColorPaletteTests: XCTestCase {
         let successTintBg = KeylooColorPalette.successSubtleFill.resolved(for: .light).composited(over: white)
         XCTAssertGreaterThanOrEqual(successText.contrastRatio(against: white), wcagAANormalTextMinimum)
         XCTAssertGreaterThanOrEqual(successText.contrastRatio(against: successTintBg), wcagAANormalTextMinimum)
+
+        // Toast overlay text and action button on composited toastBackground
+        let toastBg = KeylooColorPalette.toastBackground.resolved(for: .light)
+            .composited(over: KeylooColorPalette.lightWindowSurface)
+        let toastText = KeylooColorPalette.toastText.resolved(for: .light)
+        let toastAction = KeylooColorPalette.toastActionText.resolved(for: .light)
+        XCTAssertGreaterThanOrEqual(toastText.contrastRatio(against: toastBg), wcagAANormalTextMinimum)
+        XCTAssertGreaterThanOrEqual(toastAction.contrastRatio(against: toastBg), wcagAANormalTextMinimum)
+
+        // Inactive selected sidebar row text, subtitle, and shortcut pill
+        let inactiveSurface = KeylooColorPalette.lightInactiveSelectionSurface
+        let inactiveText = KeylooColorPalette.inactiveSelectedRowText.resolved(for: .light)
+        let inactiveSubtitle = KeylooColorPalette.inactiveSelectedRowSubtitle.resolved(for: .light)
+        let inactivePillBg = KeylooColorPalette.inactiveSelectedRowPillFill.resolved(for: .light)
+            .composited(over: inactiveSurface)
+        XCTAssertGreaterThanOrEqual(inactiveText.contrastRatio(against: inactiveSurface), wcagAANormalTextMinimum)
+        XCTAssertGreaterThanOrEqual(inactiveSubtitle.contrastRatio(against: inactiveSurface), wcagAANormalTextMinimum)
+        XCTAssertGreaterThanOrEqual(inactiveText.contrastRatio(against: inactivePillBg), wcagAANormalTextMinimum)
     }
 
     func testDarkModePairsMeetWCAG22AA() {
@@ -110,6 +128,24 @@ final class KeylooColorPaletteTests: XCTestCase {
         let successTintBg = KeylooColorPalette.successSubtleFill.resolved(for: .dark).composited(over: darkSurface)
         XCTAssertGreaterThanOrEqual(successText.contrastRatio(against: darkSurface), wcagAANormalTextMinimum)
         XCTAssertGreaterThanOrEqual(successText.contrastRatio(against: successTintBg), wcagAANormalTextMinimum)
+
+        // Toast overlay text and action button on composited toastBackground
+        let toastBg = KeylooColorPalette.toastBackground.resolved(for: .dark)
+            .composited(over: KeylooColorPalette.darkWindowSurface)
+        let toastText = KeylooColorPalette.toastText.resolved(for: .dark)
+        let toastAction = KeylooColorPalette.toastActionText.resolved(for: .dark)
+        XCTAssertGreaterThanOrEqual(toastText.contrastRatio(against: toastBg), wcagAANormalTextMinimum)
+        XCTAssertGreaterThanOrEqual(toastAction.contrastRatio(against: toastBg), wcagAANormalTextMinimum)
+
+        // Inactive selected sidebar row text, subtitle, and shortcut pill
+        let inactiveSurface = KeylooColorPalette.darkInactiveSelectionSurface
+        let inactiveText = KeylooColorPalette.inactiveSelectedRowText.resolved(for: .dark)
+        let inactiveSubtitle = KeylooColorPalette.inactiveSelectedRowSubtitle.resolved(for: .dark)
+        let inactivePillBg = KeylooColorPalette.inactiveSelectedRowPillFill.resolved(for: .dark)
+            .composited(over: inactiveSurface)
+        XCTAssertGreaterThanOrEqual(inactiveText.contrastRatio(against: inactiveSurface), wcagAANormalTextMinimum)
+        XCTAssertGreaterThanOrEqual(inactiveSubtitle.contrastRatio(against: inactiveSurface), wcagAANormalTextMinimum)
+        XCTAssertGreaterThanOrEqual(inactiveText.contrastRatio(against: inactivePillBg), wcagAANormalTextMinimum)
     }
 
     func testLightHighContrastPairsMeetWCAG22AAA() {
@@ -152,6 +188,24 @@ final class KeylooColorPaletteTests: XCTestCase {
             over: white)
         XCTAssertGreaterThanOrEqual(successText.contrastRatio(against: white), wcagAAANormalTextMinimum)
         XCTAssertGreaterThanOrEqual(successText.contrastRatio(against: successTintBg), wcagAAANormalTextMinimum)
+
+        // Toast overlay text and action button meet AAA in Light HC
+        let toastBg = KeylooColorPalette.toastBackground.resolved(for: .lightHighContrast)
+            .composited(over: KeylooColorPalette.lightWindowSurface)
+        let toastText = KeylooColorPalette.toastText.resolved(for: .lightHighContrast)
+        let toastAction = KeylooColorPalette.toastActionText.resolved(for: .lightHighContrast)
+        XCTAssertGreaterThanOrEqual(toastText.contrastRatio(against: toastBg), wcagAAANormalTextMinimum)
+        XCTAssertGreaterThanOrEqual(toastAction.contrastRatio(against: toastBg), wcagAAANormalTextMinimum)
+
+        // Inactive selected sidebar row text, subtitle, and pill meet AAA in Light HC
+        let inactiveSurface = KeylooColorPalette.lightInactiveSelectionSurface
+        let inactiveText = KeylooColorPalette.inactiveSelectedRowText.resolved(for: .lightHighContrast)
+        let inactiveSubtitle = KeylooColorPalette.inactiveSelectedRowSubtitle.resolved(for: .lightHighContrast)
+        let inactivePillBg = KeylooColorPalette.inactiveSelectedRowPillFill.resolved(for: .lightHighContrast)
+            .composited(over: inactiveSurface)
+        XCTAssertGreaterThanOrEqual(inactiveText.contrastRatio(against: inactiveSurface), wcagAAANormalTextMinimum)
+        XCTAssertGreaterThanOrEqual(inactiveSubtitle.contrastRatio(against: inactiveSurface), wcagAAANormalTextMinimum)
+        XCTAssertGreaterThanOrEqual(inactiveText.contrastRatio(against: inactivePillBg), wcagAAANormalTextMinimum)
     }
 
     func testDarkHighContrastImprovesOverStandardDarkMode() {
@@ -189,6 +243,48 @@ final class KeylooColorPaletteTests: XCTestCase {
             XCTAssertGreaterThan(fgHC.contrastRatio(against: bgHC), fgStd.contrastRatio(against: bgStd))
             XCTAssertGreaterThanOrEqual(fgHC.contrastRatio(against: bgHC), wcagAANormalTextMinimum)
         }
+
+        // Toast overlay tokens strictly improve in Dark HC and meet AAA
+        let toastBgStd = KeylooColorPalette.toastBackground.resolved(for: .dark)
+            .composited(over: KeylooColorPalette.darkWindowSurface)
+        let toastBgHC = KeylooColorPalette.toastBackground.resolved(for: .darkHighContrast)
+            .composited(over: KeylooColorPalette.darkWindowSurface)
+        let toastTextStd = KeylooColorPalette.toastText.resolved(for: .dark)
+        let toastTextHC = KeylooColorPalette.toastText.resolved(for: .darkHighContrast)
+        let toastActionStd = KeylooColorPalette.toastActionText.resolved(for: .dark)
+        let toastActionHC = KeylooColorPalette.toastActionText.resolved(for: .darkHighContrast)
+        XCTAssertGreaterThan(
+            toastTextHC.contrastRatio(against: toastBgHC), toastTextStd.contrastRatio(against: toastBgStd))
+        XCTAssertGreaterThan(
+            toastActionHC.contrastRatio(against: toastBgHC), toastActionStd.contrastRatio(against: toastBgStd))
+        XCTAssertGreaterThanOrEqual(toastTextHC.contrastRatio(against: toastBgHC), wcagAAANormalTextMinimum)
+        XCTAssertGreaterThanOrEqual(toastActionHC.contrastRatio(against: toastBgHC), wcagAAANormalTextMinimum)
+
+        // Inactive selected sidebar row tokens strictly improve in Dark HC and meet AAA
+        let inactiveSurface = KeylooColorPalette.darkInactiveSelectionSurface
+        let inactiveTextStd = KeylooColorPalette.inactiveSelectedRowText.resolved(for: .dark)
+        let inactiveTextHC = KeylooColorPalette.inactiveSelectedRowText.resolved(for: .darkHighContrast)
+        let inactiveSubStd = KeylooColorPalette.inactiveSelectedRowSubtitle.resolved(for: .dark)
+        let inactiveSubHC = KeylooColorPalette.inactiveSelectedRowSubtitle.resolved(for: .darkHighContrast)
+        let inactivePillStd = KeylooColorPalette.inactiveSelectedRowPillFill.resolved(for: .dark)
+            .composited(over: inactiveSurface)
+        let inactivePillHC = KeylooColorPalette.inactiveSelectedRowPillFill.resolved(for: .darkHighContrast)
+            .composited(over: inactiveSurface)
+        XCTAssertGreaterThan(
+            inactiveTextHC.contrastRatio(against: inactiveSurface),
+            inactiveTextStd.contrastRatio(against: inactiveSurface)
+        )
+        XCTAssertGreaterThan(
+            inactiveSubHC.contrastRatio(against: inactiveSurface),
+            inactiveSubStd.contrastRatio(against: inactiveSurface)
+        )
+        XCTAssertGreaterThan(
+            inactiveTextHC.contrastRatio(against: inactivePillHC),
+            inactiveTextStd.contrastRatio(against: inactivePillStd)
+        )
+        XCTAssertGreaterThanOrEqual(inactiveTextHC.contrastRatio(against: inactiveSurface), wcagAAANormalTextMinimum)
+        XCTAssertGreaterThanOrEqual(inactiveSubHC.contrastRatio(against: inactiveSurface), wcagAAANormalTextMinimum)
+        XCTAssertGreaterThanOrEqual(inactiveTextHC.contrastRatio(against: inactivePillHC), wcagAAANormalTextMinimum)
     }
 
     func testNonTextContrastTokensMeetWCAG22SC1411InLightAndDarkModes() {
@@ -267,6 +363,38 @@ final class KeylooColorPaletteTests: XCTestCase {
         let accentPillDark = KeylooColorPalette.accentSubtleFill.resolved(for: .dark)
             .composited(over: KeylooColorPalette.darkSidebarSurface)
         XCTAssertGreaterThanOrEqual(accentDark.contrastRatio(against: accentPillDark), wcagAANonTextMinimum)
+
+        // floatingPanelBorder on light and dark panel/desktop surfaces
+        let panelBorderLight = KeylooColorPalette.floatingPanelBorder.resolved(for: .light)
+        for surface in lightSurfaces {
+            XCTAssertGreaterThanOrEqual(panelBorderLight.contrastRatio(against: surface), wcagAANonTextMinimum)
+        }
+        let panelBorderDark = KeylooColorPalette.floatingPanelBorder.resolved(for: .dark)
+        for surface in darkSurfaces {
+            XCTAssertGreaterThanOrEqual(panelBorderDark.contrastRatio(against: surface), wcagAANonTextMinimum)
+        }
+
+        // focusRing on neutral surfaces and focusRingOnAccent on accentFill
+        let focusRingLight = KeylooColorPalette.focusRing.resolved(for: .light)
+        for surface in lightSurfaces {
+            XCTAssertGreaterThanOrEqual(focusRingLight.contrastRatio(against: surface), wcagAANonTextMinimum)
+        }
+        let focusRingDark = KeylooColorPalette.focusRing.resolved(for: .dark)
+        for surface in darkSurfaces {
+            XCTAssertGreaterThanOrEqual(focusRingDark.contrastRatio(against: surface), wcagAANonTextMinimum)
+        }
+        let focusRingOnAccentStd = KeylooColorPalette.focusRingOnAccent.resolved(for: .light)
+        let accentFillStd = KeylooColorPalette.accentFill.resolved(for: .light)
+        XCTAssertGreaterThanOrEqual(
+            focusRingOnAccentStd.contrastRatio(against: accentFillStd), wcagAANonTextMinimum)
+        let focusRingOnAccentHC = KeylooColorPalette.focusRingOnAccent.resolved(for: .lightHighContrast)
+        let accentFillHC = KeylooColorPalette.accentFill.resolved(for: .lightHighContrast)
+        XCTAssertGreaterThan(
+            focusRingOnAccentHC.contrastRatio(against: accentFillHC),
+            focusRingOnAccentStd.contrastRatio(against: accentFillStd)
+        )
+        XCTAssertGreaterThanOrEqual(
+            focusRingOnAccentHC.contrastRatio(against: accentFillHC), wcagAANonTextMinimum)
     }
 
     func testNonTextContrastTokensImproveInHighContrastAppearances() {
@@ -275,7 +403,9 @@ final class KeylooColorPaletteTests: XCTestCase {
             KeylooColorPalette.recordIcon,
             KeylooColorPalette.statusSuccess,
             KeylooColorPalette.statusWarning,
-            KeylooColorPalette.selectedAccent
+            KeylooColorPalette.selectedAccent,
+            KeylooColorPalette.floatingPanelBorder,
+            KeylooColorPalette.focusRing
         ]
 
         for token in tokens {

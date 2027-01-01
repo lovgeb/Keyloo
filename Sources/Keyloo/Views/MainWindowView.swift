@@ -108,7 +108,7 @@ private struct StoreStatusBannersContainer: View {
             let blockedMessage = HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(KeylooTypography.bannerIcon)
-                    .foregroundColor(Color.keylooStatusWarning)
+                    .foregroundColor(KeylooTheme.statusWarning)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Macro library could not be loaded cleanly — automatic saving is paused")
                         .font(KeylooTypography.calloutSemibold)
@@ -277,7 +277,7 @@ private struct ToastOverlayView: View {
                 HStack(spacing: 14) {
                     Text(toast)
                         .font(KeylooTypography.calloutMedium)
-                        .foregroundColor(.white)
+                        .foregroundColor(KeylooTheme.toastText)
                         .lineLimit(2)
 
                     if let actionTitle = feedbackStore.statusActionTitle,
@@ -288,15 +288,15 @@ private struct ToastOverlayView: View {
                         }
                         .buttonStyle(.plain)
                         .font(KeylooTypography.calloutSemibold)
-                        .foregroundColor(Color(red: 0.678, green: 0.776, blue: 1.0))
+                        .foregroundColor(KeylooTheme.toastActionText)
                         .contentShape(Rectangle())
                         .accessibilityLabel(actionTitle)
                     }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 9)
-                .background(Capsule().fill(Color.black.opacity(0.84)))
-                .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
+                .background(Capsule().fill(KeylooTheme.toastBackground))
+                .shadow(color: KeylooTheme.toastShadow, radius: 10, y: 4)
                 .padding(.bottom, 56)
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
@@ -406,7 +406,7 @@ private struct ImportConfirmationSheet: View {
             HStack(spacing: 10) {
                 Image(systemName: plan.hasHighRiskActions ? "exclamationmark.shield.fill" : "square.and.arrow.down")
                     .font(KeylooTypography.cardIcon)
-                    .foregroundColor(plan.hasHighRiskActions ? Color.keylooStatusWarning : Color.keylooSelectedAccent)
+                    .foregroundColor(plan.hasHighRiskActions ? KeylooTheme.statusWarning : KeylooTheme.selectedAccent)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
                         SectionHeading(

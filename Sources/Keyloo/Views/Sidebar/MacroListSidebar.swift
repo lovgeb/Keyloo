@@ -156,7 +156,7 @@ public struct MacroListSidebar: View {
                 .frame(width: 40, height: 40)
                 .overlay(
                     RoundedRectangle(cornerRadius: 10)
-                        .stroke(Color.keylooControlBorder.opacity(0.6), lineWidth: 1)
+                        .stroke(KeylooTheme.controlBorder.opacity(0.6), lineWidth: 1)
                 )
                 .overlay(
                     Image(systemName: "bolt.fill")
@@ -190,7 +190,7 @@ public struct MacroListSidebar: View {
                 .frame(width: 40, height: 40)
                 .overlay(
                     RoundedRectangle(cornerRadius: 10)
-                        .stroke(Color.keylooControlBorder.opacity(0.6), lineWidth: 1)
+                        .stroke(KeylooTheme.controlBorder.opacity(0.6), lineWidth: 1)
                 )
                 .overlay(
                     Image(systemName: "magnifyingglass")
@@ -259,7 +259,7 @@ private struct SidebarRecordButton: View {
                 systemImage: isActiveTarget ? "stop.fill" : "circle.fill"
             )
             .font(KeylooTypography.calloutSemibold)
-            .foregroundColor(.white)
+            .foregroundColor(KeylooTheme.onAccentText)
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(.borderedProminent)
@@ -290,27 +290,27 @@ private struct MacroSidebarRow: View {
             }
         }
 
-        func iconColor(isSelected: Bool) -> Color {
-            if isSelected {
-                return .white
+        func iconColor(isActiveSelection: Bool) -> Color {
+            if isActiveSelection {
+                return KeylooTheme.onAccentText
             }
             switch self {
             case .globalActionCollision:
-                return Color.keylooRecordIcon
+                return KeylooTheme.recordIcon
             case .sharedPaletteTie, .missingModifier:
-                return Color.keylooStatusWarning
+                return KeylooTheme.statusWarning
             }
         }
 
-        func borderColor(isSelected: Bool) -> Color {
-            if isSelected {
-                return Color.white.opacity(0.45)
+        func borderColor(isActiveSelection: Bool) -> Color {
+            if isActiveSelection {
+                return KeylooTheme.onAccentText.opacity(0.45)
             }
             switch self {
             case .globalActionCollision:
-                return Color.keylooRecordIcon.opacity(0.75)
+                return KeylooTheme.recordIcon.opacity(0.75)
             case .sharedPaletteTie, .missingModifier:
-                return Color.keylooStatusWarning.opacity(0.75)
+                return KeylooTheme.statusWarning.opacity(0.75)
             }
         }
 
@@ -326,10 +326,19 @@ private struct MacroSidebarRow: View {
         }
     }
 
+    @Environment(\.controlActiveState) private var controlActiveState
     let macro: Macro
     let isSelected: Bool
     let conflicts: [HotkeyConflict]
     private var metrics = KeylooScaledMetrics()
+
+    private var isActiveSelection: Bool {
+        isSelected && controlActiveState != .inactive
+    }
+
+    private var isInactiveSelection: Bool {
+        isSelected && controlActiveState == .inactive
+    }
 
     private var conflictBadgeKind: ConflictBadgeKind? {
         guard !conflicts.isEmpty else { return nil }
@@ -371,15 +380,19 @@ private struct MacroSidebarRow: View {
                 } else {
                     RoundedRectangle(cornerRadius: 6)
                         .fill(
-                            isSelected
+                            isActiveSelection
                                 ? KeylooTheme.selectedRowPillFill
-                                : KeylooTheme.accentSubtleFill
+                                : (isInactiveSelection
+                                    ? KeylooTheme.inactiveSelectedRowPillFill
+                                    : KeylooTheme.accentSubtleFill)
                         )
                         .frame(width: metrics.appIconRow, height: metrics.appIconRow)
                         .overlay(
                             Image(systemName: "bolt.fill")
                                 .font(KeylooTypography.smallIconSemibold)
-                                .foregroundColor(isSelected ? KeylooTheme.onAccentText : Color.keylooSelectedAccent)
+                                .foregroundColor(
+                                    isActiveSelection ? KeylooTheme.onAccentText : KeylooTheme.selectedAccent
+                                )
                         )
                 }
             }
@@ -387,17 +400,29 @@ private struct MacroSidebarRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(macro.name)
                     .font(KeylooTypography.bodyMedium)
-                    .foregroundColor(isSelected ? .white : .primary)
+                    .foregroundColor(
+                        isActiveSelection
+                            ? KeylooTheme.onAccentText
+                            : (isInactiveSelection ? KeylooTheme.inactiveSelectedRowText : .primary)
+                    )
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 6) {
                     Text("\(macro.actions.count) \(macro.actions.count == 1 ? "step" : "steps")")
                         .font(KeylooTypography.footnote)
-                        .foregroundColor(isSelected ? .white.opacity(0.82) : .secondary)
+                        .foregroundColor(
+                            isActiveSelection
+                                ? KeylooTheme.selectedRowSubtitle
+                                : (isInactiveSelection ? KeylooTheme.inactiveSelectedRowSubtitle : .secondary)
+                        )
                     if !macro.keyboardShortcutScope.isGlobal {
                         Text("· \(macro.keyboardShortcutScope.displayName)")
                             .font(KeylooTypography.footnote)
-                            .foregroundColor(isSelected ? .white.opacity(0.82) : .secondary)
+                            .foregroundColor(
+                                isActiveSelection
+                                    ? KeylooTheme.selectedRowSubtitle
+                                    : (isInactiveSelection ? KeylooTheme.inactiveSelectedRowSubtitle : .secondary)
+                            )
                             .lineLimit(2)
                     }
                 }
@@ -411,24 +436,38 @@ private struct MacroSidebarRow: View {
                     if let badgeKind {
                         Image(systemName: badgeKind.iconName)
                             .font(KeylooTypography.caption2Semibold)
-                            .foregroundColor(badgeKind.iconColor(isSelected: isSelected))
+                            .foregroundColor(badgeKind.iconColor(isActiveSelection: isActiveSelection))
                             .accessibilityHidden(true)
                     }
                     Text(shortcut.displayString)
                         .font(KeylooTypography.captionRoundedSemibold)
-                        .foregroundColor(isSelected ? .white : .secondary)
+                        .foregroundColor(
+                            isActiveSelection
+                                ? KeylooTheme.onAccentText
+                                : (isInactiveSelection ? KeylooTheme.inactiveSelectedRowText : .secondary)
+                        )
                 }
                 .padding(.horizontal, 5)
                 .padding(.vertical, 2)
                 .background(
                     RoundedRectangle(cornerRadius: 5)
-                        .fill(isSelected ? Color.white.opacity(0.22) : Color(NSColor.textBackgroundColor))
+                        .fill(
+                            isActiveSelection
+                                ? KeylooTheme.selectedRowPillFill
+                                : (isInactiveSelection
+                                    ? KeylooTheme.inactiveSelectedRowPillFill
+                                    : Color(NSColor.textBackgroundColor))
+                        )
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 5)
                         .stroke(
-                            badgeKind?.borderColor(isSelected: isSelected)
-                                ?? (isSelected ? Color.white.opacity(0.28) : Color(NSColor.separatorColor)),
+                            badgeKind?.borderColor(isActiveSelection: isActiveSelection)
+                                ?? (isActiveSelection
+                                    ? KeylooTheme.onAccentText.opacity(0.28)
+                                    : (isInactiveSelection
+                                        ? KeylooTheme.controlBorder
+                                        : Color(NSColor.separatorColor))),
                             lineWidth: badgeKind != nil ? 1.0 : 0.6
                         )
                 )
