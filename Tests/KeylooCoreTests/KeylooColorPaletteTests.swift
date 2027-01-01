@@ -302,4 +302,27 @@ final class KeylooColorPaletteTests: XCTestCase {
             )
         }
     }
+
+    func testInteractiveHoverAndPressedTokensPreserveTextContrast() {
+        let surfaces: [(KeylooAppearanceVariant, SRGBColor, SRGBColor)] = [
+            (.light, KeylooColorPalette.lightSurface, SRGBColor(hex: 0x000000)),
+            (.lightHighContrast, KeylooColorPalette.lightSurface, SRGBColor(hex: 0x000000)),
+            (.dark, KeylooColorPalette.darkSurface, SRGBColor(hex: 0xFFFFFF)),
+            (.darkHighContrast, KeylooColorPalette.darkSurface, SRGBColor(hex: 0xFFFFFF))
+        ]
+
+        for (variant, surface, primaryText) in surfaces {
+            let hoverBg = KeylooColorPalette.interactiveHoverFill.resolved(for: variant).composited(over: surface)
+            let pressedBg = KeylooColorPalette.interactivePressedFill.resolved(for: variant).composited(over: surface)
+            XCTAssertGreaterThanOrEqual(primaryText.contrastRatio(against: hoverBg), wcagAANormalTextMinimum)
+            XCTAssertGreaterThanOrEqual(primaryText.contrastRatio(against: pressedBg), wcagAANormalTextMinimum)
+
+            let accentText = KeylooColorPalette.accentText.resolved(for: variant)
+            let accentHoverBg = KeylooColorPalette.accentHoverFill.resolved(for: variant).composited(over: surface)
+            let accentPressedBg = KeylooColorPalette.accentPressedFill.resolved(for: variant).composited(over: surface)
+            let minimum = variant == .lightHighContrast ? wcagAAANormalTextMinimum : wcagAANormalTextMinimum
+            XCTAssertGreaterThanOrEqual(accentText.contrastRatio(against: accentHoverBg), minimum)
+            XCTAssertGreaterThanOrEqual(accentText.contrastRatio(against: accentPressedBg), minimum)
+        }
+    }
 }

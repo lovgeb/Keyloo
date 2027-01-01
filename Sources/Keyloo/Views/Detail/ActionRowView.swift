@@ -262,12 +262,8 @@ public struct ActionRowView: View, Equatable {
                         .foregroundColor(showOptions ? KeylooTheme.accentText : .secondary)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(
-                            RoundedRectangle(cornerRadius: 5)
-                                .fill(showOptions ? KeylooTheme.accentSubtleFill : Color.clear)
-                        )
                     }
-                    .buttonStyle(.accessibleIcon(cornerRadius: 5))
+                    .buttonStyle(.interactiveSubtle(cornerRadius: 5, isSelected: showOptions))
                     .accessibilityLabel(showOptions ? "Hide step options" : "Show step options")
                     .accessibilityValue(optionsAccessibilityValue)
                     .help("Step options (wait before, auto-launch)")
@@ -1476,7 +1472,7 @@ public struct ActionRowView: View, Equatable {
                             )
                             .keylooInputBorder(cornerRadius: 5, isHighlighted: isSelected)
                     }
-                    .buttonStyle(.accessibleIcon(cornerRadius: 5))
+                    .buttonStyle(.interactivePill(cornerRadius: 5, isHighlighted: isSelected))
                     .accessibilityLabel("\(option.name) modifier")
                     .accessibilityValue(isSelected ? "On" : "Off")
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -1542,7 +1538,7 @@ public struct ActionRowView: View, Equatable {
             .padding(.vertical, 4)
             .background(RoundedRectangle(cornerRadius: 6).fill(KeylooTheme.accentSubtleFill))
         }
-        .buttonStyle(.accessibleIcon(cornerRadius: 6))
+        .buttonStyle(.interactivePill(cornerRadius: 6, tone: .accent))
         .accessibilityLabel("Date format")
         .accessibilityValue(format.format(Date()))
         .popover(isPresented: $showDatePopover, arrowEdge: .bottom) {

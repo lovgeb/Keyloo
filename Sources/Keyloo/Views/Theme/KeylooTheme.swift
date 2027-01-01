@@ -29,6 +29,12 @@ public enum KeylooTheme {
     public static let statusWarning = dynamicColor(for: KeylooColorPalette.statusWarning)
     public static let selectedAccent = dynamicColor(for: KeylooColorPalette.selectedAccent)
 
+    public static let interactiveHoverFill = dynamicColor(for: KeylooColorPalette.interactiveHoverFill)
+    public static let interactivePressedFill = dynamicColor(for: KeylooColorPalette.interactivePressedFill)
+    public static let accentHoverFill = dynamicColor(for: KeylooColorPalette.accentHoverFill)
+    public static let accentPressedFill = dynamicColor(for: KeylooColorPalette.accentPressedFill)
+    public static let focusRing = selectedAccent
+
     public static func dynamicNSColor(for token: DynamicSRGBColor) -> NSColor {
         NSColor(name: nil) { appearance in
             let variant = appearanceVariant(for: appearance)

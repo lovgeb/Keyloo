@@ -103,12 +103,8 @@ public struct ClickStrategySelector: View {
                         )
                         .padding(.horizontal, 9)
                         .padding(.vertical, 3)
-                        .background(
-                            RoundedRectangle(cornerRadius: 5)
-                                .fill(isSelected ? KeylooTheme.accentSubtleFill : Color.clear)
-                        )
                 }
-                .buttonStyle(.accessibleIcon(cornerRadius: 5))
+                .buttonStyle(.interactiveSubtle(cornerRadius: 5, isSelected: isSelected))
                 .disabled(!isEnabled)
                 .accessibilityLabel("Click strategy: \(strategy.displayName)")
                 .accessibilityValue(isSelected ? "Selected" : (isEnabled ? "Not selected" : "Unavailable"))

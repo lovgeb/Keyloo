@@ -86,9 +86,8 @@ public struct SearchableAppPickerView: View {
                 }
                 .padding(.horizontal, 6)
                 .padding(.vertical, 4)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.accessibleIcon(cornerRadius: 6))
+            .buttonStyle(.interactiveRow(cornerRadius: 6))
         }
     }
 
@@ -111,7 +110,7 @@ public struct SearchableAppPickerView: View {
                 ) {
                     searchText = ""
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.interactiveIcon(cornerRadius: 6))
             }
         }
         .padding(.horizontal, 8)
@@ -154,13 +153,8 @@ public struct SearchableAppPickerView: View {
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 4)
-            .contentShape(Rectangle())
-            .background(
-                RoundedRectangle(cornerRadius: 6)
-                    .fill(isSelected ? Color.accentColor.opacity(0.12) : Color.clear)
-            )
         }
-        .buttonStyle(.accessibleIcon(cornerRadius: 6))
+        .buttonStyle(.interactiveRow(isSelected: isSelected, cornerRadius: 6))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 

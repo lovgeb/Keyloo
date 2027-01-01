@@ -311,6 +311,6 @@ public struct AccessibleTokenChipButton: View {
             .background(RoundedRectangle(cornerRadius: 5).fill(Color(NSColor.controlBackgroundColor)))
             .keylooInputBorder(cornerRadius: 5)
         }
-        .buttonStyle(.accessibleIcon(cornerRadius: 5))
+        .buttonStyle(.interactiveChip(cornerRadius: 5))
     }
 }

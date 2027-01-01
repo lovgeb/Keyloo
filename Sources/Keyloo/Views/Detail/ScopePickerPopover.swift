@@ -48,7 +48,7 @@ public struct ScopePickerPopover: View {
             } label: {
                 scopeRow(icon: "globe", title: "Everywhere", subtitle: "Works in all apps", selected: scope.isGlobal)
             }
-            .buttonStyle(.accessibleIcon(cornerRadius: 6))
+            .buttonStyle(.interactiveRow(isSelected: scope.isGlobal, cornerRadius: 6))
 
             Divider()
 
@@ -202,14 +202,8 @@ public struct ScopePickerPopover: View {
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 5)
-            .contentShape(Rectangle())
-            .background(
-                RoundedRectangle(cornerRadius: 6).fill(
-                    isSelected ? Color.accentColor.opacity(0.12) : Color.accentColor.opacity(0.06)
-                )
-            )
         }
-        .buttonStyle(.accessibleIcon(cornerRadius: 6))
+        .buttonStyle(.interactiveRow(isSelected: isSelected, cornerRadius: 6, prominence: .tinted))
         .accessibilityLabel("Use active browser tab \(recent.host)")
     }
 
@@ -276,7 +270,7 @@ public struct ScopePickerPopover: View {
                         .font(KeylooTypography.footnote)
                         .foregroundColor(.secondary)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.interactiveIcon(cornerRadius: 6))
                 .accessibilityLabel("Clear app search")
             }
         }
@@ -321,14 +315,8 @@ public struct ScopePickerPopover: View {
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 4)
-            .contentShape(Rectangle())
-            .background(
-                RoundedRectangle(cornerRadius: 6).fill(
-                    isSelected ? Color.accentColor.opacity(0.12) : Color.clear
-                )
-            )
         }
-        .buttonStyle(.accessibleIcon(cornerRadius: 6))
+        .buttonStyle(.interactiveRow(isSelected: isSelected, cornerRadius: 6))
     }
 
     private func chooseAppFromDisk() {
@@ -373,7 +361,5 @@ public struct ScopePickerPopover: View {
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 5)
-        .contentShape(Rectangle())
-        .background(RoundedRectangle(cornerRadius: 6).fill(selected ? Color.accentColor.opacity(0.12) : Color.clear))
     }
 }

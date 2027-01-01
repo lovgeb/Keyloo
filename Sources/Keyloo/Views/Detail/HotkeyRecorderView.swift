@@ -112,7 +112,13 @@ public struct HotkeyRecorderView: View {
                 )
                 .keylooInputBorder(cornerRadius: 7, isHighlighted: isCapturing)
             }
-            .buttonStyle(.accessibleIcon(cornerRadius: 7, isFocused: focusedControl == .recorder))
+            .buttonStyle(
+                .interactivePill(
+                    cornerRadius: 7,
+                    isHighlighted: isCapturing,
+                    isFocused: focusedControl == .recorder
+                )
+            )
             .focused($focusedControl, equals: .recorder)
             .accessibilityLabel("Hotkey recorder")
             .accessibilityValue(accessibilityValueText)
@@ -129,7 +135,7 @@ public struct HotkeyRecorderView: View {
                 ) {
                     clearHotkey()
                 }
-                .buttonStyle(.accessibleIcon(cornerRadius: 12, isFocused: focusedControl == .clear))
+                .buttonStyle(.interactiveIcon(cornerRadius: 12, isFocused: focusedControl == .clear))
                 .focused($focusedControl, equals: .clear)
             }
         }

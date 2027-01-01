@@ -208,7 +208,7 @@ public struct MacroDetailView: View {
                         .background(RoundedRectangle(cornerRadius: 7).fill(Color(NSColor.controlBackgroundColor)))
                         .keylooInputBorder(cornerRadius: 7)
                     }
-                    .buttonStyle(.accessibleIcon(cornerRadius: 7))
+                    .buttonStyle(.interactivePill(cornerRadius: 7))
                     .accessibilityLabel("Hotkey scope")
                     .accessibilityValue(macro.keyboardShortcutScope.displayName)
                     .popover(isPresented: $showScopePicker, arrowEdge: .bottom) {
@@ -550,7 +550,7 @@ public struct MacroDetailView: View {
             .foregroundColor(.secondary)
             .padding(.horizontal, 6)
         }
-        .buttonStyle(.accessibleIcon(cornerRadius: 6))
+        .buttonStyle(.interactiveSubtle(cornerRadius: 6))
         .popover(isPresented: $showRunHistory, arrowEdge: .bottom) {
             runHistoryPopover(logs: logs, macro: macro)
         }
@@ -647,9 +647,8 @@ public struct MacroDetailView: View {
                                     appState.highlightAction(id: failedID, in: macro.id)
                                 } label: {
                                     logSummary
-                                        .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.interactiveRow(cornerRadius: 6))
                                 .help("Highlight failing step")
                                 .accessibilityLabel(
                                     log.failedStepIndex.map { "Inspect failed step \($0)" } ?? "Inspect failed step"
