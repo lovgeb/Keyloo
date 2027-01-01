@@ -21,6 +21,8 @@ public struct MacroRunFailure: Identifiable, Equatable, Hashable, Sendable {
     public let macroName: String
     public let failedActionID: UUID?
     public let failedStepIndex: Int?
+    public let totalSteps: Int?
+    public let failedActionSummary: String?
     public let errorKind: MacroRunErrorKind
     public let message: String
     public let occurredAt: Date
@@ -31,6 +33,8 @@ public struct MacroRunFailure: Identifiable, Equatable, Hashable, Sendable {
         macroName: String,
         failedActionID: UUID? = nil,
         failedStepIndex: Int? = nil,
+        totalSteps: Int? = nil,
+        failedActionSummary: String? = nil,
         errorKind: MacroRunErrorKind,
         message: String,
         occurredAt: Date = Date()
@@ -40,6 +44,8 @@ public struct MacroRunFailure: Identifiable, Equatable, Hashable, Sendable {
         self.macroName = macroName
         self.failedActionID = failedActionID
         self.failedStepIndex = failedStepIndex
+        self.totalSteps = totalSteps
+        self.failedActionSummary = failedActionSummary
         self.errorKind = errorKind
         self.message = message
         self.occurredAt = occurredAt
@@ -56,6 +62,7 @@ public struct MacroRunLog: Identifiable, Codable, Hashable, Sendable {
     public var executedActionCount: Int
     public var failedActionID: UUID?
     public var failedStepIndex: Int?
+    public var failedActionSummary: String?
     public var errorKind: MacroRunErrorKind?
 
     private enum CodingKeys: String, CodingKey {
@@ -68,6 +75,7 @@ public struct MacroRunLog: Identifiable, Codable, Hashable, Sendable {
         case executedActionCount
         case failedActionID
         case failedStepIndex
+        case failedActionSummary
         case errorKind
     }
 
@@ -81,6 +89,7 @@ public struct MacroRunLog: Identifiable, Codable, Hashable, Sendable {
         executedActionCount: Int,
         failedActionID: UUID? = nil,
         failedStepIndex: Int? = nil,
+        failedActionSummary: String? = nil,
         errorKind: MacroRunErrorKind? = nil
     ) {
         self.id = id
@@ -92,6 +101,7 @@ public struct MacroRunLog: Identifiable, Codable, Hashable, Sendable {
         self.executedActionCount = executedActionCount
         self.failedActionID = failedActionID
         self.failedStepIndex = failedStepIndex
+        self.failedActionSummary = failedActionSummary
         self.errorKind = errorKind
     }
 
@@ -106,6 +116,7 @@ public struct MacroRunLog: Identifiable, Codable, Hashable, Sendable {
         self.executedActionCount = try container.decode(Int.self, forKey: .executedActionCount)
         self.failedActionID = try container.decodeIfPresent(UUID.self, forKey: .failedActionID)
         self.failedStepIndex = try container.decodeIfPresent(Int.self, forKey: .failedStepIndex)
+        self.failedActionSummary = try container.decodeIfPresent(String.self, forKey: .failedActionSummary)
         if let rawKind = try container.decodeIfPresent(String.self, forKey: .errorKind) {
             self.errorKind = MacroRunErrorKind(rawValue: rawKind) ?? .unknown
         } else {

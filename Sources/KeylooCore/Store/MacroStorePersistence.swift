@@ -421,32 +421,71 @@ public final class UndoRedoManager<State: Equatable> {
     private var undoStack: [State] = []
     private var redoStack: [State] = []
     public let maxHistory: Int
+    public let coalescingWindow: TimeInterval
+    private let now: () -> Date
+    private var activeCoalescingKey: String?
+    private var lastCoalescedAt: Date?
 
-    public init(maxHistory: Int = 50) {
+    public init(
+        maxHistory: Int = 50,
+        coalescingWindow: TimeInterval = 1.0,
+        now: @escaping () -> Date = Date.init
+    ) {
         self.maxHistory = max(1, maxHistory)
+        self.coalescingWindow = max(0, coalescingWindow)
+        self.now = now
     }
 
     public var canUndo: Bool { !undoStack.isEmpty }
     public var canRedo: Bool { !redoStack.isEmpty }
+    public var undoCount: Int { undoStack.count }
+    public var redoCount: Int { redoStack.count }
 
-    public func record(previousState: State, newState: State) {
+    public func record(previousState: State, newState: State, coalescingKey: String? = nil) {
         guard previousState != newState else { return }
-        recordUnchecked(previousState: previousState)
+        recordUnchecked(previousState: previousState, coalescingKey: coalescingKey)
     }
 
     /// Records a verified state transition without re-evaluating `State` equality.
-    public func recordUnchecked(previousState: State) {
+    public func recordUnchecked(previousState: State, coalescingKey: String? = nil) {
+        let timestamp = now()
+        if let key = coalescingKey,
+            !undoStack.isEmpty,
+            activeCoalescingKey == key,
+            let lastTime = lastCoalescedAt
+        {
+            let elapsed = timestamp.timeIntervalSince(lastTime)
+            if elapsed >= 0 && elapsed <= coalescingWindow {
+                lastCoalescedAt = timestamp
+                redoStack.removeAll()
+                return
+            }
+        }
+
         push(previousState, to: &undoStack)
         redoStack.removeAll()
+        if let key = coalescingKey {
+            activeCoalescingKey = key
+            lastCoalescedAt = timestamp
+        } else {
+            breakCoalescing()
+        }
+    }
+
+    public func breakCoalescing() {
+        activeCoalescingKey = nil
+        lastCoalescedAt = nil
     }
 
     public func undo(currentState: State) -> State? {
+        breakCoalescing()
         guard let previous = undoStack.popLast() else { return nil }
         push(currentState, to: &redoStack)
         return previous
     }
 
     public func redo(currentState: State) -> State? {
+        breakCoalescing()
         guard let next = redoStack.popLast() else { return nil }
         push(currentState, to: &undoStack)
         return next
@@ -455,6 +494,7 @@ public final class UndoRedoManager<State: Equatable> {
     public func clear() {
         undoStack.removeAll()
         redoStack.removeAll()
+        breakCoalescing()
     }
 
     private func push(_ state: State, to stack: inout [State]) {

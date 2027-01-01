@@ -33,6 +33,7 @@ public final class AppState {
             if selectionStore.selectedMacroID != newValue {
                 selectionStore.focusedActionID = nil
                 selectionStore.clearHighlightedAction()
+                undoRedo.breakCoalescing()
             }
             selectionStore.selectedMacroID = newValue
         }
@@ -96,6 +97,11 @@ public final class AppState {
         set { feedbackStore.statusMessage = newValue }
     }
 
+    public var browserScopeNotice: BrowserScopeNotice? {
+        get { feedbackStore.browserScopeNotice }
+        set { feedbackStore.browserScopeNotice = newValue }
+    }
+
     public var alertTitle: String? {
         get { feedbackStore.alertTitle }
         set { feedbackStore.alertTitle = newValue }
@@ -104,6 +110,16 @@ public final class AppState {
     public var alertMessage: String? {
         get { feedbackStore.alertMessage }
         set { feedbackStore.alertMessage = newValue }
+    }
+
+    public var alertPrimaryAction: AlertRecoveryAction? {
+        get { feedbackStore.alertPrimaryAction }
+        set { feedbackStore.alertPrimaryAction = newValue }
+    }
+
+    public var alertSecondaryAction: AlertRecoveryAction? {
+        get { feedbackStore.alertSecondaryAction }
+        set { feedbackStore.alertSecondaryAction = newValue }
     }
 
     public var pendingImportPlan: MacroImportPlan? {
@@ -146,9 +162,10 @@ public final class AppState {
     }
 
     public let permissions: PermissionsManager
+    public let hotkeyCaptureCoordinator: HotkeyCaptureCoordinator
     public let enhancedAX = EnhancedAXModeManager()
     public let browserHostCache: ActiveBrowserHostCache
-    public let eventMonitor = SystemEventMonitor()
+    public let eventMonitor: SystemEventMonitor
     public let shortcutRecognizer: GlobalShortcutRecognizer
     public let wiggleDetector = MouseWiggleDetector()
     public let recorder = MacroRecorder()
@@ -167,7 +184,7 @@ public final class AppState {
     public var onHideRepeatPanel: (() -> Void)?
     public var onShowHUD: (() -> Void)?
     public var onHideHUD: (() -> Void)?
-    public var onPresentAlert: ((String, String) -> Void)?
+    public var onPresentAlert: ((AlertPresentation) -> Void)?
     public var onStatusIconStateChanged: (() -> Void)?
     public var isMainWindowKey: (() -> Bool)?
 
@@ -189,9 +206,9 @@ public final class AppState {
     }
 
     private var pendingImportContext: PendingImportContext?
-    private var cancellables = Set<AnyCancellable>()
-    private var toastTask: Task<Void, Never>?
+    internal var cancellables = Set<AnyCancellable>()
     private var errorHUDDismissTask: Task<Void, Never>?
+    internal var browserScopeNoticeDismissTask: Task<Void, Never>?
     private var isHoveringErrorHUD: Bool = false
     private var importTask: Task<Void, Never>?
     private var wasRecording: Bool = false
@@ -211,9 +228,13 @@ public final class AppState {
         urlTriggerSecretStore: any URLTriggerSecretStore = KeychainURLTriggerSecretStore(),
         pasteboard: NSPasteboard = .general,
         runner: MacroRunner? = nil,
-        permissions: PermissionsManager? = nil
+        permissions: PermissionsManager? = nil,
+        eventMonitor: SystemEventMonitor? = nil,
+        hotkeyCaptureCoordinator: HotkeyCaptureCoordinator = .shared
     ) {
         self.permissions = permissions ?? PermissionsManager()
+        self.eventMonitor = eventMonitor ?? SystemEventMonitor()
+        self.hotkeyCaptureCoordinator = hotkeyCaptureCoordinator
         self.persistence = persistence
         self.persistenceWriter = DebouncedMacroPersistence(
             persistence: persistence,
@@ -328,6 +349,8 @@ public final class AppState {
             }
         }
 
+        setupBrowserScopeObservers()
+
         runner.onRunLogAppended = { [weak self] macroID, log in
             guard let self = self else { return }
             if let idx = self.macros.firstIndex(where: { $0.id == macroID }) {
@@ -343,6 +366,11 @@ public final class AppState {
             }
             .store(in: &cancellables)
         _ = AppIconCache.shared.installedWebBrowsers()
+
+        runner.onRunCompleted = { [weak self] _, _, error in
+            guard let self = self, let error = error else { return }
+            self.handleMacroRunError(error)
+        }
 
         // React to permission changes to start event tap automatically
         permissions.$isAccessibilityTrusted
@@ -384,6 +412,9 @@ public final class AppState {
             self.onStatusIconStateChanged?()
 
             if !prevRec && isRec {
+                if self.runner.lastFailure != nil {
+                    self.dismissRunFailure()
+                }
                 AccessibilityAnnouncer.shared.announce("Recording started", priority: .medium)
             } else if prevRec && !isRec {
                 AccessibilityAnnouncer.shared.announce("Recording stopped", priority: .medium)
@@ -437,6 +468,14 @@ public final class AppState {
             }
             .store(in: &cancellables)
 
+        hotkeyCaptureCoordinator.$activeRecorderID
+            .map { $0 != nil }
+            .removeDuplicates()
+            .sink { [weak self] isCapturing in
+                self?.isRecordingHotkey = isCapturing
+            }
+            .store(in: &cancellables)
+
         preferencesStore.$preferences
             .dropFirst()
             .sink { [weak self] prefs in
@@ -482,44 +521,38 @@ public final class AppState {
         let currentPreferences = prefs ?? preferences
         lastSyncedGlobalHotkeyRevision = preferencesStore.globalHotkeyRevision
         shortcutRecognizer.cyborgContinueHotkey = currentPreferences.cyborgContinueHotkey
-        shortcutRecognizer.globalActions = [
-            RegisteredGlobalAction(
-                id: "quick-launcher",
-                name: "Quick Launcher",
-                keystroke: currentPreferences.quickLauncherHotkey
-            ) { [weak self] in
+        let entries:
+            [(id: String, name: String, keystroke: Keystroke?, action: @MainActor @Sendable (AppState) -> Void)] = [
+                (
+                    "quick-launcher",
+                    "Quick Launcher",
+                    currentPreferences.quickLauncherHotkey,
+                    { $0.toggleQuickLauncher() }
+                ),
+                ("quick-record", "Quick Record", currentPreferences.quickRecordHotkey, { $0.toggleQuickRecord() }),
+                (
+                    "run-last",
+                    "Run Last Recorded",
+                    currentPreferences.runLastRecordedHotkey,
+                    { $0.runLastRecordedMacro() }
+                ),
+                (
+                    "repeat-last",
+                    "Repeat Last Recorded",
+                    currentPreferences.repeatLastRecordedHotkey,
+                    { $0.promptRepeatLastRecordedMacro() }
+                )
+            ]
+        shortcutRecognizer.globalActions = entries.compactMap { entry in
+            guard let keystroke = entry.keystroke else { return nil }
+            let action = entry.action
+            return RegisteredGlobalAction(id: entry.id, name: entry.name, keystroke: keystroke) { [weak self] in
                 Task { @MainActor [weak self] in
-                    self?.toggleQuickLauncher()
-                }
-            },
-            RegisteredGlobalAction(
-                id: "quick-record",
-                name: "Quick Record",
-                keystroke: currentPreferences.quickRecordHotkey
-            ) { [weak self] in
-                Task { @MainActor [weak self] in
-                    self?.toggleQuickRecord()
-                }
-            },
-            RegisteredGlobalAction(
-                id: "run-last",
-                name: "Run Last Recorded",
-                keystroke: currentPreferences.runLastRecordedHotkey
-            ) { [weak self] in
-                Task { @MainActor [weak self] in
-                    self?.runLastRecordedMacro()
-                }
-            },
-            RegisteredGlobalAction(
-                id: "repeat-last",
-                name: "Repeat Last Recorded",
-                keystroke: currentPreferences.repeatLastRecordedHotkey
-            ) { [weak self] in
-                Task { @MainActor [weak self] in
-                    self?.promptRepeatLastRecordedMacro()
+                    guard let self else { return }
+                    action(self)
                 }
             }
-        ]
+        }
     }
 
     // MARK: - Persistence
@@ -626,7 +659,7 @@ public final class AppState {
         showToast("Reset macro library to starter defaults")
     }
 
-    private func mutateMacro(id macroID: UUID, _ block: (inout Macro) -> Void) {
+    private func mutateMacro(id macroID: UUID, coalescingKey: String? = nil, _ block: (inout Macro) -> Void) {
         guard let idx = macros.firstIndex(where: { $0.id == macroID }) else { return }
         let previousMacro = macros[idx]
         var updatedMacro = previousMacro
@@ -643,7 +676,7 @@ public final class AppState {
         let previousList = macros
         var nextList = previousList
         nextList[idx] = updatedMacro
-        undoRedo.recordUnchecked(previousState: previousList)
+        undoRedo.recordUnchecked(previousState: previousList, coalescingKey: coalescingKey)
         macros = nextList
         if needsConflictRevisionBump {
             libraryStore.incrementShortcutRevision()
@@ -654,6 +687,7 @@ public final class AppState {
     func mutateSingleAction(
         id actionID: UUID,
         in macroID: UUID,
+        coalescingKey: String? = nil,
         _ block: (inout MacroAction) -> Void
     ) {
         guard let macroIndex = macros.firstIndex(where: { $0.id == macroID }),
@@ -669,7 +703,7 @@ public final class AppState {
         let previousList = macros
         var nextList = previousList
         nextList[macroIndex].actions[actionIndex] = updatedAction
-        undoRedo.recordUnchecked(previousState: previousList)
+        undoRedo.recordUnchecked(previousState: previousList, coalescingKey: coalescingKey)
         macros = nextList
         persistMacros(syncMacroHotkeys: false)
     }
@@ -690,26 +724,6 @@ public final class AppState {
         undoRedo.recordUnchecked(previousState: previousList)
         macros = nextList
         persistMacros(syncMacroHotkeys: false)
-    }
-
-    public func undo() {
-        guard let restored = undoRedo.undo(currentState: macros) else { return }
-        macros = restored
-        libraryStore.incrementShortcutRevision()
-        if selectedMacroID != nil && !macros.contains(where: { $0.id == selectedMacroID }) {
-            selectedMacroID = macros.first?.id
-        }
-        persistMacros(syncMacroHotkeys: true)
-        showToast("Undid last change")
-    }
-
-    public func redo() {
-        guard let restored = undoRedo.redo(currentState: macros) else { return }
-        macros = restored
-        libraryStore.incrementShortcutRevision()
-        if selectedMacroID == nil { selectedMacroID = macros.first?.id }
-        persistMacros(syncMacroHotkeys: true)
-        showToast("Redid change")
     }
 
     private func loadPreferences() {
@@ -861,19 +875,21 @@ public final class AppState {
         let previous = macros
         var next = previous
         next.removeAll { $0.id == macro.id }
-        if next.count != previous.count {
+        let didRemove = next.count != previous.count
+        if didRemove {
             undoRedo.recordUnchecked(previousState: previous)
             macros = next
-            if removedHadShortcut {
-                libraryStore.incrementShortcutRevision()
-            }
+            if removedHadShortcut { libraryStore.incrementShortcutRevision() }
             persistMacros(syncMacroHotkeys: removedHadShortcut)
         }
-        if selectedMacroID == macro.id {
-            selectedMacroID = macros.first?.id
-        }
-        if runner.lastFailure?.macroID == macro.id {
-            dismissRunFailure()
+        if selectedMacroID == macro.id { selectedMacroID = macros.first?.id }
+        if runner.lastFailure?.macroID == macro.id { dismissRunFailure() }
+        if didRemove {
+            let trimmed = macro.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let label = trimmed.isEmpty ? "Untitled Macro" : trimmed
+            showToast("Deleted macro \"\(label)\"", actionTitle: "Undo") { [weak self] in
+                self?.performUndo(showConfirmationToast: false, preferredSelectionID: macro.id)
+            }
         }
     }
 
@@ -922,8 +938,8 @@ public final class AppState {
         return true
     }
 
-    public func updateMacro(_ macro: Macro) {
-        mutateMacro(id: macro.id) { current in
+    public func updateMacro(_ macro: Macro, coalescingKey: String? = nil) {
+        mutateMacro(id: macro.id, coalescingKey: coalescingKey) { current in
             current = macro
         }
     }
@@ -936,18 +952,21 @@ public final class AppState {
         }
     }
 
-    public func updateAction(_ action: MacroAction, in macroID: UUID) {
-        mutateSingleAction(id: action.id, in: macroID) { current in
+    public func updateAction(_ action: MacroAction, in macroID: UUID, coalescingKey: String? = nil) {
+        mutateSingleAction(id: action.id, in: macroID, coalescingKey: coalescingKey) { current in
             current = action
         }
     }
 
     public func deleteAction(id actionID: UUID, from macroID: UUID) {
+        let deletedAction = macros.first(where: { $0.id == macroID })?.actions.first(where: { $0.id == actionID })
+        guard let deletedAction else { return }
         mutateActions(in: macroID) { actions in
             actions.removeAll { $0.id == actionID }
         }
-        if focusedActionID == actionID {
-            focusedActionID = nil
+        if focusedActionID == actionID { focusedActionID = nil }
+        showToast("Deleted step \"\(deletedAction.summary)\"", actionTitle: "Undo") { [weak self] in
+            self?.performUndo(showConfirmationToast: false, preferredSelectionID: macroID)
         }
     }
 
@@ -1027,13 +1046,19 @@ public final class AppState {
     }
 
     public func convertTypedTextToPaste(actionID: UUID, in macroID: UUID) {
+        var didConvert = false
         mutateSingleAction(id: actionID, in: macroID) { action in
             guard let converted = action.convertedTypedTextToPaste() else { return }
             action = converted
+            didConvert = true
+        }
+        if !didConvert {
+            showToast("Only Type Text steps can be converted to Paste")
         }
     }
 
     public func convertTypedTextToKeystrokes(actionID: UUID, in macroID: UUID) {
+        var didConvert = false
         mutateActions(in: macroID) { actions in
             guard let idx = actions.firstIndex(where: { $0.id == actionID }),
                 let expanded = actions[idx].convertedTypedTextToKeystrokes()
@@ -1042,24 +1067,43 @@ public final class AppState {
             }
             actions.remove(at: idx)
             actions.insert(contentsOf: expanded, at: idx)
+            didConvert = true
+        }
+        if !didConvert {
+            showToast("Cannot split into keystrokes: text must be non-empty ASCII")
         }
     }
 
     public func convertClickToCoordinate(actionID: UUID, in macroID: UUID) {
+        var didConvert = false
         mutateSingleAction(id: actionID, in: macroID) { action in
             guard let converted = action.convertedClickToCoordinate() else { return }
             action = converted
+            didConvert = true
+        }
+        if !didConvert {
+            showToast("Click step is already coordinate-targeted or has no saved coordinates")
         }
     }
 
     public func repickClickElement(actionID: UUID, in macroID: UUID) {
         guard permissions.isAccessibilityTrusted else {
             permissions.requestAccessibilityPrompt()
-            showToast("Grant Accessibility permission first")
+            showAccessibilityPermissionAlert(
+                message:
+                    "Enable Keyloo in System Settings → Privacy & Security → Accessibility "
+                    + "to inspect and pick UI elements."
+            )
             return
         }
-        if !eventMonitor.start() {
+        guard eventMonitor.start() else {
             permissions.refresh()
+            showAccessibilityPermissionAlert(
+                message:
+                    "Could not start the input monitor. Enable Keyloo in System Settings "
+                    + "→ Privacy & Security → Accessibility to pick UI elements."
+            )
+            return
         }
         showToast("Click the new target UI element (Esc × 2 to cancel)")
         recorder.startElementPicking { [weak self] newKind in
@@ -1077,16 +1121,24 @@ public final class AppState {
         guard !recorder.isRecording else { return }
         guard permissions.isAccessibilityTrusted else {
             permissions.requestAccessibilityPrompt()
-            showAlert(
-                title: "Accessibility Permission Required",
+            showAccessibilityPermissionAlert(
                 message:
                     "Enable Keyloo in System Settings → Privacy & Security → Accessibility "
                     + "to record keyboard and mouse actions."
             )
             return
         }
-        if !eventMonitor.start() {
+        guard eventMonitor.start() else {
             permissions.refresh()
+            showAccessibilityPermissionAlert(
+                message:
+                    "Could not start the input monitor. Enable Keyloo in System Settings "
+                    + "→ Privacy & Security → Accessibility to record keyboard and mouse actions."
+            )
+            return
+        }
+        if runner.lastFailure != nil {
+            dismissRunFailure()
         }
         recordingStore.activeTarget = macroID.map { .appendToMacro($0) } ?? .newMacro
         recorder.startRecording()
@@ -1626,6 +1678,7 @@ public final class AppState {
             isRunning: runner.isRunning,
             isWaitingForCyborg: runner.isWaitingForCyborg,
             hasFailure: runner.lastFailure != nil,
+            hasBrowserScopeNotice: feedbackStore.browserScopeNotice != nil,
             hasStatusMessage: feedbackStore.statusMessage != nil,
             isMainWindowKey: isMainWindowKey?() ?? false
         )
@@ -1636,30 +1689,17 @@ public final class AppState {
         }
     }
 
-    public func showToast(_ message: String, priority: NSAccessibilityPriorityLevel = .medium) {
-        toastTask?.cancel()
-        statusMessage = message
-        updateHUDVisibility()
-        AccessibilityAnnouncer.shared.announce(message, priority: priority)
-        toastTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 2_600_000_000)
-            if !Task.isCancelled {
-                self.statusMessage = nil
-                self.updateHUDVisibility()
-            }
-        }
-    }
-
-    public func showAlert(title: String, message: String) {
-        alertTitle = title
-        alertMessage = message
-        AccessibilityAnnouncer.shared.announce("\(title). \(message)", priority: .high)
-        onPresentAlert?(title, message)
-    }
 }
 
 @MainActor
 extension AppState {
+    private func handleMacroRunError(_ error: MacroRunnerError) {
+        guard error == .accessibilityPermissionMissing else { return }
+        permissions.refresh()
+        onShowMainWindow?()
+        showAccessibilityPermissionAlert()
+    }
+
     public func dismissRunFailure() {
         errorHUDDismissTask?.cancel()
         errorHUDDismissTask = nil

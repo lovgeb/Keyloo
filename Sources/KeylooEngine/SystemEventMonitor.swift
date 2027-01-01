@@ -383,7 +383,6 @@ public final class SystemEventMonitor: @unchecked Sendable {
         stop()
     }
 
-    @discardableResult
     public func start() -> Bool {
         let existing: (active: Bool, trackMoves: Bool, trackGestures: Bool) = lock.withLock {
             (state.isTapActive, state.trackMouseMoves, state.trackPointerGestures)

@@ -247,9 +247,84 @@ public enum MacroActionKind: Codable, Hashable, Sendable {
         .dockItemClick(itemName: name, targetBundleID: nil)
     }
 
+    /// Updates a `.dockItemClick` name, binding to a matching installed app's bundle ID if found,
+    /// or clearing any stale `targetBundleID` when the edited name no longer matches.
+    public func updatingDockItemName(
+        _ newName: String,
+        installedApps: [AppReference] = []
+    ) -> MacroActionKind {
+        guard case .dockItemClick(let currentName, let currentBundleID) = self else {
+            return self
+        }
+        let trimmedNew = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedNew.isEmpty,
+            let matched = installedApps.first(where: {
+                $0.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .caseInsensitiveCompare(trimmedNew) == .orderedSame
+            })
+        {
+            return .dockItemSelectingApp(name: matched.name, bundleID: matched.bundleID)
+        }
+        let trimmedCurrent = currentName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedNew.caseInsensitiveCompare(trimmedCurrent) == .orderedSame {
+            return .dockItemClick(itemName: newName, targetBundleID: currentBundleID)
+        }
+        return .dockItemCustom(name: newName)
+    }
+
+    /// Returns `true` when this `.systemClick` already stores valid target data for `strategy`.
+    public func hasValidClickTarget(for strategy: ClickTargetStrategy) -> Bool {
+        guard
+            case .systemClick(
+                _,
+                _,
+                _,
+                _,
+                let elementTarget,
+                let windowRelative,
+                let screenPoint,
+                _
+            ) = self
+        else {
+            return false
+        }
+        switch strategy {
+        case .element:
+            return elementTarget != nil
+        case .windowRelative:
+            guard let point = windowRelative else { return false }
+            return point.x.isFinite && point.y.isFinite
+        case .screenRelative:
+            guard let point = screenPoint else { return false }
+            return point.x.isFinite && point.y.isFinite
+        }
+    }
+
+    /// Returns `true` when `strategy` can be selected in the inline click editor.
+    /// `.element` requires an existing `elementTarget`; coordinate strategies initialize defaults if missing.
+    public func canSelectClickStrategy(_ strategy: ClickTargetStrategy) -> Bool {
+        guard case .systemClick(_, _, _, _, let elementTarget, _, _, _) = self else {
+            return false
+        }
+        switch strategy {
+        case .element:
+            return elementTarget != nil
+        case .windowRelative, .screenRelative:
+            return true
+        }
+    }
+
+    /// Click target strategies currently selectable for this action.
+    public var availableClickStrategies: [ClickTargetStrategy] {
+        guard case .systemClick = self else { return [] }
+        return ClickTargetStrategy.allCases.filter { canSelectClickStrategy($0) }
+    }
+
     /// Switches a `.systemClick` strategy and populates missing default coordinates for the selected strategy.
+    /// Refuses to switch to `.element` when `elementTarget` is `nil`.
     public func updatingClickStrategy(_ newStrategy: ClickTargetStrategy) -> MacroActionKind {
         guard
+            canSelectClickStrategy(newStrategy),
             case .systemClick(
                 let button,
                 let clickCount,
@@ -264,13 +339,22 @@ public enum MacroActionKind: Codable, Hashable, Sendable {
             return self
         }
 
+        let validWindowRelative: RelativePoint? = {
+            guard let wp = windowRelative, wp.x.isFinite, wp.y.isFinite else { return nil }
+            return wp
+        }()
+        let validScreenPoint: CodablePoint? = {
+            guard let sp = screenPoint, sp.x.isFinite, sp.y.isFinite else { return nil }
+            return sp
+        }()
+
         let resolvedWindowRelative: RelativePoint? =
             newStrategy == .windowRelative
-            ? (windowRelative ?? ClickCoordinateDefaults.windowRelative)
+            ? (validWindowRelative ?? ClickCoordinateDefaults.windowRelative)
             : windowRelative
         let resolvedScreenPoint: CodablePoint? =
             newStrategy == .screenRelative
-            ? (screenPoint ?? ClickCoordinateDefaults.screenPoint)
+            ? (validScreenPoint ?? ClickCoordinateDefaults.screenPoint)
             : screenPoint
 
         return .systemClick(
@@ -347,6 +431,47 @@ public struct MacroAction: Identifiable, Codable, Hashable, Sendable {
         return copy
     }
 
+    /// Returns `true` when this `.systemClick` already stores valid target data for `strategy`.
+    public func hasValidClickTarget(for strategy: ClickTargetStrategy) -> Bool {
+        kind.hasValidClickTarget(for: strategy)
+    }
+
+    /// Returns `true` when `strategy` can be selected in the inline click editor.
+    public func canSelectClickStrategy(_ strategy: ClickTargetStrategy) -> Bool {
+        kind.canSelectClickStrategy(strategy)
+    }
+
+    /// Click target strategies currently selectable for this action.
+    public var availableClickStrategies: [ClickTargetStrategy] { kind.availableClickStrategies }
+
+    /// Returns `true` when this action can be converted to a `.pasteText` step.
+    public var canConvertTypedTextToPaste: Bool {
+        if case .typedText = kind { return true }
+        return false
+    }
+
+    /// Returns `true` when this `.typedText` action is non-empty and every character maps to an ASCII keystroke.
+    public var canConvertTypedTextToKeystrokes: Bool {
+        guard case .typedText(let text) = kind, !text.isEmpty else { return false }
+        return text.allSatisfy { Self.keystroke(for: $0) != nil }
+    }
+
+    /// Returns `true` when this `.systemClick` action is element-targeted and has saved coordinates to convert to.
+    public var canConvertClickToCoordinate: Bool { convertedClickToCoordinate() != nil }
+
+    private static func keystroke(for character: Character) -> Keystroke? {
+        let s = String(character)
+        for key in KeyCode.allCases {
+            if key.character(withShift: false) == s {
+                return Keystroke(key: key, modifiers: [])
+            }
+            if key.character(withShift: true) == s {
+                return Keystroke(key: key, modifiers: [.shift])
+            }
+        }
+        return nil
+    }
+
     /// Converts a `.typedText` action into a `.pasteText(.customText)` action.
     public func convertedTypedTextToPaste() -> MacroAction? {
         guard case .typedText(let text) = kind else { return nil }
@@ -360,19 +485,7 @@ public struct MacroAction: Identifiable, Codable, Hashable, Sendable {
         guard case .typedText(let text) = kind else { return nil }
         var result: [MacroAction] = []
         for ch in text {
-            let s = String(ch)
-            var matched: Keystroke?
-            for key in KeyCode.allCases {
-                if key.character(withShift: false) == s {
-                    matched = Keystroke(key: key, modifiers: [])
-                    break
-                }
-                if key.character(withShift: true) == s {
-                    matched = Keystroke(key: key, modifiers: [.shift])
-                    break
-                }
-            }
-            guard let ks = matched else { return nil }
+            guard let ks = Self.keystroke(for: ch) else { return nil }
             result.append(
                 MacroAction(
                     id: UUID(),
@@ -399,7 +512,8 @@ public struct MacroAction: Identifiable, Codable, Hashable, Sendable {
                 let windowRelative,
                 let screenPoint,
                 let originalWindowSize
-            ) = kind
+            ) = kind,
+            currentStrategy == .element
         else { return nil }
 
         let targetStrategy: ClickTargetStrategy
@@ -413,7 +527,6 @@ public struct MacroAction: Identifiable, Codable, Hashable, Sendable {
             return nil
         }
 
-        if currentStrategy == targetStrategy { return nil }
         var copy = self
         copy.kind = .systemClick(
             button: button,

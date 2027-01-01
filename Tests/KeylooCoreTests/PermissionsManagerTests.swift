@@ -1,9 +1,25 @@
 import AppKit
+import ApplicationServices
 import Combine
 import Foundation
 import XCTest
 
 @testable import KeylooEngine
+
+private final class PermissionsTestBox<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Value
+
+    init(_ value: Value) {
+        self.value = value
+    }
+
+    func withLock<R>(_ body: (inout Value) -> R) -> R {
+        lock.lock()
+        defer { lock.unlock() }
+        return body(&value)
+    }
+}
 
 final class PermissionsManagerTests: XCTestCase {
     @MainActor
@@ -227,5 +243,141 @@ final class PermissionsManagerTests: XCTestCase {
         try? await Task.sleep(nanoseconds: 80_000_000)
         XCTAssertEqual(
             pollCount, countAfterDeinit, "Expected deinit to invalidate timer and remove notification observer")
+    }
+
+    @MainActor
+    func testRequestAccessibilityPromptFallsBackToSystemSettingsOnRepeatClick() {
+        var trusted = false
+        var promptCallCount = 0
+        var openSettingsCount = 0
+        let notificationCenter = NotificationCenter()
+
+        let manager = PermissionsManager(
+            trustProvider: { trusted },
+            promptTrustProvider: {
+                promptCallCount += 1
+                return trusted
+            },
+            openAccessibilitySettingsHandler: {
+                openSettingsCount += 1
+            },
+            notificationCenter: notificationCenter
+        )
+
+        // First click attempts the system prompt and does not open System Settings.
+        manager.requestAccessibilityPrompt()
+        XCTAssertEqual(promptCallCount, 1)
+        XCTAssertEqual(openSettingsCount, 0)
+        XCTAssertFalse(manager.isAccessibilityTrusted)
+
+        // Repeat clicks while still untrusted fall back to opening Accessibility Settings.
+        manager.requestAccessibilityPrompt()
+        XCTAssertEqual(promptCallCount, 1)
+        XCTAssertEqual(openSettingsCount, 1)
+        XCTAssertFalse(manager.isAccessibilityTrusted)
+
+        manager.requestAccessibilityPrompt()
+        XCTAssertEqual(promptCallCount, 1)
+        XCTAssertEqual(openSettingsCount, 2)
+
+        // Once trust is granted, clicking detects the trusted state without opening Settings.
+        trusted = true
+        manager.requestAccessibilityPrompt()
+        XCTAssertTrue(manager.isAccessibilityTrusted)
+        XCTAssertEqual(openSettingsCount, 2)
+
+        // If trust is later revoked, prompt once before falling back to Settings again.
+        trusted = false
+        manager.refresh()
+        XCTAssertFalse(manager.isAccessibilityTrusted)
+
+        manager.requestAccessibilityPrompt()
+        XCTAssertEqual(promptCallCount, 2)
+        XCTAssertEqual(openSettingsCount, 2)
+
+        manager.requestAccessibilityPrompt()
+        XCTAssertEqual(promptCallCount, 2)
+        XCTAssertEqual(openSettingsCount, 3)
+    }
+
+    func testAutomationStatusMappingFromOSStatuses() {
+        XCTAssertEqual(
+            PermissionsManager.automationStatus(fromOSStatuses: [OSStatus(noErr)]),
+            .granted
+        )
+        XCTAssertEqual(
+            PermissionsManager.automationStatus(
+                fromOSStatuses: [OSStatus(noErr), OSStatus(errAEEventNotPermitted)]
+            ),
+            .denied
+        )
+        XCTAssertEqual(
+            PermissionsManager.automationStatus(
+                fromOSStatuses: [OSStatus(errAEEventWouldRequireUserConsent)]
+            ),
+            .notDetermined
+        )
+        XCTAssertEqual(
+            PermissionsManager.automationStatus(fromOSStatuses: [OSStatus(procNotFound)]),
+            .unknown
+        )
+        XCTAssertEqual(
+            PermissionsManager.automationStatus(fromOSStatuses: []),
+            .unknown
+        )
+    }
+
+    @MainActor
+    func testRefreshAutomationStatusPublishesTransitionsFromBackgroundQueue() async {
+        let currentStatus = PermissionsTestBox<AutomationPermissionStatus>(.denied)
+        let observedBackgroundExecution = PermissionsTestBox(false)
+
+        let checkQueue = DispatchQueue(label: "app.keyloo.tests.permissions.automation")
+        let manager = PermissionsManager(
+            trustProvider: { true },
+            automationStatusProvider: {
+                if !Thread.isMainThread {
+                    observedBackgroundExecution.withLock { $0 = true }
+                }
+                return currentStatus.withLock { $0 }
+            },
+            automationCheckQueue: checkQueue,
+            notificationCenter: NotificationCenter()
+        )
+
+        let becameDenied = await waitUntil { manager.automationStatus == .denied }
+        XCTAssertTrue(becameDenied)
+        XCTAssertEqual(manager.isAutomationGranted, false)
+        XCTAssertTrue(
+            observedBackgroundExecution.withLock { $0 },
+            "Expected automation status check to execute off the main thread"
+        )
+
+        var changeCount = 0
+        let cancellable = manager.objectWillChange.sink { changeCount += 1 }
+        defer { cancellable.cancel() }
+
+        // Refreshing with unchanged status must not emit duplicate objectWillChange.
+        manager.refreshAutomationStatus()
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(changeCount, 0)
+
+        // Transitioning to .granted publishes once and flips isAutomationGranted to true.
+        currentStatus.withLock { $0 = .granted }
+
+        manager.refreshAutomationStatus()
+        let becameGranted = await waitUntil { manager.automationStatus == .granted }
+        XCTAssertTrue(becameGranted)
+        XCTAssertEqual(manager.isAutomationGranted, true)
+        XCTAssertEqual(changeCount, 1)
+
+        // Transitioning to .notDetermined maps isAutomationGranted to nil.
+        currentStatus.withLock { $0 = .notDetermined }
+
+        manager.refreshAutomationStatus()
+        let becameNotDetermined = await waitUntil { manager.automationStatus == .notDetermined }
+        XCTAssertTrue(becameNotDetermined)
+        XCTAssertNil(manager.isAutomationGranted)
+        XCTAssertEqual(changeCount, 2)
     }
 }

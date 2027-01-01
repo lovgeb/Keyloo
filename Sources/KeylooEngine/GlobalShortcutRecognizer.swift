@@ -16,6 +16,12 @@ public struct RegisteredGlobalAction {
     }
 }
 
+/// Reason a website-scoped shortcut could not be evaluated for the active browser.
+public enum WebsiteScopeBlockedReason: Equatable, Sendable {
+    case automationDenied(bundleID: String)
+    case unsupportedBrowser(bundleID: String)
+}
+
 /// Evaluates global hotkeys, scoped macro shortcuts (`.website` > `.app` > `.global`),
 /// double-tap Escape abort, and optional Cyborg Wait Enter continuation.
 /// All mutable state is synchronized via an internal lock so `handleKeystroke(_:now:)` can
@@ -47,15 +53,19 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
         var onMacroConflictTriggered: (([Macro]) -> Void)?
         var onDoubleEscapeAbort: (() -> Void)?
         var onCyborgEnterPressed: (() -> Void)?
+        var onWebsiteScopeBlocked: ((WebsiteScopeBlockedReason) -> Void)?
         var shouldConsumeDoubleEscapeAbort: (() -> Bool)?
         var activeAppBundleIDProvider: (() -> String?)?
         var cachedFrontmostBundleID: String?
         var lastEscapeTime: TimeInterval?
+        var lastWebsiteScopeBlockedNoticeByBundleID: [String: TimeInterval] = [:]
     }
 
     private let lock = NSLock()
     private var state = State()
     private let doubleEscapeWindow: TimeInterval = 0.45
+    private let websiteScopeBlockedThrottleInterval: TimeInterval
+    private let noticeQueue: DispatchQueue
     private var workspaceObserver: NSObjectProtocol?
 
     public let browserHostCache: ActiveBrowserHostCache
@@ -138,6 +148,13 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
         set { lock.withLock { state.onCyborgEnterPressed = newValue } }
     }
 
+    /// Invoked asynchronously (and throttled per bundle ID) when a website-scoped hotkey matches
+    /// no fallback macro because Automation permission was denied or the active browser is unsupported.
+    public var onWebsiteScopeBlocked: ((WebsiteScopeBlockedReason) -> Void)? {
+        get { lock.withLock { state.onWebsiteScopeBlocked } }
+        set { lock.withLock { state.onWebsiteScopeBlocked = newValue } }
+    }
+
     /// Optional guard returning `true` when an abortable mode (recording, running, or element picking)
     /// is active so the second Escape press in a double-Escape abort is consumed instead of leaking through.
     public var shouldConsumeDoubleEscapeAbort: (() -> Bool)? {
@@ -161,9 +178,16 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
 
     public init(
         browserHostCache: ActiveBrowserHostCache = ActiveBrowserHostCache(),
-        activeAppBundleIDProvider: (() -> String?)? = nil
+        activeAppBundleIDProvider: (() -> String?)? = nil,
+        websiteScopeBlockedThrottleInterval: TimeInterval = 15.0,
+        noticeQueue: DispatchQueue = DispatchQueue(
+            label: "app.keyloo.shortcut-recognizer.notices",
+            qos: .utility
+        )
     ) {
         self.browserHostCache = browserHostCache
+        self.websiteScopeBlockedThrottleInterval = max(0, websiteScopeBlockedThrottleInterval)
+        self.noticeQueue = noticeQueue
         self.state.activeAppBundleIDProvider = activeAppBundleIDProvider
 
         if activeAppBundleIDProvider == nil {
@@ -205,6 +229,41 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
         }
     }
 
+    /// Clears website-scope blocked notice throttling for a specific bundle ID or all bundle IDs.
+    public func resetWebsiteScopeBlockedThrottle(for bundleID: String? = nil) {
+        lock.withLock {
+            if let bundleID = bundleID?.lowercased() {
+                state.lastWebsiteScopeBlockedNoticeByBundleID.removeValue(forKey: bundleID)
+            } else {
+                state.lastWebsiteScopeBlockedNoticeByBundleID.removeAll()
+            }
+        }
+    }
+
+    private func emitWebsiteScopeBlockedIfAllowed(
+        _ reason: WebsiteScopeBlockedReason,
+        bundleID: String,
+        now: TimeInterval,
+        handler: ((WebsiteScopeBlockedReason) -> Void)?
+    ) {
+        guard let handler = handler else { return }
+        let normalizedKey = bundleID.lowercased()
+        let shouldEmit: Bool = lock.withLock {
+            if let last = state.lastWebsiteScopeBlockedNoticeByBundleID[normalizedKey],
+                now - last < websiteScopeBlockedThrottleInterval
+            {
+                return false
+            }
+            state.lastWebsiteScopeBlockedNoticeByBundleID[normalizedKey] = now
+            return true
+        }
+        if shouldEmit {
+            noticeQueue.async {
+                handler(reason)
+            }
+        }
+    }
+
     /// Returns `true` if the keystroke was consumed and should not propagate to the focused app.
     public func handleKeystroke(_ keystroke: Keystroke, now: TimeInterval = Date().timeIntervalSince1970) -> Bool {
         enum Decision {
@@ -216,7 +275,8 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
                 provider: (() -> String?)?,
                 cachedBundleID: String?,
                 onMacroTriggered: ((Macro) -> Void)?,
-                onMacroConflictTriggered: (([Macro]) -> Void)?
+                onMacroConflictTriggered: (([Macro]) -> Void)?,
+                onWebsiteScopeBlocked: ((WebsiteScopeBlockedReason) -> Void)?
             )
             case passThrough
         }
@@ -276,7 +336,8 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
                 provider: state.activeAppBundleIDProvider,
                 cachedBundleID: state.cachedFrontmostBundleID,
                 onMacroTriggered: state.onMacroTriggered,
-                onMacroConflictTriggered: state.onMacroConflictTriggered
+                onMacroConflictTriggered: state.onMacroConflictTriggered,
+                onWebsiteScopeBlocked: state.onWebsiteScopeBlocked
             )
         }
 
@@ -299,7 +360,8 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
             let provider,
             let cachedBundleID,
             let onMacroTriggered,
-            let onMacroConflictTriggered
+            let onMacroConflictTriggered,
+            let onWebsiteScopeBlocked
         ):
             let activeAppID: String?
             if bucket.hasAppOrWebsiteScope {
@@ -307,13 +369,17 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
             } else {
                 activeAppID = nil
             }
+            let lookupState: BrowserHostLookupState
             let normalizedActiveHost: String?
-            if bucket.hasWebsiteScope,
-                let rawHost = browserHostCache.cachedHost(for: activeAppID),
-                !rawHost.isEmpty
-            {
-                normalizedActiveHost = ShortcutScope.normalizeHost(rawHost)
+            if bucket.hasWebsiteScope {
+                lookupState = browserHostCache.cachedLookupState(for: activeAppID)
+                if case .host(let rawHost) = lookupState, !rawHost.isEmpty {
+                    normalizedActiveHost = ShortcutScope.normalizeHost(rawHost)
+                } else {
+                    normalizedActiveHost = nil
+                }
             } else {
+                lookupState = .unavailable
                 normalizedActiveHost = nil
             }
 
@@ -332,6 +398,27 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
                     onMacroTriggered?(matched[0])
                 }
                 return true
+            }
+
+            if bucket.hasWebsiteScope {
+                switch lookupState {
+                case .automationDenied(let bundleID):
+                    emitWebsiteScopeBlockedIfAllowed(
+                        .automationDenied(bundleID: bundleID),
+                        bundleID: bundleID,
+                        now: now,
+                        handler: onWebsiteScopeBlocked
+                    )
+                case .unsupportedBrowser(let bundleID):
+                    emitWebsiteScopeBlockedIfAllowed(
+                        .unsupportedBrowser(bundleID: bundleID),
+                        bundleID: bundleID,
+                        now: now,
+                        handler: onWebsiteScopeBlocked
+                    )
+                case .host, .unavailable:
+                    break
+                }
             }
             return false
 
