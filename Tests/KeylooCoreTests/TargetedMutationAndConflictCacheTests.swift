@@ -508,7 +508,7 @@ final class TargetedMutationAndConflictCacheTests: XCTestCase {
         )
     }
 
-    func testCoalescedTextEditsPreserveDeletedMacroAndKeepLiveStoreUpdated() throws {
+    func testCoalescedEditsPreserveDeletedMacroInHistory() throws {
         let deletedMacro = Macro(name: "Delete Me", actions: [MacroAction(kind: .manualWait(seconds: 1.0))])
         let editedMacro = Macro(
             name: "Editor Target",
@@ -545,7 +545,7 @@ final class TargetedMutationAndConflictCacheTests: XCTestCase {
         XCTAssertTrue(appState.macros.contains(where: { $0.id == deletedMacro.id }))
     }
 
-    func testDeleteMacroAndDeleteActionShowInteractiveUndoToastAndRestoreOnClick() throws {
+    func testDeleteMacroAndActionShowUndoToastAndRestore() throws {
         let waitAction = MacroAction(kind: .manualWait(seconds: 1.0))
         let typedAction = MacroAction(kind: .typedText(text: "Hello"))
         let firstMacro = Macro(name: "Deploy Staging", actions: [typedAction, waitAction])
@@ -613,7 +613,7 @@ final class TargetedMutationAndConflictCacheTests: XCTestCase {
         XCTAssertNil(appState.selectedMacroID)
     }
 
-    func testAppDelegateRoutesUndoAndRedoToEditableTextViewBeforeAppState() throws {
+    func testAppDelegateRoutesUndoRedoToEditableTextView() throws {
         let delegate = AppDelegate()
         delegate.appState.libraryStore.isPersistenceBlocked = true
         delegate.appState.persistenceWriter.cancelPendingSave()

@@ -1019,7 +1019,7 @@ final class MacroModelAndCodableTests: XCTestCase {
         XCTAssertEqual(futureDecoded.errorKind, .unknown)
     }
 
-    func testUndoRedoManagerCoalescesRapidEditsOnSameFieldWithinIdleWindow() {
+    func testUndoRedoCoalescesRapidEditsWithinIdleWindow() {
         var currentTime = Date(timeIntervalSince1970: 1_000)
         let history = UndoRedoManager<String>(maxHistory: 50, coalescingWindow: 1.0, now: { currentTime })
 
@@ -1038,7 +1038,7 @@ final class MacroModelAndCodableTests: XCTestCase {
         XCTAssertEqual(history.redo(currentState: ""), text)
     }
 
-    func testUndoRedoManagerBreaksCoalescingOnIdleWindowFieldSwitchStructuralEditAndUndo() {
+    func testUndoRedoBreaksCoalescingOnTimeoutFieldOrUndo() {
         var currentTime = Date(timeIntervalSince1970: 2_000)
         let history = UndoRedoManager<String>(maxHistory: 50, coalescingWindow: 1.0, now: { currentTime })
 

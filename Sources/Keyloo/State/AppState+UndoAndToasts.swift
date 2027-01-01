@@ -52,10 +52,11 @@ extension AppState {
             message,
             duration: duration,
             actionTitle: actionTitle,
-            action: action
-        ) { [weak self] in
-            self?.updateHUDVisibility()
-        }
+            action: action,
+            onVisibilityChanged: { [weak self] in
+                self?.updateHUDVisibility()
+            }
+        )
     }
 
     public func dismissToast() {
