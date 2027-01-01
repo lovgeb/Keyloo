@@ -44,6 +44,7 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
         var isWaitingForCyborg: Bool = false
         var cyborgContinueHotkey: Keystroke = Keystroke(key: .return, modifiers: [.control, .option])
         var onMacroTriggered: ((Macro) -> Void)?
+        var onMacroConflictTriggered: (([Macro]) -> Void)?
         var onDoubleEscapeAbort: (() -> Void)?
         var onCyborgEnterPressed: (() -> Void)?
         var shouldConsumeDoubleEscapeAbort: (() -> Bool)?
@@ -120,6 +121,11 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
     public var onMacroTriggered: ((Macro) -> Void)? {
         get { lock.withLock { state.onMacroTriggered } }
         set { lock.withLock { state.onMacroTriggered = newValue } }
+    }
+
+    public var onMacroConflictTriggered: (([Macro]) -> Void)? {
+        get { lock.withLock { state.onMacroConflictTriggered } }
+        set { lock.withLock { state.onMacroConflictTriggered = newValue } }
     }
 
     public var onDoubleEscapeAbort: (() -> Void)? {
@@ -209,7 +215,8 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
                 bucket: MacroBucket,
                 provider: (() -> String?)?,
                 cachedBundleID: String?,
-                onMacroTriggered: ((Macro) -> Void)?
+                onMacroTriggered: ((Macro) -> Void)?,
+                onMacroConflictTriggered: (([Macro]) -> Void)?
             )
             case passThrough
         }
@@ -266,7 +273,8 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
                 bucket: bucket,
                 provider: state.activeAppBundleIDProvider,
                 cachedBundleID: state.cachedFrontmostBundleID,
-                onMacroTriggered: state.onMacroTriggered
+                onMacroTriggered: state.onMacroTriggered,
+                onMacroConflictTriggered: state.onMacroConflictTriggered
             )
         }
 
@@ -284,7 +292,7 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
             handler()
             return true
 
-        case .resolveScopedMacro(let bucket, let provider, let cachedBundleID, let onMacroTriggered):
+        case .resolveScopedMacro(let bucket, let provider, let cachedBundleID, let onMacroTriggered, let onMacroConflictTriggered):
             let activeAppID: String?
             if bucket.hasAppOrWebsiteScope {
                 activeAppID = provider != nil ? provider?() : cachedBundleID
@@ -300,12 +308,20 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
                 normalizedActiveHost = nil
             }
 
-            if let matched = resolveMacro(
+            let matched = resolveMacros(
                 in: bucket,
                 activeAppBundleID: activeAppID,
                 normalizedActiveWebsiteHost: normalizedActiveHost
-            ) {
-                onMacroTriggered?(matched)
+            )
+            if matched.count == 1 {
+                onMacroTriggered?(matched[0])
+                return true
+            } else if matched.count > 1 {
+                if let onMacroConflictTriggered {
+                    onMacroConflictTriggered(matched)
+                } else {
+                    onMacroTriggered?(matched[0])
+                }
                 return true
             }
             return false
@@ -361,18 +377,17 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
         return index
     }
 
-    private func resolveMacro(
+    private func resolveMacros(
         in bucket: MacroBucket,
         activeAppBundleID: String?,
         normalizedActiveWebsiteHost: String?
-    ) -> Macro? {
-        var bestMatch: Macro?
+    ) -> [Macro] {
+        var bestMatches: [Macro] = []
         var bestSpecificity = -1
 
         for entry in bucket.entries {
             let specificity = entry.macro.keyboardShortcutScope.specificity
-            // Strictly greater preserves first-match insertion order on specificity ties.
-            if specificity <= bestSpecificity {
+            if specificity < bestSpecificity {
                 continue
             }
             if entry.macro.keyboardShortcutScope.matchesContext(
@@ -381,11 +396,15 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
                 isActiveWebsiteHostNormalized: true,
                 normalizedTargetHost: entry.normalizedWebsiteHost
             ) {
-                bestMatch = entry.macro
-                bestSpecificity = specificity
+                if specificity > bestSpecificity {
+                    bestMatches = [entry.macro]
+                    bestSpecificity = specificity
+                } else {
+                    bestMatches.append(entry.macro)
+                }
             }
         }
 
-        return bestMatch
+        return bestMatches
     }
 }

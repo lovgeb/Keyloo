@@ -14,6 +14,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private var preferencesWindow: NSWindow?
     private var hudPanel: FloatingHUDPanel?
     private var quickLauncherPanel: QuickLauncherPanel?
+    private var conflictPalettePanel: ConflictPalettePanel?
     private var repeatMacroPanel: RepeatMacroPanel?
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
@@ -96,6 +97,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         appState.onShowPreferences = { [weak self] in self?.showPreferencesWindow() }
         appState.onShowQuickLauncher = { [weak self] in self?.showQuickLauncherPanel() }
         appState.onHideQuickLauncher = { [weak self] in self?.quickLauncherPanel?.hidePanel() }
+        appState.onShowConflictPalette = { [weak self] in self?.showConflictPalettePanel() }
+        appState.onHideConflictPalette = { [weak self] in self?.conflictPalettePanel?.hidePanel() }
         appState.onShowRepeatPanel = { [weak self] macro in self?.showRepeatMacroPanel(for: macro) }
         appState.onHideRepeatPanel = { [weak self] in self?.repeatMacroPanel?.hidePanel() }
         appState.onShowHUD = { [weak self] in self?.showHUDPanel() }
@@ -192,6 +195,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             quickLauncherPanel = QuickLauncherPanel(appState: appState)
         }
         quickLauncherPanel?.positionAndFocus()
+    }
+
+    private func showConflictPalettePanel() {
+        if conflictPalettePanel == nil {
+            conflictPalettePanel = ConflictPalettePanel(appState: appState)
+        }
+        conflictPalettePanel?.positionAndFocus()
     }
 
     private func showRepeatMacroPanel(for macro: Macro) {

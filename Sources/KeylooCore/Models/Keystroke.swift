@@ -305,17 +305,49 @@ public enum HotkeyValidator {
         return conflicts
     }
 
-    /// Resolves the highest-precedence macro matching a keystroke in the current context.
-    public static func resolveMacro(
+    /// Validates a global Keyloo action hotkey against missing modifiers, other global actions,
+    /// and all user macros (across global, app, and website scopes) that it would shadow.
+    public static func validateGlobalAction(
+        _ keystroke: Keystroke,
+        actionName: String,
+        against macros: [Macro],
+        globalActions: [(name: String, keystroke: Keystroke)]
+    ) -> [HotkeyConflict] {
+        var conflicts: [HotkeyConflict] = []
+
+        if let missingModifier = missingModifierConflict(for: keystroke) {
+            conflicts.append(missingModifier)
+        }
+
+        for reserved in globalActions where reserved.name != actionName && reserved.keystroke.matches(keystroke) {
+            conflicts.append(.reservedGlobalAction(actionName: reserved.name))
+        }
+
+        for macro in macros {
+            guard let existing = macro.keyboardShortcut, existing.matches(keystroke) else { continue }
+            conflicts.append(
+                .duplicateMacro(
+                    macroName: macro.name,
+                    scopeName: macro.keyboardShortcutScope.displayName
+                )
+            )
+        }
+
+        return conflicts
+    }
+
+    /// Resolves all macros tied at the highest matching scope specificity for a keystroke
+    /// in the current context, preserving insertion order.
+    public static func resolveMacros(
         for keystroke: Keystroke,
         in macros: [Macro],
         activeAppBundleID: String?,
         activeWebsiteHost: String?
-    ) -> Macro? {
+    ) -> [Macro] {
         let normalizedKey = keystroke.normalized
         var cachedNormalizedActiveHost: String?
         var hasNormalizedActiveHost = false
-        var bestMatch: Macro?
+        var bestMatches: [Macro] = []
         var bestSpecificity = -1
 
         for macro in macros {
@@ -325,8 +357,7 @@ public enum HotkeyValidator {
             }
 
             let specificity = macro.keyboardShortcutScope.specificity
-            // Strictly greater preserves first-match insertion order on specificity ties.
-            if specificity <= bestSpecificity {
+            if specificity < bestSpecificity {
                 continue
             }
 
@@ -352,11 +383,30 @@ public enum HotkeyValidator {
             }
 
             if matches {
-                bestMatch = macro
-                bestSpecificity = specificity
+                if specificity > bestSpecificity {
+                    bestMatches = [macro]
+                    bestSpecificity = specificity
+                } else {
+                    bestMatches.append(macro)
+                }
             }
         }
 
-        return bestMatch
+        return bestMatches
+    }
+
+    /// Resolves the highest-precedence macro matching a keystroke in the current context.
+    public static func resolveMacro(
+        for keystroke: Keystroke,
+        in macros: [Macro],
+        activeAppBundleID: String?,
+        activeWebsiteHost: String?
+    ) -> Macro? {
+        resolveMacros(
+            for: keystroke,
+            in: macros,
+            activeAppBundleID: activeAppBundleID,
+            activeWebsiteHost: activeWebsiteHost
+        ).first
     }
 }

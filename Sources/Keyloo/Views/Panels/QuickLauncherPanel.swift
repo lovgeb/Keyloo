@@ -516,7 +516,7 @@ private struct QuickLauncherView: View {
     }
 }
 
-private struct KeyHandlingBridge: NSViewRepresentable {
+internal struct KeyHandlingBridge: NSViewRepresentable {
     let isActive: Bool
     let onKeyDown: (NSEvent) -> Bool
 

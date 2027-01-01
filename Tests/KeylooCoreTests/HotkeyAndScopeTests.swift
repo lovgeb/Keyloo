@@ -1,4 +1,5 @@
 import Foundation
+import Keyloo
 import KeylooCore
 import KeylooEngine
 import XCTest
@@ -569,5 +570,220 @@ final class HotkeyAndScopeTests: XCTestCase {
         }
 
         XCTAssertEqual(group.wait(timeout: .now() + 5.0), .success)
+    }
+
+    func testResolveMacrosReturnsAllTiedHighestSpecificityMatchesInInsertionOrder() {
+        let shortcut = Keystroke(key: .k, modifiers: [.control, .option])
+        let global1 = Macro(name: "Global One", keyboardShortcut: shortcut, keyboardShortcutScope: .global)
+        let global2 = Macro(name: "Global Two", keyboardShortcut: shortcut, keyboardShortcutScope: .global)
+        let chrome1 = Macro(name: "Chrome Bold", keyboardShortcut: shortcut, keyboardShortcutScope: .app(bundleID: "com.google.Chrome", appName: "Chrome"))
+        let chrome2 = Macro(name: "Chrome Italic", keyboardShortcut: shortcut, keyboardShortcutScope: .app(bundleID: "com.google.Chrome", appName: "Chrome"))
+        let githubOnly = Macro(name: "GitHub Only", keyboardShortcut: shortcut, keyboardShortcutScope: .website(host: "github.com"))
+
+        let macros = [global1, global2, chrome1, chrome2, githubOnly]
+
+        // Single website macro wins over tied app & global macros
+        let onGitHub = HotkeyValidator.resolveMacros(
+            for: shortcut,
+            in: macros,
+            activeAppBundleID: "com.google.Chrome",
+            activeWebsiteHost: "gist.github.com"
+        )
+        XCTAssertEqual(onGitHub.map(\.id), [githubOnly.id])
+
+        // Two tied app macros win over tied global macros, preserving insertion order
+        let onOtherSite = HotkeyValidator.resolveMacros(
+            for: shortcut,
+            in: macros,
+            activeAppBundleID: "com.google.Chrome",
+            activeWebsiteHost: "example.com"
+        )
+        XCTAssertEqual(onOtherSite.map(\.id), [chrome1.id, chrome2.id])
+
+        // Two tied global macros returned in insertion order when no app/website scope matches
+        let inNotes = HotkeyValidator.resolveMacros(
+            for: shortcut,
+            in: macros,
+            activeAppBundleID: "com.apple.Notes",
+            activeWebsiteHost: nil
+        )
+        XCTAssertEqual(inNotes.map(\.id), [global1.id, global2.id])
+    }
+
+    func testGlobalShortcutRecognizerFiresConflictCallbackOnlyOnTies() {
+        let shortcut = Keystroke(key: .f, modifiers: [.control, .option])
+        let global1 = Macro(name: "Format Bold", keyboardShortcut: shortcut, keyboardShortcutScope: .global)
+        let global2 = Macro(name: "Format Italic", keyboardShortcut: shortcut, keyboardShortcutScope: .global)
+        let notesSingle = Macro(
+            name: "Notes Format",
+            keyboardShortcut: shortcut,
+            keyboardShortcutScope: .app(bundleID: "com.apple.Notes", appName: "Notes")
+        )
+
+        var activeBundleID: String? = "com.apple.Safari"
+        let recognizer = GlobalShortcutRecognizer(activeAppBundleIDProvider: { activeBundleID })
+        recognizer.macros = [global1, global2, notesSingle]
+
+        var singleTriggered: [UUID] = []
+        var conflictTriggered: [[UUID]] = []
+        recognizer.onMacroTriggered = { singleTriggered.append($0.id) }
+        recognizer.onMacroConflictTriggered = { conflictTriggered.append($0.map(\.id)) }
+
+        // In Safari: two global macros tie -> fires onMacroConflictTriggered, NOT onMacroTriggered
+        XCTAssertTrue(recognizer.handleKeystroke(shortcut))
+        XCTAssertTrue(singleTriggered.isEmpty)
+        XCTAssertEqual(conflictTriggered, [[global1.id, global2.id]])
+
+        // In Notes: single higher-specificity app macro wins -> fires onMacroTriggered immediately
+        activeBundleID = "com.apple.Notes"
+        XCTAssertTrue(recognizer.handleKeystroke(shortcut))
+        XCTAssertEqual(singleTriggered, [notesSingle.id])
+        XCTAssertEqual(conflictTriggered.count, 1)
+    }
+
+    func testConflictPaletteTriggerKeyAllocatorDeterministicAndUnique() {
+        // Word-initial distinguishing letters
+        let formattingMacros = [
+            Macro(name: "Format Bold"),
+            Macro(name: "Format Italic"),
+            Macro(name: "Format Code")
+        ]
+        let formattingEntries = ConflictPaletteAllocator.assignTriggerKeys(to: formattingMacros)
+        XCTAssertEqual(formattingEntries.map(\.triggerKey), ["F", "I", "C"])
+        XCTAssertEqual(formattingEntries.map(\.highlightedCharacterOffset), [0, 7, 7])
+
+        // Secondary letter fallback when word initials collide
+        let prefixMacros = [
+            Macro(name: "Alpha"),
+            Macro(name: "Alps"),
+            Macro(name: "Alt")
+        ]
+        let prefixEntries = ConflictPaletteAllocator.assignTriggerKeys(to: prefixMacros)
+        XCTAssertEqual(prefixEntries.map(\.triggerKey), ["A", "L", "T"])
+        XCTAssertEqual(prefixEntries.map(\.highlightedCharacterOffset), [0, 1, 2])
+
+        // Numeric 1..9 fallback when letters are exhausted or absent
+        let fallbackMacros = [
+            Macro(name: "A"),
+            Macro(name: "a"),
+            Macro(name: "---"),
+            Macro(name: "")
+        ]
+        let fallbackEntries = ConflictPaletteAllocator.assignTriggerKeys(to: fallbackMacros)
+        XCTAssertEqual(fallbackEntries.map(\.triggerKey), ["A", "1", "2", "3"])
+        XCTAssertEqual(fallbackEntries.map(\.highlightedCharacterOffset), [0, nil, nil, nil])
+
+        // Case-insensitive letter match and positional 1..9 digit fallback
+        XCTAssertEqual(
+            ConflictPaletteAllocator.entry(matchingCharacter: "i", in: formattingEntries)?.id,
+            formattingMacros[1].id
+        )
+        XCTAssertEqual(
+            ConflictPaletteAllocator.entry(matchingCharacter: "3", in: formattingEntries)?.id,
+            formattingMacros[2].id
+        )
+        // Explicit numeric trigger key takes precedence over positional index
+        XCTAssertEqual(
+            ConflictPaletteAllocator.entry(matchingCharacter: "1", in: fallbackEntries)?.id,
+            fallbackMacros[1].id
+        )
+
+        // Exhausting all 26 letters + 9 digits assigns nil for 36th+ entries without crashing
+        let manyMacros = (0..<37).map { Macro(name: "X\($0)") }
+        let manyEntries = ConflictPaletteAllocator.assignTriggerKeys(to: manyMacros)
+        let assignedKeys = manyEntries.compactMap(\.triggerKey)
+        XCTAssertEqual(Set(assignedKeys).count, assignedKeys.count)
+        XCTAssertEqual(assignedKeys.count, 10) // "X" + "1"..."9"
+        XCTAssertNil(manyEntries[10].triggerKey)
+    }
+
+    func testValidateGlobalActionDetectsDuplicateGlobalActionsShadowedMacrosAndMissingModifiers() {
+        let shared = Keystroke(key: .space, modifiers: [.option, .command])
+        let appScopedMacro = Macro(
+            name: "Chrome Search",
+            keyboardShortcut: shared,
+            keyboardShortcutScope: .app(bundleID: "com.google.Chrome", appName: "Chrome")
+        )
+        let websiteScopedMacro = Macro(
+            name: "GitHub Action",
+            keyboardShortcut: shared,
+            keyboardShortcutScope: .website(host: "github.com")
+        )
+        let globalActions: [(name: String, keystroke: Keystroke)] = [
+            ("Quick Launcher", shared),
+            ("Quick Record", shared),
+            ("Run Last Recorded", Keystroke(key: .l, modifiers: [.control, .option, .command])),
+            ("Repeat Last Recorded", Keystroke(key: .p, modifiers: [.control, .option, .command]))
+        ]
+
+        let conflicts = HotkeyValidator.validateGlobalAction(
+            shared,
+            actionName: "Quick Launcher",
+            against: [appScopedMacro, websiteScopedMacro],
+            globalActions: globalActions
+        )
+
+        // Excludes self ("Quick Launcher"), flags duplicate global action AND shadowed app/website macros
+        XCTAssertFalse(conflicts.contains(.reservedGlobalAction(actionName: "Quick Launcher")))
+        XCTAssertTrue(conflicts.contains(.reservedGlobalAction(actionName: "Quick Record")))
+        XCTAssertTrue(conflicts.contains(.duplicateMacro(macroName: "Chrome Search", scopeName: "Chrome")))
+        XCTAssertTrue(conflicts.contains(.duplicateMacro(macroName: "GitHub Action", scopeName: "github.com")))
+
+        // Plain unmodified key triggers missing-modifier warning
+        let plainConflicts = HotkeyValidator.validateGlobalAction(
+            Keystroke(key: .k, modifiers: []),
+            actionName: "Quick Launcher",
+            against: [],
+            globalActions: globalActions
+        )
+        XCTAssertEqual(plainConflicts, [.missingModifiers(character: "k")])
+    }
+
+    @MainActor
+    func testAppStateConflictPaletteSuppressesTriggersAndRestoresOnDismiss() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("keyloo-conflict-palette-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let storeURL = tempDir.appendingPathComponent("macros.json")
+        let persistence = MacroStorePersistence(fileURL: storeURL)
+
+        let shared = Keystroke(key: .b, modifiers: [.control, .option])
+        let macroA = Macro(name: "Bold", keyboardShortcut: shared, keyboardShortcutScope: .global)
+        let macroB = Macro(name: "Bullet", keyboardShortcut: shared, keyboardShortcutScope: .global)
+        try persistence.save([macroA, macroB])
+
+        let suiteName = "app.keyloo.conflict.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
+        let appState = AppState(
+            persistence: persistence,
+            persistenceDebounceInterval: 60.0,
+            userDefaults: defaults
+        )
+        let writer = appState.persistenceWriter
+        addTeardownBlock {
+            writer.cancelPendingSave()
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        var showCount = 0
+        var hideCount = 0
+        appState.onShowConflictPalette = { showCount += 1 }
+        appState.onHideConflictPalette = { hideCount += 1 }
+
+        XCTAssertFalse(appState.isConflictPaletteVisible)
+        XCTAssertFalse(appState.shortcutRecognizer.suppressMacroTriggers)
+
+        appState.showConflictPalette(for: [macroA, macroB], keystroke: shared)
+        XCTAssertTrue(appState.isConflictPaletteVisible)
+        XCTAssertTrue(appState.shortcutRecognizer.suppressMacroTriggers)
+        XCTAssertEqual(showCount, 1)
+        XCTAssertEqual(appState.conflictPaletteStore.entries.map(\.triggerKey), ["B", "U"])
+
+        appState.hideConflictPalette(restorePreviousApp: false)
+        XCTAssertFalse(appState.isConflictPaletteVisible)
+        XCTAssertFalse(appState.shortcutRecognizer.suppressMacroTriggers)
+        XCTAssertEqual(hideCount, 1)
+        XCTAssertTrue(appState.conflictPaletteStore.entries.isEmpty)
     }
 }

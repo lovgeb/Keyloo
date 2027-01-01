@@ -105,6 +105,17 @@ public final class LauncherStore: ObservableObject {
     public init() {}
 }
 
+/// Domain store for the floating Conflict Palette when multiple macros share a triggered hotkey.
+@MainActor
+public final class ConflictPaletteStore: ObservableObject {
+    @Published public var isVisible: Bool = false
+    @Published public var triggeredKeystroke: Keystroke?
+    @Published public var entries: [ConflictPaletteEntry] = []
+    @Published public var activeAppWhenOpened: AppReference?
+
+    public init() {}
+}
+
 /// Caches `HotkeyValidator.validate` results keyed by monotonic library and global-hotkey
 /// revision counters so repeated conflict lookups on cache hits run in O(1) time with zero allocations.
 @MainActor

@@ -80,6 +80,7 @@ public final class AppState {
     public let preferencesStore = PreferencesStore()
     public let feedbackStore = FeedbackStore()
     public let launcherStore = LauncherStore()
+    public let conflictPaletteStore = ConflictPaletteStore()
     public let hotkeyConflictCache = HotkeyConflictCache()
 
     public var macros: [Macro] {
@@ -117,6 +118,14 @@ public final class AppState {
         set { launcherStore.isQuickLauncherVisible = newValue }
     }
 
+    public var isConflictPaletteVisible: Bool {
+        get { conflictPaletteStore.isVisible }
+        set {
+            conflictPaletteStore.isVisible = newValue
+            syncMacroTriggerSuppression()
+        }
+    }
+
     public var isRepeatSheetVisible: Bool {
         get { selectionStore.isRepeatSheetVisible }
         set { selectionStore.isRepeatSheetVisible = newValue }
@@ -129,8 +138,12 @@ public final class AppState {
 
     public var isRecordingHotkey: Bool = false {
         didSet {
-            shortcutRecognizer.suppressMacroTriggers = isRecordingHotkey
+            syncMacroTriggerSuppression()
         }
+    }
+
+    private func syncMacroTriggerSuppression() {
+        shortcutRecognizer.suppressMacroTriggers = isRecordingHotkey || isConflictPaletteVisible
     }
 
     public var availableShortcuts: [String] {
@@ -208,6 +221,8 @@ public final class AppState {
     public var onShowPreferences: (() -> Void)?
     public var onShowQuickLauncher: (() -> Void)?
     public var onHideQuickLauncher: (() -> Void)?
+    public var onShowConflictPalette: (() -> Void)?
+    public var onHideConflictPalette: (() -> Void)?
     public var onShowRepeatPanel: ((Macro) -> Void)?
     public var onHideRepeatPanel: (() -> Void)?
     public var onShowHUD: (() -> Void)?
@@ -318,6 +333,22 @@ public final class AppState {
                     return
                 }
                 self.runMacro(currentMacro)
+            }
+        }
+
+        shortcutRecognizer.onMacroConflictTriggered = { [weak self] matchedMacros in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                let currentMacros = matchedMacros.compactMap { matched in
+                    self.macros.first(where: { $0.id == matched.id })
+                }
+                guard !currentMacros.isEmpty else { return }
+                if currentMacros.count == 1 {
+                    self.runMacro(currentMacros[0])
+                    return
+                }
+                let keystroke = currentMacros.first?.keyboardShortcut ?? matchedMacros.first?.keyboardShortcut
+                self.showConflictPalette(for: currentMacros, keystroke: keystroke)
             }
         }
 
@@ -1108,6 +1139,9 @@ public final class AppState {
         if isQuickLauncherVisible {
             hideQuickLauncher()
         }
+        if isConflictPaletteVisible {
+            hideConflictPalette()
+        }
         wiggleDetector.reset()
         runner.launchInBackground(macro: macro, repeatCount: repeatCount, allMacros: macros)
     }
@@ -1268,6 +1302,57 @@ public final class AppState {
             return (false, statusMessage ?? "Failed to copy run URL")
         }
         return (true, "Copied run URL for \"\(macro.name)\"")
+    }
+
+    // MARK: - Conflict Palette
+
+    public func showConflictPalette(for tiedMacros: [Macro], keystroke: Keystroke? = nil) {
+        guard tiedMacros.count >= 2 else {
+            if let single = tiedMacros.first {
+                runMacro(single)
+            }
+            return
+        }
+        if isQuickLauncherVisible {
+            hideQuickLauncher(restorePreviousApp: false)
+        }
+        let front = NSWorkspace.shared.frontmostApplication
+        let frontRef = front.map { AXElementInspector.appReference(from: $0) }
+        let context = QuickLauncherContext.resolve(
+            frontmostApp: frontRef,
+            selfBundleID: Bundle.main.bundleIdentifier,
+            cachedWebsiteHost: nil
+        )
+        conflictPaletteStore.activeAppWhenOpened = context.activeApp
+        conflictPaletteStore.triggeredKeystroke = keystroke ?? tiedMacros.first?.keyboardShortcut
+        conflictPaletteStore.entries = ConflictPaletteAllocator.assignTriggerKeys(to: tiedMacros)
+        isConflictPaletteVisible = true
+        onShowConflictPalette?()
+    }
+
+    public func hideConflictPalette(restorePreviousApp: Bool = false) {
+        let previousApp = conflictPaletteStore.activeAppWhenOpened
+        isConflictPaletteVisible = false
+        conflictPaletteStore.entries = []
+        conflictPaletteStore.triggeredKeystroke = nil
+        conflictPaletteStore.activeAppWhenOpened = nil
+        onHideConflictPalette?()
+        if restorePreviousApp {
+            reactivateApp(previousApp)
+        }
+    }
+
+    public func runMacroFromConflictPalette(_ macro: Macro) {
+        let previousApp = conflictPaletteStore.activeAppWhenOpened
+        hideConflictPalette(restorePreviousApp: false)
+        if reactivateApp(previousApp) {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                self.runMacro(macro)
+            }
+        } else {
+            runMacro(macro)
+        }
     }
 
     @discardableResult
