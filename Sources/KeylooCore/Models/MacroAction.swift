@@ -292,6 +292,7 @@ public struct MacroAction: Identifiable, Codable, Hashable, Sendable {
     public var appScope: AppReference?
     public var waitBeforeSeconds: Double
     public var shouldAutoLaunchApp: Bool
+    public var isEnabled: Bool
 
     private enum CodingKeys: String, CodingKey {
         case id
@@ -299,6 +300,7 @@ public struct MacroAction: Identifiable, Codable, Hashable, Sendable {
         case appScope
         case waitBeforeSeconds
         case shouldAutoLaunchApp
+        case isEnabled
     }
 
     public init(
@@ -306,13 +308,15 @@ public struct MacroAction: Identifiable, Codable, Hashable, Sendable {
         kind: MacroActionKind,
         appScope: AppReference? = nil,
         waitBeforeSeconds: Double = 0,
-        shouldAutoLaunchApp: Bool = false
+        shouldAutoLaunchApp: Bool = false,
+        isEnabled: Bool = true
     ) {
         self.id = id
         self.kind = kind.sanitized()
         self.appScope = appScope
         self.waitBeforeSeconds = MacroLimits.clampWaitSeconds(waitBeforeSeconds)
         self.shouldAutoLaunchApp = shouldAutoLaunchApp
+        self.isEnabled = isEnabled
     }
 
     public init(from decoder: Decoder) throws {
@@ -324,6 +328,7 @@ public struct MacroAction: Identifiable, Codable, Hashable, Sendable {
         let rawWait = try container.decodeIfPresent(Double.self, forKey: .waitBeforeSeconds) ?? 0
         self.waitBeforeSeconds = MacroLimits.clampWaitSeconds(rawWait)
         self.shouldAutoLaunchApp = try container.decodeIfPresent(Bool.self, forKey: .shouldAutoLaunchApp) ?? false
+        self.isEnabled = try container.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true
     }
 
     public var summary: String { kind.summary }
@@ -374,7 +379,8 @@ public struct MacroAction: Identifiable, Codable, Hashable, Sendable {
                     kind: .systemKeystroke(ks),
                     appScope: appScope,
                     waitBeforeSeconds: 0,
-                    shouldAutoLaunchApp: shouldAutoLaunchApp
+                    shouldAutoLaunchApp: shouldAutoLaunchApp,
+                    isEnabled: isEnabled
                 )
             )
         }

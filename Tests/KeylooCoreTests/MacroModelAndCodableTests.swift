@@ -1018,4 +1018,63 @@ final class MacroModelAndCodableTests: XCTestCase {
         XCTAssertEqual(futureDecoded.failedStepIndex, 1)
         XCTAssertEqual(futureDecoded.errorKind, .unknown)
     }
+
+    func testMacroActionIsEnabledCodableBackwardCompatibilityAndConversions() throws {
+        let actionID = UUID()
+        let decoder = JSONDecoder()
+        let encoder = JSONEncoder()
+
+        // 1. Legacy JSON without isEnabled decodes as true
+        let legacyJSON = """
+            {
+              "id": "\(actionID.uuidString)",
+              "kind": {
+                "typedText": {
+                  "text": "Legacy step"
+                }
+              },
+              "waitBeforeSeconds": 0.5,
+              "shouldAutoLaunchApp": false
+            }
+            """
+        let legacyDecoded = try decoder.decode(MacroAction.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(legacyDecoded.id, actionID)
+        XCTAssertTrue(legacyDecoded.isEnabled)
+        XCTAssertEqual(legacyDecoded.waitBeforeSeconds, 0.5, accuracy: 0.0001)
+
+        // 2. Round-trip with isEnabled = false preserves false
+        let disabledTyped = MacroAction(
+            id: actionID,
+            kind: .typedText(text: "Hi"),
+            isEnabled: false
+        )
+        let encoded = try encoder.encode(disabledTyped)
+        let roundTripped = try decoder.decode(MacroAction.self, from: encoded)
+        XCTAssertEqual(roundTripped, disabledTyped)
+        XCTAssertFalse(roundTripped.isEnabled)
+
+        // 3. Conversions preserve isEnabled = false
+        let convertedPaste = try XCTUnwrap(disabledTyped.convertedTypedTextToPaste())
+        XCTAssertFalse(convertedPaste.isEnabled)
+
+        let convertedKeys = try XCTUnwrap(disabledTyped.convertedTypedTextToKeystrokes())
+        XCTAssertEqual(convertedKeys.count, 2)
+        XCTAssertTrue(convertedKeys.allSatisfy { !$0.isEnabled })
+
+        let disabledClick = MacroAction(
+            kind: .systemClick(
+                button: .left,
+                clickCount: 1,
+                modifiers: [],
+                strategy: .element,
+                elementTarget: AXElementTarget(role: "AXButton", title: "OK"),
+                windowRelative: RelativePoint(x: 40, y: 20),
+                screenPoint: CodablePoint(x: 200, y: 150),
+                originalWindowSize: nil
+            ),
+            isEnabled: false
+        )
+        let convertedClick = try XCTUnwrap(disabledClick.convertedClickToCoordinate())
+        XCTAssertFalse(convertedClick.isEnabled)
+    }
 }

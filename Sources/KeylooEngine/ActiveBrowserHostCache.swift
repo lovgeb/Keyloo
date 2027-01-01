@@ -1,12 +1,27 @@
 import AppKit
 import ApplicationServices
 import Foundation
+import KeylooCore
+
+/// Snapshot of the most recently detected active browser tab host.
+public struct RecentBrowserHost: Equatable, Sendable {
+    public let host: String
+    public let bundleID: String
+    public let updatedAt: Date
+
+    public init(host: String, bundleID: String, updatedAt: Date = Date()) {
+        self.host = host
+        self.bundleID = bundleID
+        self.updatedAt = updatedAt
+    }
+}
 
 /// Maintains an in-memory cache of the active browser's bundle identifier and active tab host,
 /// refreshing asynchronously on a background worker queue so global event taps and `@MainActor`
-/// UI presentation never block on `NSAppleScript` IPC.
+/// UI presentation never block on Accessibility or `NSAppleScript` IPC.
 public final class ActiveBrowserHostCache: @unchecked Sendable {
     public typealias HostFetcher = @Sendable (_ bundleID: String) -> String?
+    public typealias AXHostFetcher = @Sendable (_ bundleID: String, _ pid: pid_t?) -> String?
 
     public struct SupportedBrowser: Equatable, Hashable, Sendable {
         public let bundleID: String
@@ -20,16 +35,55 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
 
     public static let supportedBrowsers: [SupportedBrowser] = [
         SupportedBrowser(bundleID: "com.apple.safari", name: "Safari"),
+        SupportedBrowser(bundleID: "com.apple.safaritechnologypreview", name: "Safari Technology Preview"),
         SupportedBrowser(bundleID: "com.google.chrome", name: "Chrome"),
         SupportedBrowser(bundleID: "com.google.chrome.canary", name: "Chrome Canary"),
+        SupportedBrowser(bundleID: "com.google.chrome.beta", name: "Chrome Beta"),
+        SupportedBrowser(bundleID: "com.google.chrome.dev", name: "Chrome Dev"),
         SupportedBrowser(bundleID: "company.thebrowser.browser", name: "Arc"),
         SupportedBrowser(bundleID: "com.brave.browser", name: "Brave"),
-        SupportedBrowser(bundleID: "com.microsoft.edgemac", name: "Edge")
+        SupportedBrowser(bundleID: "com.brave.browser.beta", name: "Brave Beta"),
+        SupportedBrowser(bundleID: "com.brave.browser.nightly", name: "Brave Nightly"),
+        SupportedBrowser(bundleID: "com.microsoft.edgemac", name: "Edge"),
+        SupportedBrowser(bundleID: "com.microsoft.edgemac.beta", name: "Edge Beta"),
+        SupportedBrowser(bundleID: "com.microsoft.edgemac.dev", name: "Edge Dev"),
+        SupportedBrowser(bundleID: "com.microsoft.edgemac.canary", name: "Edge Canary"),
+        SupportedBrowser(bundleID: "org.mozilla.firefox", name: "Firefox"),
+        SupportedBrowser(bundleID: "org.mozilla.firefoxdeveloperedition", name: "Firefox Developer Edition"),
+        SupportedBrowser(bundleID: "org.mozilla.nightly", name: "Firefox Nightly"),
+        SupportedBrowser(bundleID: "app.zen-browser.zen", name: "Zen"),
+        SupportedBrowser(bundleID: "io.github.zen-browser.zen", name: "Zen"),
+        SupportedBrowser(bundleID: "com.vivaldi.vivaldi", name: "Vivaldi"),
+        SupportedBrowser(bundleID: "com.kagi.kagimacos", name: "Orion")
     ]
 
-    public static let supportedBrowserNames: [String] = supportedBrowsers.map(\.name)
+    public static let supportedBrowserNames: [String] = {
+        var seen = Set<String>()
+        return supportedBrowsers.compactMap { browser in
+            seen.insert(browser.name).inserted ? browser.name : nil
+        }
+    }()
 
     public static let supportedBrowserBundleIDs: Set<String> = Set(supportedBrowsers.map(\.bundleID))
+
+    private static let skippedAXTraversalRoles: Set<String> = [
+        "AXMenuBar",
+        "AXMenu",
+        "AXSheet",
+        "AXDrawer",
+        "AXScrollBar",
+        "AXTable",
+        "AXOutline",
+        "AXList"
+    ]
+
+    private static let addressBarKeywords: [String] = [
+        "address",
+        "url",
+        "location",
+        "omnibox",
+        "web_browser_address"
+    ]
 
     private struct BundleRefreshState {
         var isInFlight: Bool = false
@@ -40,7 +94,10 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
 
     private struct State {
         var activeBundleID: String?
+        var activePID: pid_t?
         var cachedHost: String?
+        var lastDetectedHost: RecentBrowserHost?
+        var discoveredBrowserBundleIDs: Set<String> = []
         var generation: UInt64 = 0
         var refreshStates: [String: BundleRefreshState] = [:]
         var pendingTitleRefreshWorkItem: DispatchWorkItem?
@@ -78,12 +135,11 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
             var err: NSDictionary?
             let descriptor = script.executeAndReturnError(&err)
             guard err == nil,
-                let rawURL = descriptor.stringValue,
-                let url = URL(string: rawURL)
+                let rawURL = descriptor.stringValue
             else {
                 return nil
             }
-            return url.host
+            return ActiveBrowserHostCache.extractHost(fromRawURLString: rawURL)
         }
     }
 
@@ -410,7 +466,9 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
     private var state = State()
     private let workerQueue: DispatchQueue
     private let titleChangeDebounceInterval: TimeInterval
-    private let hostFetcher: HostFetcher
+    private let customHostFetcher: HostFetcher?
+    private let axHostFetcher: AXHostFetcher
+    private let appleScriptHostFetcher: HostFetcher
     private let trustProvider: @Sendable () -> Bool
     private let frontmostAppProvider: @Sendable () -> (bundleID: String?, pid: pid_t)?
     private let axWorker: AXObserverWorker
@@ -425,7 +483,7 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
             attributes: .concurrent
         ),
         titleChangeDebounceInterval: TimeInterval = 0.2,
-        hostFetcher: @escaping HostFetcher = { ActiveBrowserHostCache.fetchBrowserHost(for: $0) }
+        hostFetcher: HostFetcher? = nil
     ) {
         self.init(
             workerQueue: workerQueue,
@@ -437,7 +495,13 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
             },
             axAttachHandler: nil,
             axDetachHandler: nil,
-            hostFetcher: hostFetcher
+            hostFetcher: hostFetcher,
+            axHostFetcher: { bundleID, pid in
+                ActiveBrowserHostCache.fetchBrowserHostViaAccessibility(for: bundleID, pid: pid)
+            },
+            appleScriptHostFetcher: { bundleID in
+                ActiveBrowserHostCache.fetchBrowserHostViaAppleScript(for: bundleID)
+            }
         )
     }
 
@@ -452,7 +516,9 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
         frontmostAppProvider: @escaping @Sendable () -> (bundleID: String?, pid: pid_t)? = { nil },
         axAttachHandler: (@Sendable (_ pid: pid_t, _ bundleID: String) -> Void)? = nil,
         axDetachHandler: (@Sendable () -> Void)? = nil,
-        hostFetcher: @escaping HostFetcher = { _ in nil }
+        hostFetcher: HostFetcher? = nil,
+        axHostFetcher: AXHostFetcher? = nil,
+        appleScriptHostFetcher: HostFetcher? = nil
     ) -> ActiveBrowserHostCache {
         ActiveBrowserHostCache(
             workerQueue: workerQueue,
@@ -461,7 +527,9 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
             frontmostAppProvider: frontmostAppProvider,
             axAttachHandler: axAttachHandler,
             axDetachHandler: axDetachHandler,
-            hostFetcher: hostFetcher
+            hostFetcher: hostFetcher,
+            axHostFetcher: axHostFetcher ?? { _, _ in nil },
+            appleScriptHostFetcher: appleScriptHostFetcher ?? { _ in nil }
         )
     }
 
@@ -472,13 +540,17 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
         frontmostAppProvider: @escaping @Sendable () -> (bundleID: String?, pid: pid_t)?,
         axAttachHandler: (@Sendable (_ pid: pid_t, _ bundleID: String) -> Void)?,
         axDetachHandler: (@Sendable () -> Void)?,
-        hostFetcher: @escaping HostFetcher
+        hostFetcher: HostFetcher?,
+        axHostFetcher: @escaping AXHostFetcher,
+        appleScriptHostFetcher: @escaping HostFetcher
     ) {
         self.workerQueue = workerQueue
         self.titleChangeDebounceInterval = max(0, titleChangeDebounceInterval)
         self.trustProvider = trustProvider
         self.frontmostAppProvider = frontmostAppProvider
-        self.hostFetcher = hostFetcher
+        self.customHostFetcher = hostFetcher
+        self.axHostFetcher = axHostFetcher
+        self.appleScriptHostFetcher = appleScriptHostFetcher
         self.axWorker = AXObserverWorker(
             trustProvider: trustProvider,
             axAttachHandler: axAttachHandler,
@@ -499,16 +571,48 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
     }
 
     public static func isSupportedBrowser(bundleID: String?) -> Bool {
+        normalizedBuiltInSupportedBundleID(bundleID) != nil
+    }
+
+    /// Returns `true` when `bundleID` matches either a built-in supported browser or a web browser
+    /// registered via `updateDiscoveredBrowserBundleIDs(_:)`.
+    public func isSupportedBrowser(bundleID: String?) -> Bool {
         normalizedSupportedBundleID(bundleID) != nil
     }
 
-    private static func normalizedSupportedBundleID(_ bundleID: String?) -> String? {
+    /// Registers dynamically discovered browser bundle identifiers (e.g. from `AppIconCache.installedWebBrowsers()`).
+    public func updateDiscoveredBrowserBundleIDs<S: Sequence>(_ bundleIDs: S) where S.Element == String {
+        let normalized = Set(
+            bundleIDs.compactMap { raw -> String? in
+                let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                return trimmed.isEmpty ? nil : trimmed
+            }
+        )
+        lock.lock()
+        state.discoveredBrowserBundleIDs = normalized
+        lock.unlock()
+    }
+
+    private static func normalizedBuiltInSupportedBundleID(_ bundleID: String?) -> String? {
         guard let normalized = bundleID?.lowercased(),
             supportedBrowserBundleIDs.contains(normalized)
         else {
             return nil
         }
         return normalized
+    }
+
+    private func normalizedSupportedBundleID(_ bundleID: String?) -> String? {
+        guard let normalized = bundleID?.lowercased(), !normalized.isEmpty else {
+            return nil
+        }
+        if Self.supportedBrowserBundleIDs.contains(normalized) {
+            return normalized
+        }
+        lock.lock()
+        let isDiscovered = state.discoveredBrowserBundleIDs.contains(normalized)
+        lock.unlock()
+        return isDiscovered ? normalized : nil
     }
 
     /// Starts observing frontmost application activations and (when Accessibility permission is granted)
@@ -554,10 +658,15 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
     public func refreshAXObserverIfNeeded() {
         guard trustProvider(),
             let front = frontmostAppProvider(),
-            let normalized = Self.normalizedSupportedBundleID(front.bundleID)
+            let normalized = normalizedSupportedBundleID(front.bundleID)
         else {
             return
         }
+        lock.lock()
+        if state.activeBundleID == normalized {
+            state.activePID = front.pid
+        }
+        lock.unlock()
         scheduleAXAttach(for: front.pid, bundleID: normalized)
         requestRefresh(for: normalized)
     }
@@ -565,7 +674,7 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
     /// Pure in-memory read of the cached active tab host for `bundleID`.
     /// Never performs cross-process IPC and is safe to call from `CGEvent` tap callbacks.
     public func cachedHost(for bundleID: String?) -> String? {
-        guard let normalized = Self.normalizedSupportedBundleID(bundleID) else {
+        guard let normalized = normalizedSupportedBundleID(bundleID) else {
             return nil
         }
         lock.lock()
@@ -583,6 +692,19 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
         return state.activeBundleID
     }
 
+    /// Returns the most recently detected active browser tab host, preserved across switches to
+    /// non-browser apps (such as Keyloo) so `ScopePickerPopover` can offer a one-click active tab option.
+    public var mostRecentBrowserHost: RecentBrowserHost? {
+        lock.lock()
+        defer { lock.unlock() }
+        return state.lastDetectedHost
+    }
+
+    /// Convenience accessor for the normalized host string of `mostRecentBrowserHost`.
+    public var mostRecentHost: String? {
+        mostRecentBrowserHost?.host
+    }
+
     /// Updates the active frontmost application. Immediately invalidates the cached host when
     /// switching to a non-browser app or to a different browser, cancels any pending debounced
     /// title-change refresh, and optionally schedules a background refresh for supported browsers.
@@ -591,7 +713,7 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
         pid: pid_t? = nil,
         refreshIfBrowser: Bool = true
     ) {
-        let normalized = Self.normalizedSupportedBundleID(bundleID)
+        let normalized = normalizedSupportedBundleID(bundleID)
 
         let shouldRefresh: Bool
         let cancelledTitleWorkItem: DispatchWorkItem?
@@ -602,12 +724,16 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
         if let normalized = normalized {
             if state.activeBundleID != normalized {
                 state.activeBundleID = normalized
+                state.activePID = pid
                 state.cachedHost = nil
                 state.generation &+= 1
+            } else if let pid = pid {
+                state.activePID = pid
             }
             shouldRefresh = refreshIfBrowser
         } else {
             state.activeBundleID = nil
+            state.activePID = nil
             state.cachedHost = nil
             state.generation &+= 1
             shouldRefresh = false
@@ -629,18 +755,19 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
 
     /// Requests an asynchronous background refresh of the active tab host for `bundleID`.
     /// Overlapping requests for the same browser coalesce into at most one in-flight lookup
-    /// plus a single trailing lookup so rapid tab switches never pile up AppleScript IPC.
+    /// plus a single trailing lookup so rapid tab switches never pile up browser IPC.
     public func requestRefresh(
         for bundleID: String?,
         completion: ((String?) -> Void)? = nil
     ) {
-        guard let normalized = Self.normalizedSupportedBundleID(bundleID) else {
+        guard let normalized = normalizedSupportedBundleID(bundleID) else {
             completion?(nil)
             return
         }
 
         let shouldStartNow: Bool
         let generation: UInt64
+        let pid: pid_t?
 
         lock.lock()
         var bundleState = state.refreshStates[normalized] ?? BundleRefreshState()
@@ -652,6 +779,7 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
             state.refreshStates[normalized] = bundleState
             shouldStartNow = false
             generation = state.generation
+            pid = state.activeBundleID == normalized ? state.activePID : nil
         } else {
             bundleState.isInFlight = true
             bundleState.needsTrailingRefresh = false
@@ -661,29 +789,57 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
             state.refreshStates[normalized] = bundleState
             shouldStartNow = true
             generation = state.generation
+            pid = state.activeBundleID == normalized ? state.activePID : nil
         }
         lock.unlock()
 
         if shouldStartNow {
-            dispatchFetch(for: normalized, generation: generation)
+            dispatchFetch(for: normalized, pid: pid, generation: generation)
         }
     }
 
-    private func dispatchFetch(for bundleID: String, generation: UInt64) {
+    private func dispatchFetch(for bundleID: String, pid: pid_t?, generation: UInt64) {
         workerQueue.async { [weak self] in
             guard let self = self else { return }
-            let fetchedHost = self.hostFetcher(bundleID)
+            let fetchedHost = self.resolveHost(for: bundleID, pid: pid)
             self.finishFetch(for: bundleID, generation: generation, host: fetchedHost)
         }
+    }
+
+    private func resolveHost(for bundleID: String, pid: pid_t?) -> String? {
+        if let customHostFetcher = customHostFetcher {
+            return customHostFetcher(bundleID)
+        }
+        if trustProvider(),
+            let axHost = axHostFetcher(bundleID, pid),
+            !axHost.isEmpty
+        {
+            return axHost
+        }
+        guard Self.isScriptableBrowser(bundleID: bundleID) else {
+            return nil
+        }
+        return appleScriptHostFetcher(bundleID)
     }
 
     private func finishFetch(for bundleID: String, generation: UInt64, host: String?) {
         let completionsToCall: [(String?) -> Void]
         let nextGeneration: UInt64?
+        let nextPID: pid_t?
 
         lock.lock()
         if state.activeBundleID == bundleID && state.generation == generation {
             state.cachedHost = host
+            if let host = host {
+                let normalized = ShortcutScope.normalizeHost(host)
+                if !normalized.isEmpty {
+                    state.lastDetectedHost = RecentBrowserHost(
+                        host: normalized,
+                        bundleID: bundleID,
+                        updatedAt: Date()
+                    )
+                }
+            }
         }
 
         var bundleState = state.refreshStates[bundleID] ?? BundleRefreshState()
@@ -700,11 +856,13 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
             bundleState.trailingCompletions = []
             state.refreshStates[bundleID] = bundleState
             nextGeneration = state.generation
+            nextPID = state.activeBundleID == bundleID ? state.activePID : nil
         } else {
             bundleState.isInFlight = false
             bundleState.needsTrailingRefresh = false
             state.refreshStates.removeValue(forKey: bundleID)
             nextGeneration = nil
+            nextPID = nil
         }
         lock.unlock()
 
@@ -713,7 +871,7 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
         }
 
         if let nextGeneration = nextGeneration {
-            dispatchFetch(for: bundleID, generation: nextGeneration)
+            dispatchFetch(for: bundleID, pid: nextPID, generation: nextGeneration)
         }
     }
 
@@ -737,7 +895,7 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
     }
 
     internal func handleAXNotification(_ notification: String, bundleID: String) {
-        guard let normalized = Self.normalizedSupportedBundleID(bundleID) else { return }
+        guard let normalized = normalizedSupportedBundleID(bundleID) else { return }
 
         if notification == kAXFocusedWindowChangedNotification || notification == kAXMainWindowChangedNotification {
             cancelPendingTitleRefresh()
@@ -789,29 +947,290 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
         requestRefresh(for: normalized)
     }
 
-    // MARK: - AppleScript Host Lookup (Background Worker Only)
+    // MARK: - Accessibility URL Extraction (Background Worker Only)
+
+    /// Extracts a normalized web host from an Accessibility attribute value (`URL` or `String`).
+    public static func extractHost(from rawValue: AnyObject?) -> String? {
+        if let url = rawValue as? URL {
+            return extractHost(from: url)
+        }
+        if let string = rawValue as? String {
+            return extractHost(fromRawURLString: string)
+        }
+        return nil
+    }
+
+    /// Extracts a normalized web host from a `URL`, accepting only `http` and `https` schemes.
+    public static func extractHost(from url: URL) -> String? {
+        guard let scheme = url.scheme?.lowercased(),
+            scheme == "http" || scheme == "https",
+            let host = url.host,
+            isValidWebHost(host)
+        else {
+            return nil
+        }
+        return ShortcutScope.normalizeHost(host)
+    }
+
+    /// Parses a raw URL or scheme-less address bar string and returns its normalized web host.
+    /// Rejects non-web schemes (`about:`, `chrome:`, `file:`, `javascript:`, etc.) and plain search queries.
+    public static func extractHost(fromRawURLString raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+            trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil
+        else {
+            return nil
+        }
+
+        if trimmed.contains("://") {
+            guard let components = URLComponents(string: trimmed),
+                let scheme = components.scheme?.lowercased(),
+                scheme == "http" || scheme == "https",
+                let host = components.host,
+                isValidWebHost(host)
+            else {
+                return nil
+            }
+            return ShortcutScope.normalizeHost(host)
+        }
+
+        let authorityEnd =
+            trimmed.firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" }) ?? trimmed.endIndex
+        let authority = trimmed[..<authorityEnd]
+        if let colonIndex = authority.firstIndex(of: ":") {
+            let afterColon = authority[authority.index(after: colonIndex)...]
+            guard !afterColon.isEmpty, afterColon.allSatisfy(\.isASCII), afterColon.allSatisfy(\.isNumber) else {
+                return nil
+            }
+        }
+
+        guard let components = URLComponents(string: "https://" + trimmed),
+            let host = components.host,
+            isValidWebHost(host)
+        else {
+            return nil
+        }
+        return ShortcutScope.normalizeHost(host)
+    }
+
+    private static func isValidWebHost(_ rawHost: String) -> Bool {
+        let host = rawHost.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !host.isEmpty else { return false }
+        if host == "localhost" {
+            return true
+        }
+        if host.contains(":") {
+            return true
+        }
+        let invalidChars = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "/?#@\\"))
+        guard host.rangeOfCharacter(from: invalidChars) == nil,
+            host.contains("."),
+            !host.hasPrefix("."),
+            !host.hasSuffix("."),
+            !host.contains("..")
+        else {
+            return false
+        }
+        let labels = host.split(separator: ".")
+        guard labels.count >= 2, labels.allSatisfy({ !$0.isEmpty }) else {
+            return false
+        }
+        let allNumericLabels = labels.allSatisfy { label in
+            label.allSatisfy(\.isASCII) && label.allSatisfy(\.isNumber)
+        }
+        if allNumericLabels {
+            return labels.count == 4
+        }
+        guard let tld = labels.last, tld.count >= 2 else {
+            return false
+        }
+        return true
+    }
+
+    internal static func extractHostFromWindow<Provider: AXAttributeProvider>(
+        _ window: Provider.Element,
+        provider: Provider,
+        maxDepth: Int = 10,
+        maxNodes: Int = 250
+    ) -> String? {
+        if let documentHost = extractHost(from: provider.copyAttribute(window, kAXDocumentAttribute)) {
+            return documentHost
+        }
+
+        var queue: [(element: Provider.Element, depth: Int)] = []
+        if let initialChildren = provider.copyElementArray(window, kAXChildrenAttribute) {
+            queue.reserveCapacity(min(initialChildren.count * 2, maxNodes))
+            for child in initialChildren {
+                queue.append((element: child, depth: 1))
+            }
+        }
+
+        var head = 0
+        var visited = 0
+        var addressBarHost: String?
+        var fallbackTextFieldHost: String?
+
+        while head < queue.count && visited < maxNodes {
+            let current = queue[head]
+            head += 1
+            visited += 1
+
+            let role = provider.copyAttribute(current.element, kAXRoleAttribute) as? String
+
+            if role == "AXWebArea" {
+                if let webAreaHost = extractHost(from: provider.copyAttribute(current.element, kAXURLAttribute)) {
+                    return webAreaHost
+                }
+                continue
+            }
+
+            if role == "AXTextField" || role == "AXComboBox" {
+                let rawValue = provider.copyAttribute(current.element, kAXValueAttribute)
+                if let host = extractHost(from: rawValue) {
+                    if isAddressBarElement(current.element, provider: provider) {
+                        if addressBarHost == nil {
+                            addressBarHost = host
+                        }
+                    } else if fallbackTextFieldHost == nil {
+                        fallbackTextFieldHost = host
+                    }
+                }
+                continue
+            }
+
+            if let role = role, skippedAXTraversalRoles.contains(role) {
+                continue
+            }
+
+            if current.depth < maxDepth,
+                let children = provider.copyElementArray(current.element, kAXChildrenAttribute)
+            {
+                for child in children {
+                    queue.append((element: child, depth: current.depth + 1))
+                }
+            }
+        }
+
+        return addressBarHost ?? fallbackTextFieldHost
+    }
+
+    private static func isAddressBarElement<Provider: AXAttributeProvider>(
+        _ element: Provider.Element,
+        provider: Provider
+    ) -> Bool {
+        let attributes = [
+            kAXIdentifierAttribute,
+            kAXDescriptionAttribute,
+            kAXTitleAttribute,
+            kAXPlaceholderValueAttribute
+        ]
+        let batched = provider.copyMultipleAttributes(element, attributes)
+        for attribute in attributes {
+            let raw = batched?[attribute] ?? provider.copyAttribute(element, attribute)
+            guard let text = (raw as? String)?.lowercased(), !text.isEmpty else {
+                continue
+            }
+            for keyword in addressBarKeywords where text.contains(keyword) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Reads the active tab host from the browser's focused window via macOS Accessibility.
+    /// Intended for background worker execution only — never call on `@MainActor` or an event tap.
+    public static func fetchBrowserHostViaAccessibility(
+        for bundleID: String?,
+        pid: pid_t? = nil
+    ) -> String? {
+        guard AXIsProcessTrusted() else {
+            return nil
+        }
+
+        let resolvedPID: pid_t?
+        if let pid = pid, pid > 0 {
+            resolvedPID = pid
+        } else if let bundleID = bundleID, !bundleID.isEmpty {
+            resolvedPID = resolveRunningBrowserPID(for: bundleID)
+        } else {
+            resolvedPID = nil
+        }
+
+        guard let targetPID = resolvedPID,
+            let window = AXElementInspector.frontWindowElement(pid: targetPID)
+        else {
+            return nil
+        }
+
+        return extractHostFromWindow(window, provider: SystemAXAttributeProvider())
+    }
+
+    private static func resolveRunningBrowserPID(for bundleID: String) -> pid_t? {
+        let exactMatches = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+        if let active = exactMatches.first(where: { $0.isActive }) ?? exactMatches.first {
+            return active.processIdentifier
+        }
+        let lower = bundleID.lowercased()
+        let fallback = NSWorkspace.shared.runningApplications.first {
+            $0.bundleIdentifier?.lowercased() == lower
+        }
+        return fallback?.processIdentifier
+    }
+
+    // MARK: - AppleScript Host Lookup (Secondary Fallback, Background Worker Only)
+
+    /// Returns `true` when `bundleID` supports AppleScript active-tab URL queries as a secondary fallback.
+    /// Gecko browsers (Firefox, Zen) are intentionally excluded to avoid Automation permission prompts.
+    public static func isScriptableBrowser(bundleID: String?) -> Bool {
+        guard let normalized = bundleID?.lowercased() else {
+            return false
+        }
+        return scriptSource(for: normalized) != nil
+    }
 
     private static func scriptSource(for normalizedBundleID: String) -> String? {
         switch normalizedBundleID {
         case "com.apple.safari":
             return "tell application \"Safari\" to get URL of current tab of front window"
-        case "com.google.chrome", "com.google.chrome.canary":
+        case "com.apple.safaritechnologypreview":
+            return "tell application \"Safari Technology Preview\" to get URL of current tab of front window"
+        case "com.kagi.kagimacos":
+            return "tell application \"Orion\" to get URL of current tab of front window"
+        case "com.google.chrome":
             return "tell application \"Google Chrome\" to get URL of active tab of front window"
+        case "com.google.chrome.canary":
+            return "tell application \"Google Chrome Canary\" to get URL of active tab of front window"
+        case "com.google.chrome.beta":
+            return "tell application \"Google Chrome Beta\" to get URL of active tab of front window"
+        case "com.google.chrome.dev":
+            return "tell application \"Google Chrome Dev\" to get URL of active tab of front window"
         case "company.thebrowser.browser":
             return "tell application \"Arc\" to get URL of active tab of front window"
         case "com.brave.browser":
             return "tell application \"Brave Browser\" to get URL of active tab of front window"
+        case "com.brave.browser.beta":
+            return "tell application \"Brave Browser Beta\" to get URL of active tab of front window"
+        case "com.brave.browser.nightly":
+            return "tell application \"Brave Browser Nightly\" to get URL of active tab of front window"
         case "com.microsoft.edgemac":
             return "tell application \"Microsoft Edge\" to get URL of active tab of front window"
+        case "com.microsoft.edgemac.beta":
+            return "tell application \"Microsoft Edge Beta\" to get URL of active tab of front window"
+        case "com.microsoft.edgemac.dev":
+            return "tell application \"Microsoft Edge Dev\" to get URL of active tab of front window"
+        case "com.microsoft.edgemac.canary":
+            return "tell application \"Microsoft Edge Canary\" to get URL of active tab of front window"
+        case "com.vivaldi.vivaldi":
+            return "tell application \"Vivaldi\" to get URL of active tab of front window"
         default:
             return nil
         }
     }
 
-    /// Synchronous active-tab host lookup for the supported macOS browsers.
+    /// Secondary AppleScript active-tab host lookup for scriptable macOS browsers.
     /// Compiles and caches each browser's `NSAppleScript` instance per bundle identifier.
     /// Intended for background worker execution only — never call on `@MainActor` or an event tap.
-    public static func fetchBrowserHost(for bundleID: String?) -> String? {
+    public static func fetchBrowserHostViaAppleScript(for bundleID: String?) -> String? {
         guard let normalized = bundleID?.lowercased(),
             let source = scriptSource(for: normalized)
         else {
@@ -830,5 +1249,15 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
         browserScriptCacheLock.unlock()
 
         return cachedScript.executeForHost()
+    }
+
+    /// Synchronous active-tab host lookup for supported macOS browsers.
+    /// Tries Accessibility URL extraction first and falls back to AppleScript only for scriptable browsers.
+    /// Intended for background worker execution only — never call on `@MainActor` or an event tap.
+    public static func fetchBrowserHost(for bundleID: String?) -> String? {
+        if let axHost = fetchBrowserHostViaAccessibility(for: bundleID) {
+            return axHost
+        }
+        return fetchBrowserHostViaAppleScript(for: bundleID)
     }
 }
