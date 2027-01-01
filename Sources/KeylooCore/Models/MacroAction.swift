@@ -180,11 +180,34 @@ public enum MacroActionKind: Codable, Hashable, Sendable {
         }
     }
 
-    /// Returns a copy with unbounded numeric parameters (such as `.manualWait`) clamped to safe limits.
+    /// Returns a copy with unbounded numeric parameters (such as `.manualWait`) clamped to safe limits
+    /// and `AXElementTarget.valuePreview` scrubbed from `.systemClick` actions.
     public func sanitized() -> MacroActionKind {
         switch self {
         case .manualWait(let seconds):
             return .manualWait(seconds: MacroLimits.clampWaitSeconds(seconds))
+        case .systemClick(
+            let button,
+            let clickCount,
+            let modifiers,
+            let strategy,
+            let elementTarget,
+            let windowRelative,
+            let screenPoint,
+            let originalWindowSize
+        ):
+            var sanitizedTarget = elementTarget
+            sanitizedTarget?.valuePreview = nil
+            return .systemClick(
+                button: button,
+                clickCount: clickCount,
+                modifiers: modifiers,
+                strategy: strategy,
+                elementTarget: sanitizedTarget,
+                windowRelative: windowRelative,
+                screenPoint: screenPoint,
+                originalWindowSize: originalWindowSize
+            )
         default:
             return self
         }

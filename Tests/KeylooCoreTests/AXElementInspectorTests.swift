@@ -174,42 +174,119 @@ final class AXElementInspectorTests: XCTestCase {
 
     func testInspectIncludesValuePreviewWhileSearchOmitsValueAndRedundantRole() {
         let window = MockAXNode(id: "window", role: "AXWindow", title: "Editor")
-        let field = MockAXNode(
-            id: "field",
-            role: "AXTextField",
-            identifier: "search-input",
-            value: "Sensitive or long text value preview"
+        let control = MockAXNode(
+            id: "control",
+            role: "AXButton",
+            identifier: "status-toggle",
+            value: "Non-sensitive button state preview"
         )
-        window.addChild(field)
+        window.addChild(control)
 
-        // Inspection path keeps valuePreview populated (e.g. for displayLabel)
+        // Inspection path keeps valuePreview populated for non-sensitive controls
         let inspectProvider = MockAXProvider(supportsBatching: true)
         let recorded = AXElementInspector.buildTarget(
-            from: field,
+            from: control,
             windowTitle: "Editor",
-            knownRole: "AXTextField",
+            knownRole: "AXButton",
             includeValuePreview: true,
             provider: inspectProvider
         )
-        XCTAssertEqual(recorded.valuePreview, "Sensitive or long text value preview")
-        XCTAssertEqual(recorded.displayLabel, "search-input")
+        XCTAssertEqual(recorded.valuePreview, "Non-sensitive button state preview")
+        XCTAssertEqual(recorded.displayLabel, "status-toggle")
         XCTAssertTrue(inspectProvider.requestedAttributes.contains(kAXValueAttribute))
 
         // Playback search path omits kAXValueAttribute and skips re-querying kAXRoleAttribute in buildTarget
         let searchProvider = MockAXProvider(supportsBatching: true)
         let found = AXElementInspector.findElement(matching: recorded, in: window, provider: searchProvider)
-        XCTAssertTrue(found === field)
+        XCTAssertTrue(found === control)
         XCTAssertFalse(
             searchProvider.requestedAttributes.contains(kAXValueAttribute),
             "findElement should never fetch kAXValueAttribute since matchScore ignores valuePreview"
         )
-        let fieldRoleRequests = searchProvider.requestedAttributesByNodeID["field", default: []]
+        let controlRoleRequests = searchProvider.requestedAttributesByNodeID["control", default: []]
             .filter { $0 == kAXRoleAttribute }
         XCTAssertEqual(
-            fieldRoleRequests.count,
+            controlRoleRequests.count,
             1,
             "kAXRoleAttribute should only be fetched once in findElement and passed as knownRole to buildTarget"
         )
+    }
+
+    func testBuildTargetNeverRequestsValueForSensitiveInputRoles() {
+        let sensitiveRoles = [
+            "AXSecureTextField",
+            "AXTextField",
+            "AXTextArea",
+            "AXComboBox",
+            "AXSearchField",
+        ]
+
+        for role in sensitiveRoles {
+            let window = MockAXNode(id: "window-\(role)", role: "AXWindow", title: "Login")
+            let input = MockAXNode(
+                id: "input-\(role)",
+                role: role,
+                identifier: "field-\(role)",
+                value: "s3cr3t-password-value"
+            )
+            window.addChild(input)
+
+            let provider = MockAXProvider(supportsBatching: true)
+            let target = AXElementInspector.buildTarget(
+                from: input,
+                windowTitle: "Login",
+                knownRole: role,
+                includeValuePreview: true,
+                provider: provider
+            )
+
+            XCTAssertNil(
+                target.valuePreview,
+                "buildTarget should not capture valuePreview for sensitive role \(role)"
+            )
+            XCTAssertFalse(
+                provider.requestedAttributes.contains(kAXValueAttribute),
+                "buildTarget should never request kAXValueAttribute for sensitive role \(role)"
+            )
+            XCTAssertEqual(target.identifier, "field-\(role)")
+        }
+    }
+
+    func testBuildTargetClearsValuePreviewForSensitiveSubroleOrUnknownSensitiveRole() {
+        let secureSubroleNode = MockAXNode(
+            id: "secure-subrole",
+            role: "AXGroup",
+            subrole: "AXSecureTextField",
+            value: "subrole-secret"
+        )
+        let subroleProvider = MockAXProvider(supportsBatching: true)
+        let subroleTarget = AXElementInspector.buildTarget(
+            from: secureSubroleNode,
+            windowTitle: "Auth",
+            knownRole: "AXGroup",
+            includeValuePreview: true,
+            provider: subroleProvider
+        )
+        XCTAssertNil(subroleTarget.valuePreview)
+        XCTAssertEqual(subroleTarget.subrole, "AXSecureTextField")
+        XCTAssertEqual(subroleTarget.displayLabel, "Group")
+
+        let unknownRoleNode = MockAXNode(
+            id: "unknown-role-secure",
+            role: "AXSecureTextField",
+            value: "password-123"
+        )
+        let unknownRoleProvider = MockAXProvider(supportsBatching: true)
+        let unknownRoleTarget = AXElementInspector.buildTarget(
+            from: unknownRoleNode,
+            windowTitle: "Auth",
+            knownRole: nil,
+            includeValuePreview: true,
+            provider: unknownRoleProvider
+        )
+        XCTAssertNil(unknownRoleTarget.valuePreview)
+        XCTAssertEqual(unknownRoleTarget.role, "AXSecureTextField")
+        XCTAssertEqual(unknownRoleTarget.displayLabel, "SecureTextField")
     }
 
     func testCollectNeighborsBreaksEarlyAfterSixNeighbors() {
