@@ -47,19 +47,26 @@ public struct KeylooPreferences: Codable, Equatable {
         self.showMenuBarIcon = try container.decodeIfPresent(Bool.self, forKey: .showMenuBarIcon) ?? true
         self.hideMainWindowOnClose = try container.decodeIfPresent(Bool.self, forKey: .hideMainWindowOnClose) ?? true
         self.enableMouseWiggleAbort = try container.decodeIfPresent(Bool.self, forKey: .enableMouseWiggleAbort) ?? true
-        self.insertWaitThresholdEnabled = try container.decodeIfPresent(Bool.self, forKey: .insertWaitThresholdEnabled) ?? false
-        self.insertWaitThresholdSeconds = try container.decodeIfPresent(Double.self, forKey: .insertWaitThresholdSeconds) ?? 2.0
+        self.insertWaitThresholdEnabled =
+            try container.decodeIfPresent(Bool.self, forKey: .insertWaitThresholdEnabled) ?? false
+        self.insertWaitThresholdSeconds =
+            try container.decodeIfPresent(Double.self, forKey: .insertWaitThresholdSeconds) ?? 2.0
         self.enableURLTriggers = try container.decodeIfPresent(Bool.self, forKey: .enableURLTriggers) ?? false
         self.confirmURLTriggers = try container.decodeIfPresent(Bool.self, forKey: .confirmURLTriggers) ?? true
-        self.quickLauncherHotkey = try container.decodeIfPresent(Keystroke.self, forKey: .quickLauncherHotkey)
+        self.quickLauncherHotkey =
+            try container.decodeIfPresent(Keystroke.self, forKey: .quickLauncherHotkey)
             ?? Keystroke(key: .space, modifiers: [.option, .command])
-        self.quickRecordHotkey = try container.decodeIfPresent(Keystroke.self, forKey: .quickRecordHotkey)
+        self.quickRecordHotkey =
+            try container.decodeIfPresent(Keystroke.self, forKey: .quickRecordHotkey)
             ?? Keystroke(key: .r, modifiers: [.control, .option, .command])
-        self.runLastRecordedHotkey = try container.decodeIfPresent(Keystroke.self, forKey: .runLastRecordedHotkey)
+        self.runLastRecordedHotkey =
+            try container.decodeIfPresent(Keystroke.self, forKey: .runLastRecordedHotkey)
             ?? Keystroke(key: .l, modifiers: [.control, .option, .command])
-        self.repeatLastRecordedHotkey = try container.decodeIfPresent(Keystroke.self, forKey: .repeatLastRecordedHotkey)
+        self.repeatLastRecordedHotkey =
+            try container.decodeIfPresent(Keystroke.self, forKey: .repeatLastRecordedHotkey)
             ?? Keystroke(key: .p, modifiers: [.control, .option, .command])
-        self.cyborgContinueHotkey = try container.decodeIfPresent(Keystroke.self, forKey: .cyborgContinueHotkey)
+        self.cyborgContinueHotkey =
+            try container.decodeIfPresent(Keystroke.self, forKey: .cyborgContinueHotkey)
             ?? Keystroke(key: .return, modifiers: [.control, .option])
     }
 
@@ -80,6 +87,7 @@ public final class AppState {
     public let preferencesStore = PreferencesStore()
     public let feedbackStore = FeedbackStore()
     public let launcherStore = LauncherStore()
+    public let conflictPaletteStore = ConflictPaletteStore()
     public let hotkeyConflictCache = HotkeyConflictCache()
 
     public var macros: [Macro] {
@@ -92,6 +100,7 @@ public final class AppState {
         set {
             if selectionStore.selectedMacroID != newValue {
                 selectionStore.focusedActionID = nil
+                selectionStore.clearHighlightedAction()
             }
             selectionStore.selectedMacroID = newValue
         }
@@ -117,6 +126,14 @@ public final class AppState {
         set { launcherStore.isQuickLauncherVisible = newValue }
     }
 
+    public var isConflictPaletteVisible: Bool {
+        get { conflictPaletteStore.isVisible }
+        set {
+            conflictPaletteStore.isVisible = newValue
+            syncMacroTriggerSuppression()
+        }
+    }
+
     public var isRepeatSheetVisible: Bool {
         get { selectionStore.isRepeatSheetVisible }
         set { selectionStore.isRepeatSheetVisible = newValue }
@@ -129,8 +146,12 @@ public final class AppState {
 
     public var isRecordingHotkey: Bool = false {
         didSet {
-            shortcutRecognizer.suppressMacroTriggers = isRecordingHotkey
+            syncMacroTriggerSuppression()
         }
+    }
+
+    private func syncMacroTriggerSuppression() {
+        shortcutRecognizer.suppressMacroTriggers = isRecordingHotkey || isConflictPaletteVisible
     }
 
     public var availableShortcuts: [String] {
@@ -208,6 +229,8 @@ public final class AppState {
     public var onShowPreferences: (() -> Void)?
     public var onShowQuickLauncher: (() -> Void)?
     public var onHideQuickLauncher: (() -> Void)?
+    public var onShowConflictPalette: (() -> Void)?
+    public var onHideConflictPalette: (() -> Void)?
     public var onShowRepeatPanel: ((Macro) -> Void)?
     public var onHideRepeatPanel: (() -> Void)?
     public var onShowHUD: (() -> Void)?
@@ -220,14 +243,25 @@ public final class AppState {
 
     public static let concealedPasteboardType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
     public static let transientPasteboardType = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+    public static let errorHUDAutoDismissSeconds: TimeInterval = 8.0
 
     private struct LegacyURLTriggerSecretPayload: Decodable {
         let urlTriggerSecret: String?
     }
 
+    private struct PendingImportContext: Sendable {
+        let loadedBundle: LoadedMacroBundle
+        let installedBundleIDs: Set<String>
+        let allowedBrowserBundleIDs: Set<String>
+        let sourceName: String
+    }
+
     private var recordingTargetMacroID: UUID?
+    private var pendingImportContext: PendingImportContext?
     private var cancellables = Set<AnyCancellable>()
     private var toastTask: Task<Void, Never>?
+    private var errorHUDDismissTask: Task<Void, Never>?
+    private var isHoveringErrorHUD: Bool = false
     private var importTask: Task<Void, Never>?
     private var wasRecording: Bool = false
     private var wasRunning: Bool = false
@@ -286,7 +320,8 @@ public final class AppState {
 
     private func setupEngine() {
         recorder.attach(to: eventMonitor)
-        recorder.insertWaitThresholdSeconds = preferences.insertWaitThresholdEnabled
+        recorder.insertWaitThresholdSeconds =
+            preferences.insertWaitThresholdEnabled
             ? preferences.insertWaitThresholdSeconds
             : nil
 
@@ -301,8 +336,9 @@ public final class AppState {
 
         eventMonitor.mouseMoveObserver = { [weak self] location, timestamp in
             guard let self = self,
-                  self.preferences.enableMouseWiggleAbort,
-                  self.runner.isRunning else { return }
+                self.preferences.enableMouseWiggleAbort,
+                self.runner.isRunning
+            else { return }
             if self.wiggleDetector.recordMousePoint(location, timestamp: timestamp) {
                 Task { @MainActor [weak self] in
                     self?.runner.abort()
@@ -314,10 +350,27 @@ public final class AppState {
         shortcutRecognizer.onMacroTriggered = { [weak self] macro in
             Task { @MainActor [weak self] in
                 guard let self = self,
-                      let currentMacro = self.macros.first(where: { $0.id == macro.id }) else {
+                    let currentMacro = self.macros.first(where: { $0.id == macro.id })
+                else {
                     return
                 }
                 self.runMacro(currentMacro)
+            }
+        }
+
+        shortcutRecognizer.onMacroConflictTriggered = { [weak self] matchedMacros in
+            Task { @MainActor [weak self] in
+                guard let self = self else { return }
+                let currentMacros = matchedMacros.compactMap { matched in
+                    self.macros.first(where: { $0.id == matched.id })
+                }
+                guard !currentMacros.isEmpty else { return }
+                if currentMacros.count == 1 {
+                    self.runMacro(currentMacros[0])
+                    return
+                }
+                let keystroke = currentMacros.first?.keyboardShortcut ?? matchedMacros.first?.keyboardShortcut
+                self.showConflictPalette(for: currentMacros, keystroke: keystroke)
             }
         }
 
@@ -398,17 +451,42 @@ public final class AppState {
                 }
 
                 if !prevWait && isWait {
-                    let prompt = self.runner.cyborgPrompt.isEmpty
+                    let prompt =
+                        self.runner.cyborgPrompt.isEmpty
                         ? "Paused for your input"
                         : self.runner.cyborgPrompt
                     let continueShortcut = self.preferences.cyborgContinueHotkey.displayString
-                    let resumeInstruction = self.runner.cyborgContinueOnEnter
+                    let resumeInstruction =
+                        self.runner.cyborgContinueOnEnter
                         ? "Press Return or \(continueShortcut) to continue"
                         : "Press \(continueShortcut) to continue"
                     AccessibilityAnnouncer.shared.announce(
                         "\(prompt). \(resumeInstruction).",
                         priority: .high
                     )
+                }
+            }
+            .store(in: &cancellables)
+
+        // React to execution failures for persistent error HUD, VoiceOver announcements, and auto-dismiss
+        runner.$lastFailure
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] failure in
+                guard let self = self else { return }
+                if let failure {
+                    self.updateHUDVisibility()
+                    let stepLabel = failure.failedStepIndex.map { " at step \($0)" } ?? ""
+                    AccessibilityAnnouncer.shared.announce(
+                        "Macro \(failure.macroName) failed\(stepLabel): \(failure.message)",
+                        priority: .high
+                    )
+                    self.scheduleErrorHUDAutoDismiss(for: failure.id)
+                } else {
+                    self.errorHUDDismissTask?.cancel()
+                    self.errorHUDDismissTask = nil
+                    self.isHoveringErrorHUD = false
+                    self.updateHUDVisibility()
                 }
             }
             .store(in: &cancellables)
@@ -425,7 +503,8 @@ public final class AppState {
                     _ = self.ensureURLTriggerSecret()
                 }
                 self.savePreferences(prefs)
-                self.recorder.insertWaitThresholdSeconds = prefs.insertWaitThresholdEnabled
+                self.recorder.insertWaitThresholdSeconds =
+                    prefs.insertWaitThresholdEnabled
                     ? prefs.insertWaitThresholdSeconds
                     : nil
                 self.eventMonitor.trackMouseMoves = self.runner.isRunning && prefs.enableMouseWiggleAbort
@@ -632,7 +711,8 @@ public final class AppState {
         _ block: (inout MacroAction) -> Void
     ) {
         guard let macroIndex = macros.firstIndex(where: { $0.id == macroID }),
-              let actionIndex = macros[macroIndex].actions.firstIndex(where: { $0.id == actionID }) else {
+            let actionIndex = macros[macroIndex].actions.firstIndex(where: { $0.id == actionID })
+        else {
             return
         }
         let previousAction = macros[macroIndex].actions[actionIndex]
@@ -688,13 +768,15 @@ public final class AppState {
 
     private func loadPreferences() {
         guard let data = userDefaults.data(forKey: preferencesKey),
-              let decoded = try? JSONDecoder().decode(KeylooPreferences.self, from: data) else {
+            let decoded = try? JSONDecoder().decode(KeylooPreferences.self, from: data)
+        else {
             return
         }
         preferences = decoded
 
         if let legacy = try? JSONDecoder().decode(LegacyURLTriggerSecretPayload.self, from: data),
-           let legacySecret = legacy.urlTriggerSecret {
+            let legacySecret = legacy.urlTriggerSecret
+        {
             let trimmed = legacySecret.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
                 do {
@@ -844,6 +926,9 @@ public final class AppState {
         if selectedMacroID == macro.id {
             selectedMacroID = macros.first?.id
         }
+        if runner.lastFailure?.macroID == macro.id {
+            dismissRunFailure()
+        }
     }
 
     public func moveMacros(from source: IndexSet, to destination: Int) {
@@ -866,8 +951,9 @@ public final class AppState {
 
     public func canMoveMacro(id macroID: UUID, offset: Int) -> Bool {
         guard offset != 0,
-              searchStore.searchQuery.isEmpty,
-              let currentIndex = macros.firstIndex(where: { $0.id == macroID }) else {
+            searchStore.searchQuery.isEmpty,
+            let currentIndex = macros.firstIndex(where: { $0.id == macroID })
+        else {
             return false
         }
         let targetIndex = currentIndex + offset
@@ -877,7 +963,8 @@ public final class AppState {
     @discardableResult
     public func moveMacro(id macroID: UUID, offset: Int) -> Bool {
         guard offset != 0,
-              let currentIndex = macros.firstIndex(where: { $0.id == macroID }) else {
+            let currentIndex = macros.firstIndex(where: { $0.id == macroID })
+        else {
             return false
         }
         let targetIndex = currentIndex + offset
@@ -926,8 +1013,9 @@ public final class AppState {
 
     public func canMoveAction(id actionID: UUID, in macroID: UUID, offset: Int) -> Bool {
         guard offset != 0,
-              let macroIndex = macros.firstIndex(where: { $0.id == macroID }),
-              let currentIndex = macros[macroIndex].actions.firstIndex(where: { $0.id == actionID }) else {
+            let macroIndex = macros.firstIndex(where: { $0.id == macroID }),
+            let currentIndex = macros[macroIndex].actions.firstIndex(where: { $0.id == actionID })
+        else {
             return false
         }
         let targetIndex = currentIndex + offset
@@ -937,8 +1025,9 @@ public final class AppState {
     @discardableResult
     public func moveAction(id actionID: UUID, in macroID: UUID, offset: Int) -> Bool {
         guard offset != 0,
-              let macroIndex = macros.firstIndex(where: { $0.id == macroID }),
-              let currentIndex = macros[macroIndex].actions.firstIndex(where: { $0.id == actionID }) else {
+            let macroIndex = macros.firstIndex(where: { $0.id == macroID }),
+            let currentIndex = macros[macroIndex].actions.firstIndex(where: { $0.id == actionID })
+        else {
             return false
         }
         let targetIndex = currentIndex + offset
@@ -955,8 +1044,9 @@ public final class AppState {
             return false
         }
         if let actionID = focusedActionID,
-           let macro = macros.first(where: { $0.id == macroID }),
-           macro.actions.contains(where: { $0.id == actionID }) {
+            let macro = macros.first(where: { $0.id == macroID }),
+            macro.actions.contains(where: { $0.id == actionID })
+        {
             return canMoveAction(id: actionID, in: macroID, offset: offset)
         }
         return canMoveMacro(id: macroID, offset: offset)
@@ -968,8 +1058,9 @@ public final class AppState {
             return false
         }
         if let actionID = focusedActionID,
-           let macro = macros.first(where: { $0.id == macroID }),
-           macro.actions.contains(where: { $0.id == actionID }) {
+            let macro = macros.first(where: { $0.id == macroID }),
+            macro.actions.contains(where: { $0.id == actionID })
+        {
             let moved = moveAction(id: actionID, in: macroID, offset: offset)
             if moved {
                 let direction = offset < 0 ? "up" : "down"
@@ -999,7 +1090,8 @@ public final class AppState {
     public func convertTypedTextToKeystrokes(actionID: UUID, in macroID: UUID) {
         mutateActions(in: macroID) { actions in
             guard let idx = actions.firstIndex(where: { $0.id == actionID }),
-                  let expanded = actions[idx].convertedTypedTextToKeystrokes() else {
+                let expanded = actions[idx].convertedTypedTextToKeystrokes()
+            else {
                 return
             }
             actions.remove(at: idx)
@@ -1040,7 +1132,9 @@ public final class AppState {
             permissions.requestAccessibilityPrompt()
             showAlert(
                 title: "Accessibility Permission Required",
-                message: "Enable Keyloo in System Settings → Privacy & Security → Accessibility to record keyboard and mouse actions."
+                message:
+                    "Enable Keyloo in System Settings → Privacy & Security → Accessibility "
+                    + "to record keyboard and mouse actions."
             )
             return
         }
@@ -1057,7 +1151,8 @@ public final class AppState {
         let result = recorder.stopRecording()
 
         if let targetID = recordingTargetMacroID,
-           macros.contains(where: { $0.id == targetID }) {
+            macros.contains(where: { $0.id == targetID })
+        {
             mutateMacro(id: targetID) { macro in
                 macro.actions.append(contentsOf: result.actions)
                 macro.startedRecordingAt = result.startedAt
@@ -1108,13 +1203,17 @@ public final class AppState {
         if isQuickLauncherVisible {
             hideQuickLauncher()
         }
+        if isConflictPaletteVisible {
+            hideConflictPalette()
+        }
         wiggleDetector.reset()
         runner.launchInBackground(macro: macro, repeatCount: repeatCount, allMacros: macros)
     }
 
     private func resolveLastRecordedMacro() -> Macro? {
         guard let id = lastRecordedMacroID,
-              let macro = macros.first(where: { $0.id == id }) else {
+            let macro = macros.first(where: { $0.id == id })
+        else {
             showToast("No recorded macro yet")
             return nil
         }
@@ -1197,7 +1296,8 @@ public final class AppState {
 
         var refreshBundleID: String?
         if let activeBundleID = context.activeApp?.bundleID,
-           ActiveBrowserHostCache.isSupportedBrowser(bundleID: activeBundleID) {
+            ActiveBrowserHostCache.isSupportedBrowser(bundleID: activeBundleID)
+        {
             refreshBundleID = activeBundleID
         }
 
@@ -1209,8 +1309,9 @@ public final class AppState {
             browserHostCache.requestRefresh(for: targetBundleID) { [weak self] refreshedHost in
                 Task { @MainActor [weak self] in
                     guard let self = self,
-                          self.isQuickLauncherVisible,
-                          self.activeAppWhenLauncherOpened?.bundleID.lowercased() == normalizedTarget else {
+                        self.isQuickLauncherVisible,
+                        self.activeAppWhenLauncherOpened?.bundleID.lowercased() == normalizedTarget
+                    else {
                         return
                     }
                     if self.activeWebsiteWhenLauncherOpened != refreshedHost {
@@ -1270,11 +1371,63 @@ public final class AppState {
         return (true, "Copied run URL for \"\(macro.name)\"")
     }
 
+    // MARK: - Conflict Palette
+
+    public func showConflictPalette(for tiedMacros: [Macro], keystroke: Keystroke? = nil) {
+        guard tiedMacros.count >= 2 else {
+            if let single = tiedMacros.first {
+                runMacro(single)
+            }
+            return
+        }
+        if isQuickLauncherVisible {
+            hideQuickLauncher(restorePreviousApp: false)
+        }
+        let front = NSWorkspace.shared.frontmostApplication
+        let frontRef = front.map { AXElementInspector.appReference(from: $0) }
+        let context = QuickLauncherContext.resolve(
+            frontmostApp: frontRef,
+            selfBundleID: Bundle.main.bundleIdentifier,
+            cachedWebsiteHost: nil
+        )
+        conflictPaletteStore.activeAppWhenOpened = context.activeApp
+        conflictPaletteStore.triggeredKeystroke = keystroke ?? tiedMacros.first?.keyboardShortcut
+        conflictPaletteStore.entries = ConflictPaletteAllocator.assignTriggerKeys(to: tiedMacros)
+        isConflictPaletteVisible = true
+        onShowConflictPalette?()
+    }
+
+    public func hideConflictPalette(restorePreviousApp: Bool = false) {
+        let previousApp = conflictPaletteStore.activeAppWhenOpened
+        isConflictPaletteVisible = false
+        conflictPaletteStore.entries = []
+        conflictPaletteStore.triggeredKeystroke = nil
+        conflictPaletteStore.activeAppWhenOpened = nil
+        onHideConflictPalette?()
+        if restorePreviousApp {
+            reactivateApp(previousApp)
+        }
+    }
+
+    public func runMacroFromConflictPalette(_ macro: Macro) {
+        let previousApp = conflictPaletteStore.activeAppWhenOpened
+        hideConflictPalette(restorePreviousApp: false)
+        if reactivateApp(previousApp) {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                self.runMacro(macro)
+            }
+        } else {
+            runMacro(macro)
+        }
+    }
+
     @discardableResult
     private func reactivateApp(_ appRef: AppReference?) -> Bool {
         guard let bundleID = appRef?.bundleID,
-              let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
-                  .first(where: { !$0.isTerminated }) else {
+            let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+                .first(where: { !$0.isTerminated })
+        else {
             return false
         }
         return running.activate(options: [.activateIgnoringOtherApps])
@@ -1299,7 +1452,8 @@ public final class AppState {
     private func ensureURLTriggerSecret() -> String? {
         do {
             if let existing = try urlTriggerSecretStore.loadSecret(),
-               !existing.isEmpty {
+                !existing.isEmpty
+            {
                 return existing
             }
             let generated = MacroURLParser.generateSecretToken()
@@ -1312,9 +1466,12 @@ public final class AppState {
     }
 
     public func handleIncomingURL(_ url: URL) {
-        if url.isFileURL && url.pathExtension.lowercased() == "keyloo" {
-            importBundle(from: url)
-            return
+        if url.isFileURL {
+            let ext = url.pathExtension.lowercased()
+            if ext == "keyloo" || ext == "keysmith" || ext == "json" {
+                importBundle(from: url)
+                return
+            }
         }
 
         guard preferences.enableURLTriggers else {
@@ -1336,8 +1493,9 @@ public final class AppState {
         }
 
         guard let storedSecret,
-              !storedSecret.isEmpty,
-              MacroURLParser.constantTimeEquals(command.token, storedSecret) else {
+            !storedSecret.isEmpty,
+            MacroURLParser.constantTimeEquals(command.token, storedSecret)
+        else {
             showToast("Rejected keyloo:// URL with invalid token")
             return
         }
@@ -1359,7 +1517,8 @@ public final class AppState {
             let previewSteps = macro.actions.prefix(4).map { "• \($0.summary)" }.joined(separator: "\n")
             let extraCount = max(0, macro.actions.count - 4)
             let suffix = extraCount > 0 ? "\n…and \(extraCount) more step(s)" : ""
-            alert.informativeText = "Repeat count: \(command.repeatCount)\nSteps (\(macro.actions.count)):\n\(previewSteps)\(suffix)"
+            alert.informativeText =
+                "Repeat count: \(command.repeatCount)\nSteps (\(macro.actions.count)):\n\(previewSteps)\(suffix)"
             alert.addButton(withTitle: "Cancel")
             alert.addButton(withTitle: "Run Macro")
             let response = alert.runModal()
@@ -1420,9 +1579,15 @@ public final class AppState {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        if let utType = UTType(filenameExtension: "keyloo") {
-            panel.allowedContentTypes = [utType, .json]
+        var allowedTypes: [UTType] = []
+        if let keylooType = UTType(filenameExtension: "keyloo") {
+            allowedTypes.append(keylooType)
         }
+        if let keysmithType = UTType(filenameExtension: "keysmith") {
+            allowedTypes.append(keysmithType)
+        }
+        allowedTypes.append(.json)
+        panel.allowedContentTypes = allowedTypes
         guard panel.runModal() == .OK, let url = panel.url else { return }
         importBundle(from: url)
     }
@@ -1435,16 +1600,17 @@ public final class AppState {
         let sourceName = url.lastPathComponent
 
         importTask = Task { [weak self] in
-            let worker = Task.detached(priority: .userInitiated) { () -> Result<MacroImportPlan, Error>? in
+            let worker = Task.detached(priority: .userInitiated) {
+                () -> Result<(MacroImportPlan, PendingImportContext), Error>? in
                 do {
-                    let bundle = try persistence.loadBundle(from: url)
+                    let loaded = try persistence.loadImportBundle(from: url)
                     guard !Task.isCancelled else { return nil }
 
                     let runningIDs = Set(
                         NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
                     )
                     var referencedIDs = Set<String>()
-                    for macro in bundle.macros {
+                    for macro in loaded.bundle.macros {
                         referencedIDs.formUnion(macro.referencedAppBundleIDs)
                     }
 
@@ -1461,14 +1627,25 @@ public final class AppState {
                     guard !Task.isCancelled else { return nil }
 
                     let plan = MacroImporter.prepareImport(
-                        bundle: bundle,
+                        bundle: loaded.bundle,
                         existingMacros: existingMacros,
                         installedBundleIDs: installedIDs,
                         globalActions: globalActions,
-                        allowedBrowserBundleIDs: allowedBrowsers
+                        allowedBrowserBundleIDs: allowedBrowsers,
+                        mode: .importAsCopies,
+                        sourceFormat: loaded.sourceFormat,
+                        duplicateResolutions: [:],
+                        restoreURLTriggerFlags: false,
+                        unsupportedActionWarnings: loaded.unsupportedActionWarnings
                     )
                     guard !Task.isCancelled else { return nil }
-                    return .success(plan)
+                    let context = PendingImportContext(
+                        loadedBundle: loaded,
+                        installedBundleIDs: installedIDs,
+                        allowedBrowserBundleIDs: allowedBrowsers,
+                        sourceName: sourceName
+                    )
+                    return .success((plan, context))
                 } catch {
                     guard !Task.isCancelled else { return nil }
                     return .failure(error)
@@ -1483,7 +1660,8 @@ public final class AppState {
 
             guard let self, !Task.isCancelled, let outcome else { return }
             switch outcome {
-            case .success(let plan):
+            case .success(let (plan, context)):
+                self.pendingImportContext = context
                 self.pendingImportPlan = plan
                 self.pendingImportSourceName = sourceName
                 self.onShowMainWindow?()
@@ -1491,41 +1669,6 @@ public final class AppState {
                 self.showAlert(title: "Import Failed", message: error.localizedDescription)
             }
         }
-    }
-
-    public func confirmPendingImport(keepSafeHotkeys: Bool = true) {
-        guard let plan = pendingImportPlan else { return }
-        let macrosToImport: [Macro] = plan.importedMacros.map { macro in
-            var copy = macro
-            if !keepSafeHotkeys {
-                copy.keyboardShortcut = nil
-            }
-            return copy
-        }
-        pendingImportPlan = nil
-        pendingImportSourceName = nil
-
-        if !macrosToImport.isEmpty {
-            let importedHasShortcut = macrosToImport.contains { $0.keyboardShortcut != nil }
-            let previous = macros
-            var next = previous
-            next.insert(contentsOf: macrosToImport, at: 0)
-            undoRedo.recordUnchecked(previousState: previous)
-            macros = next
-            if importedHasShortcut {
-                libraryStore.incrementShortcutRevision()
-            }
-            persistMacros(syncMacroHotkeys: importedHasShortcut)
-        }
-        selectedMacroID = macrosToImport.first?.id
-        showToast("Imported \(macrosToImport.count) macro(s)")
-    }
-
-    public func cancelPendingImport() {
-        importTask?.cancel()
-        pendingImportPlan = nil
-        pendingImportSourceName = nil
-        showToast("Import cancelled")
     }
 
     public func refreshShortcutsList() {
@@ -1542,6 +1685,7 @@ public final class AppState {
             isRecording: recorder.isRecording,
             isRunning: runner.isRunning,
             isWaitingForCyborg: runner.isWaitingForCyborg,
+            hasFailure: runner.lastFailure != nil,
             hasStatusMessage: feedbackStore.statusMessage != nil,
             isMainWindowKey: isMainWindowKey?() ?? false
         )
@@ -1571,5 +1715,178 @@ public final class AppState {
         alertMessage = message
         AccessibilityAnnouncer.shared.announce("\(title). \(message)", priority: .high)
         onPresentAlert?(title, message)
+    }
+}
+
+@MainActor
+extension AppState {
+    public func dismissRunFailure() {
+        errorHUDDismissTask?.cancel()
+        errorHUDDismissTask = nil
+        isHoveringErrorHUD = false
+        runner.clearLastFailure()
+        updateHUDVisibility()
+    }
+
+    public func setErrorHUDHovering(_ hovering: Bool) {
+        isHoveringErrorHUD = hovering
+        if hovering {
+            errorHUDDismissTask?.cancel()
+            errorHUDDismissTask = nil
+        } else if let failureID = runner.lastFailure?.id {
+            scheduleErrorHUDAutoDismiss(for: failureID)
+        }
+    }
+
+    private func scheduleErrorHUDAutoDismiss(for failureID: UUID) {
+        errorHUDDismissTask?.cancel()
+        guard runner.lastFailure?.id == failureID, !isHoveringErrorHUD else { return }
+        let delayNanoseconds = UInt64(Self.errorHUDAutoDismissSeconds * 1_000_000_000)
+        errorHUDDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: delayNanoseconds)
+            guard let self,
+                !Task.isCancelled,
+                !self.isHoveringErrorHUD,
+                self.runner.lastFailure?.id == failureID
+            else {
+                return
+            }
+            self.dismissRunFailure()
+        }
+    }
+
+    public func canRepickFailedAction(for failure: MacroRunFailure) -> Bool {
+        guard failure.errorKind == .elementNotFound,
+            let actionID = failure.failedActionID,
+            let macro = macros.first(where: { $0.id == failure.macroID }),
+            let action = macro.actions.first(where: { $0.id == actionID })
+        else {
+            return false
+        }
+        if case .systemClick = action.kind {
+            return true
+        }
+        return false
+    }
+
+    public func inspectFailure(_ failure: MacroRunFailure) {
+        selectedMacroID = failure.macroID
+        if let actionID = failure.failedActionID {
+            selectionStore.highlightAction(actionID)
+        }
+        onShowMainWindow?()
+    }
+
+    public func highlightAction(id actionID: UUID, in macroID: UUID) {
+        if selectedMacroID != macroID {
+            selectedMacroID = macroID
+        }
+        selectionStore.highlightAction(actionID)
+    }
+
+    public func retryFailedMacro(_ failure: MacroRunFailure) {
+        guard let macro = macros.first(where: { $0.id == failure.macroID }) else {
+            dismissRunFailure()
+            showToast("That macro no longer exists")
+            return
+        }
+        errorHUDDismissTask?.cancel()
+        errorHUDDismissTask = nil
+        runMacro(macro)
+    }
+
+    public func repickFailedElement(_ failure: MacroRunFailure) {
+        guard let actionID = failure.failedActionID,
+            canRepickFailedAction(for: failure)
+        else {
+            inspectFailure(failure)
+            return
+        }
+        dismissRunFailure()
+        selectedMacroID = failure.macroID
+        selectionStore.highlightAction(actionID)
+        repickClickElement(actionID: actionID, in: failure.macroID)
+    }
+}
+
+@MainActor
+extension AppState {
+    public func updatePendingImportOptions(
+        mode: MacroImportMode,
+        duplicateResolutions: [Int: MacroDuplicateResolution],
+        restoreURLTriggerFlags: Bool
+    ) {
+        guard let context = pendingImportContext else { return }
+        let effectiveMode: MacroImportMode = (context.loadedBundle.sourceFormat == .keyloo) ? mode : .importAsCopies
+        let effectiveRestoreURL =
+            (effectiveMode == .restoreBackup && context.loadedBundle.sourceFormat == .keyloo)
+            ? restoreURLTriggerFlags
+            : false
+        let updatedPlan = MacroImporter.prepareImport(
+            bundle: context.loadedBundle.bundle,
+            existingMacros: macros,
+            installedBundleIDs: context.installedBundleIDs,
+            globalActions: globalActionDefinitions,
+            allowedBrowserBundleIDs: context.allowedBrowserBundleIDs,
+            mode: effectiveMode,
+            sourceFormat: context.loadedBundle.sourceFormat,
+            duplicateResolutions: duplicateResolutions,
+            restoreURLTriggerFlags: effectiveRestoreURL,
+            unsupportedActionWarnings: context.loadedBundle.unsupportedActionWarnings
+        )
+        pendingImportPlan = updatedPlan
+    }
+
+    public func confirmPendingImport(keepSafeHotkeys: Bool = true) {
+        guard let plan = pendingImportPlan else { return }
+        pendingImportPlan = nil
+        pendingImportSourceName = nil
+        pendingImportContext = nil
+
+        let previous = macros
+        let next = MacroImporter.applyImportPlan(plan, to: previous, keepSafeHotkeys: keepSafeHotkeys)
+        let activeCount = plan.activeImportCount
+        let replacedCount = plan.replaceCount
+        let skippedCount = plan.skipCount
+
+        if next != previous {
+            let shortcutsChanged =
+                plan.importedMacros.contains { $0.keyboardShortcut != nil }
+                || replacedCount > 0
+            undoRedo.recordUnchecked(previousState: previous)
+            macros = next
+            if shortcutsChanged {
+                libraryStore.incrementShortcutRevision()
+            }
+            persistMacros(syncMacroHotkeys: shortcutsChanged)
+        }
+
+        if let firstActiveID = plan.items.first(where: { $0.resolution != .skip })?.macro.id
+            ?? plan.importedMacros.first?.id
+        {
+            selectedMacroID = firstActiveID
+        }
+
+        if activeCount == 0 {
+            showToast("Skipped all \(skippedCount) macro(s)")
+        } else if replacedCount > 0 || skippedCount > 0 {
+            let addedCount = max(0, activeCount - replacedCount)
+            var parts: [String] = []
+            if addedCount > 0 { parts.append("imported \(addedCount)") }
+            if replacedCount > 0 { parts.append("replaced \(replacedCount)") }
+            if skippedCount > 0 { parts.append("skipped \(skippedCount)") }
+            let summary = parts.joined(separator: ", ")
+            showToast(summary.prefix(1).uppercased() + summary.dropFirst())
+        } else {
+            showToast("Imported \(activeCount) macro(s)")
+        }
+    }
+
+    public func cancelPendingImport() {
+        importTask?.cancel()
+        pendingImportPlan = nil
+        pendingImportSourceName = nil
+        pendingImportContext = nil
+        showToast("Import cancelled")
     }
 }

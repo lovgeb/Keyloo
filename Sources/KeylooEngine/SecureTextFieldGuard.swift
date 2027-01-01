@@ -36,11 +36,13 @@ public enum SecureTextFieldGuard {
             return false
         }
         if let subrole = provider.copyAttribute(focused, kAXSubroleAttribute) as? String,
-           subrole == kAXSecureTextFieldSubrole {
+            subrole == kAXSecureTextFieldSubrole
+        {
             return true
         }
         if let role = provider.copyAttribute(focused, kAXRoleAttribute) as? String,
-           role == kAXSecureTextFieldSubrole {
+            role == kAXSecureTextFieldSubrole
+        {
             return true
         }
         return false

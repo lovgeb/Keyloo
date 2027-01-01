@@ -1,8 +1,9 @@
 import AppKit
 import ApplicationServices
 import Foundation
-@testable import KeylooEngine
 import XCTest
+
+@testable import KeylooEngine
 
 private final class LockedBox<Value>: @unchecked Sendable {
     private let lock = NSLock()

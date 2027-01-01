@@ -7,6 +7,7 @@ import SwiftUI
 public struct MacroDetailView: View {
     private let appState: AppState
     @ObservedObject private var libraryStore: MacroLibraryStore
+    @ObservedObject private var selectionStore: MacroSelectionStore
     @ObservedObject private var preferencesStore: PreferencesStore
     @ObservedObject private var searchStore: MacroSearchStore
     public let macroID: UUID
@@ -19,6 +20,7 @@ public struct MacroDetailView: View {
     public init(appState: AppState, macroID: UUID) {
         self.appState = appState
         self._libraryStore = ObservedObject(wrappedValue: appState.libraryStore)
+        self._selectionStore = ObservedObject(wrappedValue: appState.selectionStore)
         self._preferencesStore = ObservedObject(wrappedValue: appState.preferencesStore)
         self._searchStore = ObservedObject(wrappedValue: appState.searchStore)
         self.macroID = macroID
@@ -204,13 +206,13 @@ public struct MacroDetailView: View {
                     hotkeyControls
                     Spacer()
                     if !macro.runLogs.isEmpty {
-                        runHistoryButton(logs: macro.runLogs)
+                        runHistoryButton(logs: macro.runLogs, macro: macro)
                     }
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     hotkeyControls
                     if !macro.runLogs.isEmpty {
-                        runHistoryButton(logs: macro.runLogs)
+                        runHistoryButton(logs: macro.runLogs, macro: macro)
                     }
                 }
             }
@@ -266,81 +268,136 @@ public struct MacroDetailView: View {
                     if case .executeMacro = $0.kind { return true }
                     return false
                 }
-                let otherMacros: [MacroReference] = hasExecuteMacroAction
+                let otherMacros: [MacroReference] =
+                    hasExecuteMacroAction
                     ? libraryStore.macros.compactMap { m in
                         m.id == macro.id ? nil : MacroReference(id: m.id, name: m.name)
                     }
                     : []
 
-                List {
-                    ForEach(Array(macro.actions.enumerated()), id: \.element.id) { index, action in
-                        let rowShortcuts: [String] = {
-                            if case .executeAppleShortcut = action.kind {
-                                return libraryStore.availableShortcuts
-                            }
-                            return []
-                        }()
-                        let rowOtherMacros: [MacroReference] = {
-                            if case .executeMacro = action.kind {
-                                return otherMacros
-                            }
-                            return []
-                        }()
-
-                        ActionRowView(
-                            index: index,
-                            totalCount: macro.actions.count,
-                            action: action,
-                            availableShortcuts: rowShortcuts,
-                            otherMacros: rowOtherMacros,
-                            onUpdate: { updated in
-                                appState.updateAction(updated, in: macro.id)
-                            },
-                            onDelete: {
-                                appState.deleteAction(id: action.id, from: macro.id)
-                            },
-                            onMoveUp: {
-                                if appState.moveAction(id: action.id, in: macro.id, offset: -1) {
-                                    AccessibilityAnnouncer.shared.announce("Moved step \(index + 1) up", priority: .medium)
-                                }
-                            },
-                            onMoveDown: {
-                                if appState.moveAction(id: action.id, in: macro.id, offset: 1) {
-                                    AccessibilityAnnouncer.shared.announce("Moved step \(index + 1) down", priority: .medium)
-                                }
-                            },
-                            onConvertTypedTextToPaste: {
-                                appState.convertTypedTextToPaste(actionID: action.id, in: macro.id)
-                            },
-                            onConvertTypedTextToKeystrokes: {
-                                appState.convertTypedTextToKeystrokes(actionID: action.id, in: macro.id)
-                            },
-                            onRepickClickElement: {
-                                appState.repickClickElement(actionID: action.id, in: macro.id)
-                            },
-                            onConvertClickToCoordinate: {
-                                appState.convertClickToCoordinate(actionID: action.id, in: macro.id)
-                            },
-                            onHotkeyRecordingChanged: { isRec in
-                                appState.isRecordingHotkey = isRec
-                            },
-                            onRefreshShortcuts: {
-                                appState.refreshShortcutsList()
-                            }
-                        )
-                        .equatable()
-                        .focused($focusedActionID, equals: action.id)
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
-                        .listRowBackground(Color.clear)
+                let latestFailedLog: MacroRunLog? = {
+                    guard let latest = macro.runLogs.first,
+                        !latest.succeeded,
+                        !latest.aborted
+                    else {
+                        return nil
                     }
-                    .onMove { source, destination in
-                        appState.moveActions(in: macro.id, from: source, to: destination)
+                    return latest
+                }()
+
+                ScrollViewReader { scrollProxy in
+                    List {
+                        ForEach(Array(macro.actions.enumerated()), id: \.element.id) { index, action in
+                            let rowShortcuts: [String] = {
+                                if case .executeAppleShortcut = action.kind {
+                                    return libraryStore.availableShortcuts
+                                }
+                                return []
+                            }()
+                            let rowOtherMacros: [MacroReference] = {
+                                if case .executeMacro = action.kind {
+                                    return otherMacros
+                                }
+                                return []
+                            }()
+                            let stepFailureInfo: ActionStepFailureInfo? = {
+                                guard let failedLog = latestFailedLog,
+                                    failedLog.failedActionID == action.id
+                                else {
+                                    return nil
+                                }
+                                return ActionStepFailureInfo(
+                                    errorKind: failedLog.errorKind ?? .unknown,
+                                    message: failedLog.errorMessage ?? "Step failed"
+                                )
+                            }()
+                            let isHighlighted = selectionStore.highlightedActionID == action.id
+
+                            ActionRowView(
+                                index: index,
+                                totalCount: macro.actions.count,
+                                action: action,
+                                availableShortcuts: rowShortcuts,
+                                otherMacros: rowOtherMacros,
+                                failureInfo: stepFailureInfo,
+                                isHighlighted: isHighlighted,
+                                onUpdate: { updated in
+                                    appState.updateAction(updated, in: macro.id)
+                                },
+                                onDelete: {
+                                    appState.deleteAction(id: action.id, from: macro.id)
+                                },
+                                onMoveUp: {
+                                    if appState.moveAction(id: action.id, in: macro.id, offset: -1) {
+                                        AccessibilityAnnouncer.shared.announce(
+                                            "Moved step \(index + 1) up", priority: .medium)
+                                    }
+                                },
+                                onMoveDown: {
+                                    if appState.moveAction(id: action.id, in: macro.id, offset: 1) {
+                                        AccessibilityAnnouncer.shared.announce(
+                                            "Moved step \(index + 1) down", priority: .medium)
+                                    }
+                                },
+                                onConvertTypedTextToPaste: {
+                                    appState.convertTypedTextToPaste(actionID: action.id, in: macro.id)
+                                },
+                                onConvertTypedTextToKeystrokes: {
+                                    appState.convertTypedTextToKeystrokes(actionID: action.id, in: macro.id)
+                                },
+                                onRepickClickElement: {
+                                    appState.repickClickElement(actionID: action.id, in: macro.id)
+                                },
+                                onConvertClickToCoordinate: {
+                                    appState.convertClickToCoordinate(actionID: action.id, in: macro.id)
+                                },
+                                onHotkeyRecordingChanged: { isRec in
+                                    appState.isRecordingHotkey = isRec
+                                },
+                                onRefreshShortcuts: {
+                                    appState.refreshShortcutsList()
+                                },
+                                onOpenAccessibility: {
+                                    appState.permissions.openAccessibilitySettings()
+                                },
+                                onRetryMacro: {
+                                    appState.runMacro(macro)
+                                }
+                            )
+                            .equatable()
+                            .id(action.id)
+                            .focused($focusedActionID, equals: action.id)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                            .listRowBackground(Color.clear)
+                        }
+                        .onMove { source, destination in
+                            appState.moveActions(in: macro.id, from: source, to: destination)
+                        }
+                    }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .padding(.vertical, 6)
+                    .onAppear {
+                        if let targetID = selectionStore.highlightedActionID,
+                            macro.actions.contains(where: { $0.id == targetID })
+                        {
+                            scrollProxy.scrollTo(targetID, anchor: .center)
+                            focusedActionID = targetID
+                        }
+                    }
+                    .onChange(of: selectionStore.highlightRevision) { _ in
+                        guard let targetID = selectionStore.highlightedActionID,
+                            macro.actions.contains(where: { $0.id == targetID })
+                        else {
+                            return
+                        }
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            scrollProxy.scrollTo(targetID, anchor: .center)
+                        }
+                        focusedActionID = targetID
                     }
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .padding(.vertical, 6)
             }
         }
     }
@@ -394,9 +451,11 @@ public struct MacroDetailView: View {
             .controlSize(.small)
         }
 
-        let abortHint = Text("Abort: Esc × 2\(preferencesStore.preferences.enableMouseWiggleAbort ? " or wiggle mouse" : "")")
-            .font(KeylooTypography.footnote)
-            .foregroundColor(.secondary)
+        let abortHint = Text(
+            "Abort: Esc × 2\(preferencesStore.preferences.enableMouseWiggleAbort ? " or wiggle mouse" : "")"
+        )
+        .font(KeylooTypography.footnote)
+        .foregroundColor(.secondary)
 
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 10) {
@@ -454,7 +513,8 @@ public struct MacroDetailView: View {
                     appState.addAction(.menuBarItemSelect(itemTitle: "", menuPath: []), to: macroID)
                 }
                 Button("Click Dock Item") {
-                    appState.addAction(.dockItemClick(itemName: "Finder", targetBundleID: "com.apple.finder"), to: macroID)
+                    appState.addAction(
+                        .dockItemClick(itemName: "Finder", targetBundleID: "com.apple.finder"), to: macroID)
                 }
             }
             Section("Flow & Automation") {
@@ -462,7 +522,8 @@ public struct MacroDetailView: View {
                     appState.addAction(.manualWait(seconds: 1.0), to: macroID)
                 }
                 Button("Pause for User (Cyborg Wait)") {
-                    appState.addAction(.cyborgWait(prompt: "Finish this step, then press Return", continueOnEnter: true), to: macroID)
+                    appState.addAction(
+                        .cyborgWait(prompt: "Finish this step, then press Return", continueOnEnter: true), to: macroID)
                 }
                 Button("Activate App") {
                     let app = AppReference(bundleID: "com.apple.finder", name: "Finder")
@@ -474,11 +535,14 @@ public struct MacroDetailView: View {
             }
             Section("Scripts & Sub-Macros") {
                 Button("Run AppleScript") {
-                    appState.addAction(.executeAppleScript(script: "display notification \"Hello!\" with title \"Keyloo\""), to: macroID)
+                    appState.addAction(
+                        .executeAppleScript(script: "display notification \"Hello!\" with title \"Keyloo\""),
+                        to: macroID)
                 }
                 Button("Run Apple Shortcut") {
                     appState.refreshShortcutsList()
-                    appState.addAction(.executeAppleShortcut(shortcutName: libraryStore.availableShortcuts.first ?? ""), to: macroID)
+                    appState.addAction(
+                        .executeAppleShortcut(shortcutName: libraryStore.availableShortcuts.first ?? ""), to: macroID)
                 }
                 Button("Run Another Macro") {
                     if let other = libraryStore.macros.first(where: { $0.id != macroID }) {
@@ -496,7 +560,7 @@ public struct MacroDetailView: View {
         .fixedSize()
     }
 
-    private func runHistoryButton(logs: [MacroRunLog]) -> some View {
+    private func runHistoryButton(logs: [MacroRunLog], macro: Macro) -> some View {
         Button {
             showRunHistory.toggle()
         } label: {
@@ -510,7 +574,7 @@ public struct MacroDetailView: View {
         }
         .buttonStyle(.accessibleIcon(cornerRadius: 6))
         .popover(isPresented: $showRunHistory, arrowEdge: .bottom) {
-            runHistoryPopover(logs: logs)
+            runHistoryPopover(logs: logs, macro: macro)
         }
     }
 
@@ -530,7 +594,7 @@ public struct MacroDetailView: View {
         }
     }
 
-    private func runHistoryPopover(logs: [MacroRunLog]) -> some View {
+    private func runHistoryPopover(logs: [MacroRunLog], macro: Macro) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             SectionHeading(
                 "Recent Runs",
@@ -540,19 +604,80 @@ public struct MacroDetailView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(logs) { log in
-                        HStack(alignment: .top, spacing: 8) {
-                            Image(systemName: log.succeeded ? "checkmark.circle.fill" : (log.aborted ? "stop.circle.fill" : "xmark.circle.fill"))
-                                .foregroundColor(log.succeeded ? Color.keylooStatusSuccess : (log.aborted ? Color.keylooStatusWarning : Color.keylooRecordIcon))
-                                .font(KeylooTypography.controlIcon)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(log.startedAt, style: .time)
-                                    .font(KeylooTypography.footnoteMedium)
-                                Text(log.errorMessage ?? "\(log.executedActionCount) steps · \(String(format: "%.2fs", log.durationSeconds))")
+                        let isFailure = !log.succeeded && !log.aborted
+                        let matchingFailedActionID: UUID? = {
+                            guard isFailure,
+                                let failedID = log.failedActionID,
+                                macro.actions.contains(where: { $0.id == failedID })
+                            else {
+                                return nil
+                            }
+                            return failedID
+                        }()
+
+                        let detailText =
+                            log.errorMessage
+                            ?? "\(log.executedActionCount) steps · \(String(format: "%.2fs", log.durationSeconds))"
+                        let logSummary = HStack(alignment: .top, spacing: 8) {
+                            Image(
+                                systemName: log.succeeded
+                                    ? "checkmark.circle.fill" : (log.aborted ? "stop.circle.fill" : "xmark.circle.fill")
+                            )
+                            .foregroundColor(
+                                log.succeeded
+                                    ? Color.keylooStatusSuccess
+                                    : (log.aborted ? Color.keylooStatusWarning : Color.keylooRecordIcon)
+                            )
+                            .font(KeylooTypography.controlIcon)
+                            .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(log.startedAt, style: .time)
+                                        .font(KeylooTypography.footnoteMedium)
+                                    if isFailure, let stepIndex = log.failedStepIndex {
+                                        Text("Step \(stepIndex)")
+                                            .font(KeylooTypography.captionSemibold)
+                                            .foregroundColor(KeylooTheme.recordText)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1)
+                                            .background(Capsule().fill(KeylooTheme.destructiveSubtleFill))
+                                    }
+                                }
+                                Text(detailText)
                                     .font(KeylooTypography.caption)
                                     .foregroundColor(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             Spacer(minLength: 0)
+                        }
+
+                        HStack(alignment: .center, spacing: 8) {
+                            if let failedID = matchingFailedActionID {
+                                Button {
+                                    showRunHistory = false
+                                    appState.highlightAction(id: failedID, in: macro.id)
+                                } label: {
+                                    logSummary
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .help("Highlight failing step")
+                                .accessibilityLabel(
+                                    log.failedStepIndex.map { "Inspect failed step \($0)" } ?? "Inspect failed step"
+                                )
+                            } else {
+                                logSummary
+                            }
+
+                            if isFailure {
+                                Button("Retry") {
+                                    showRunHistory = false
+                                    appState.runMacro(macro)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.mini)
+                                .accessibilityLabel("Retry \(macro.name)")
+                            }
                         }
                         .padding(6)
                         .background(RoundedRectangle(cornerRadius: 6).fill(Color(NSColor.controlBackgroundColor)))

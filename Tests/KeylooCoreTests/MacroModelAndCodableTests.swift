@@ -1,24 +1,31 @@
 import Foundation
-#if canImport(Darwin)
-import Darwin
-#elseif canImport(Glibc)
-import Glibc
-#endif
 import KeylooCore
 import XCTest
+
+#if canImport(Darwin)
+    import Darwin
+#elseif canImport(Glibc)
+    import Glibc
+#endif
 
 final class MacroModelAndCodableTests: XCTestCase {
     func testAll15ActionKindsRoundTripCodable() throws {
         let refMacroID = UUID()
         let app = AppReference(bundleID: "com.apple.Notes", name: "Notes")
-        let target = AXElementTarget(role: "AXButton", title: "Save", identifier: "save-btn", ancestorRoles: ["AXWindow", "AXGroup"], indexInParent: 2, neighborTitles: ["Cancel"])
+        let target = AXElementTarget(
+            role: "AXButton", title: "Save", identifier: "save-btn", ancestorRoles: ["AXWindow", "AXGroup"],
+            indexInParent: 2, neighborTitles: ["Cancel"])
         let rel = RelativePoint(x: 24, y: 18, baseCorner: .topRight)
 
         let actions: [MacroAction] = [
             MacroAction(kind: .systemKeystroke(Keystroke(key: .k, modifiers: [.command]))),
             MacroAction(kind: .typedText(text: "Hello Keyloo")),
             MacroAction(kind: .pasteText(text: "Snippet", strategy: .customText)),
-            MacroAction(kind: .systemClick(button: .left, clickCount: 2, modifiers: [.shift], strategy: .windowRelative, elementTarget: target, windowRelative: rel, screenPoint: CodablePoint(x: 300, y: 200), originalWindowSize: CodableSize(width: 800, height: 600))),
+            MacroAction(
+                kind: .systemClick(
+                    button: .left, clickCount: 2, modifiers: [.shift], strategy: .windowRelative, elementTarget: target,
+                    windowRelative: rel, screenPoint: CodablePoint(x: 300, y: 200),
+                    originalWindowSize: CodableSize(width: 800, height: 600))),
             MacroAction(kind: .menuItemClick(menuPath: ["File", "Export"])),
             MacroAction(kind: .menuBarItemSelect(itemTitle: "Wi-Fi", menuPath: ["Join"])),
             MacroAction(kind: .dockItemClick(itemName: "Safari", targetBundleID: "com.apple.Safari")),
@@ -64,7 +71,9 @@ final class MacroModelAndCodableTests: XCTestCase {
         let parent = Macro(
             name: "Parent Macro",
             actions: [
-                MacroAction(kind: .activateApp(app: AppReference(bundleID: "com.missing.app", name: "Missing"), windowTitle: nil)),
+                MacroAction(
+                    kind: .activateApp(
+                        app: AppReference(bundleID: "com.missing.app", name: "Missing"), windowTitle: nil)),
                 MacroAction(kind: .executeMacro(macroID: child.id))
             ]
         )
@@ -242,7 +251,7 @@ final class MacroModelAndCodableTests: XCTestCase {
         let validMacro = Macro(name: "Valid One", actions: [MacroAction(kind: .typedText(text: "ok"))])
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        let validJSON = String(data: try encoder.encode(validMacro), encoding: .utf8)!
+        let validJSON = try XCTUnwrap(String(data: try encoder.encode(validMacro), encoding: .utf8))
         let partialJSON = "[\(validJSON), {\"id\": \"not-a-uuid\", \"broken\": true}]"
         try Data(partialJSON.utf8).write(to: storeURL)
 
@@ -521,15 +530,15 @@ final class MacroModelAndCodableTests: XCTestCase {
 
         XCTAssertTrue(plan.hasHighRiskActions)
         // Transitive callers must have hotkeys stripped
-        XCTAssertNil(plan.importedMacros[0].keyboardShortcut) // Top Wrapper
-        XCTAssertNil(plan.importedMacros[1].keyboardShortcut) // Middle Caller
-        XCTAssertNil(plan.importedMacros[3].keyboardShortcut) // Shortcut Wrapper
+        XCTAssertNil(plan.importedMacros[0].keyboardShortcut)  // Top Wrapper
+        XCTAssertNil(plan.importedMacros[1].keyboardShortcut)  // Middle Caller
+        XCTAssertNil(plan.importedMacros[3].keyboardShortcut)  // Shortcut Wrapper
         // Safe cycle keeps its hotkeys
-        XCTAssertNotNil(plan.importedMacros[5].keyboardShortcut) // Safe Cycle A
-        XCTAssertNotNil(plan.importedMacros[6].keyboardShortcut) // Safe Cycle B
+        XCTAssertNotNil(plan.importedMacros[5].keyboardShortcut)  // Safe Cycle A
+        XCTAssertNotNil(plan.importedMacros[6].keyboardShortcut)  // Safe Cycle B
         // Privileged cycle strips both hotkeys
-        XCTAssertNil(plan.importedMacros[7].keyboardShortcut) // Priv Cycle C
-        XCTAssertNil(plan.importedMacros[8].keyboardShortcut) // Priv Cycle D
+        XCTAssertNil(plan.importedMacros[7].keyboardShortcut)  // Priv Cycle C
+        XCTAssertNil(plan.importedMacros[8].keyboardShortcut)  // Priv Cycle D
 
         let strippedNames = Set(plan.strippedHotkeys.map(\.macroName))
         XCTAssertTrue(strippedNames.contains("Top Wrapper"))
@@ -565,7 +574,8 @@ final class MacroModelAndCodableTests: XCTestCase {
 
         // Calling an existing privileged local macro must flag high-risk and strip hotkey
         XCTAssertTrue(plan.hasHighRiskActions)
-        XCTAssertTrue(plan.securityWarnings.contains { $0.macroName == "External Priv Caller" && $0.kind == .appleScript })
+        XCTAssertTrue(
+            plan.securityWarnings.contains { $0.macroName == "External Priv Caller" && $0.kind == .appleScript })
         XCTAssertNil(plan.importedMacros[0].keyboardShortcut)
 
         // Calling an unknown external macro UUID must conservatively strip hotkey
@@ -928,9 +938,84 @@ final class MacroModelAndCodableTests: XCTestCase {
         let elapsed = CFAbsoluteTimeGetCurrent() - start
 
         XCTAssertEqual(plan.importedMacros.count, importCount)
-        // First 50 collide with existing macros; plus any non-conflicting imported macros with .r collide with Quick Record
+        // First 50 collide with existing macros; plus any non-conflicting imported macros with .r
+        // collide with Quick Record
         XCTAssertGreaterThanOrEqual(plan.hotkeyConflicts.count, 50)
         XCTAssertGreaterThanOrEqual(plan.strippedHotkeys.count, 50)
-        XCTAssertLessThan(elapsed, 2.0, "Indexed prepareImport for 500+500 macros should complete well under 2s (took \(elapsed)s)")
+        XCTAssertLessThan(
+            elapsed, 2.0, "Indexed prepareImport for 500+500 macros should complete well under 2s (took \(elapsed)s)")
+    }
+
+    func testMacroRunLogBackwardCompatibleDecodingAndRoundTrip() throws {
+        let logID = UUID()
+        let actionID = UUID()
+
+        // 1. Legacy JSON without failedActionID, failedStepIndex, or errorKind decodes cleanly
+        let legacyJSON = """
+            {
+              "id": "\(logID.uuidString)",
+              "startedAt": "2027-01-01T12:00:00Z",
+              "durationSeconds": 1.25,
+              "succeeded": false,
+              "aborted": false,
+              "errorMessage": "Legacy error message",
+              "executedActionCount": 2
+            }
+            """
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let legacyDecoded = try decoder.decode(MacroRunLog.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(legacyDecoded.id, logID)
+        XCTAssertEqual(legacyDecoded.durationSeconds, 1.25, accuracy: 0.0001)
+        XCTAssertFalse(legacyDecoded.succeeded)
+        XCTAssertFalse(legacyDecoded.aborted)
+        XCTAssertEqual(legacyDecoded.errorMessage, "Legacy error message")
+        XCTAssertEqual(legacyDecoded.executedActionCount, 2)
+        XCTAssertNil(legacyDecoded.failedActionID)
+        XCTAssertNil(legacyDecoded.failedStepIndex)
+        XCTAssertNil(legacyDecoded.errorKind)
+
+        // 2. Round-trip with failure attribution fields populated
+        let attributedLog = MacroRunLog(
+            id: logID,
+            startedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            durationSeconds: 0.45,
+            succeeded: false,
+            aborted: false,
+            errorMessage: "Could not find UI element \"Save\".",
+            executedActionCount: 2,
+            failedActionID: actionID,
+            failedStepIndex: 3,
+            errorKind: .elementNotFound
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let encoded = try encoder.encode(attributedLog)
+        let roundTripped = try decoder.decode(MacroRunLog.self, from: encoded)
+        XCTAssertEqual(roundTripped, attributedLog)
+        XCTAssertEqual(roundTripped.failedActionID, actionID)
+        XCTAssertEqual(roundTripped.failedStepIndex, 3)
+        XCTAssertEqual(roundTripped.errorKind, .elementNotFound)
+
+        // 3. Unknown future errorKind string falls back to .unknown
+        let futureJSON = """
+            {
+              "id": "\(logID.uuidString)",
+              "startedAt": "2027-01-01T12:00:00Z",
+              "durationSeconds": 0.1,
+              "succeeded": false,
+              "aborted": false,
+              "errorMessage": "Future error",
+              "executedActionCount": 1,
+              "failedActionID": "\(actionID.uuidString)",
+              "failedStepIndex": 1,
+              "errorKind": "someFutureErrorKind"
+            }
+            """
+        let futureDecoded = try decoder.decode(MacroRunLog.self, from: Data(futureJSON.utf8))
+        XCTAssertEqual(futureDecoded.failedActionID, actionID)
+        XCTAssertEqual(futureDecoded.failedStepIndex, 1)
+        XCTAssertEqual(futureDecoded.errorKind, .unknown)
     }
 }

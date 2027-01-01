@@ -17,23 +17,27 @@ defer {
 
 func drawIcon(size: Int) -> NSBitmapImageRep {
     let px = CGFloat(size)
-    guard let rep = NSBitmapImageRep(
-        bitmapDataPlanes: nil,
-        pixelsWide: size,
-        pixelsHigh: size,
-        bitsPerSample: 8,
-        samplesPerPixel: 4,
-        hasAlpha: true,
-        isPlanar: false,
-        colorSpaceName: .deviceRGB,
-        bytesPerRow: 0,
-        bitsPerPixel: 0
-    ) else {
+    guard
+        let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: size,
+            pixelsHigh: size,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        )
+    else {
         fatalError("Failed to allocate bitmap for size \(size)")
     }
 
     NSGraphicsContext.saveGraphicsState()
-    let ctx = NSGraphicsContext(bitmapImageRep: rep)!
+    guard let ctx = NSGraphicsContext(bitmapImageRep: rep) else {
+        fatalError("Failed to create graphics context for size \(size)")
+    }
     NSGraphicsContext.current = ctx
     let cg = ctx.cgContext
     cg.setAllowsAntialiasing(true)
@@ -62,13 +66,16 @@ func drawIcon(size: Int) -> NSBitmapImageRep {
     cg.addPath(basePath)
     cg.clip()
     let colorSpace = CGColorSpaceCreateDeviceRGB()
-    let colors = [
-        CGColor(red: 0.106, green: 0.373, blue: 0.831, alpha: 1.0), // bottom #1B5FD4
-        CGColor(red: 0.184, green: 0.498, blue: 0.929, alpha: 1.0), // mid #2F7FED
-        CGColor(red: 0.310, green: 0.620, blue: 0.980, alpha: 1.0)  // top sheen
-    ] as CFArray
+    let colors =
+        [
+            CGColor(red: 0.106, green: 0.373, blue: 0.831, alpha: 1.0),  // bottom #1B5FD4
+            CGColor(red: 0.184, green: 0.498, blue: 0.929, alpha: 1.0),  // mid #2F7FED
+            CGColor(red: 0.310, green: 0.620, blue: 0.980, alpha: 1.0)  // top sheen
+        ] as CFArray
     let locations: [CGFloat] = [0.0, 0.55, 1.0]
-    let gradient = CGGradient(colorsSpace: colorSpace, colors: colors, locations: locations)!
+    guard let gradient = CGGradient(colorsSpace: colorSpace, colors: colors, locations: locations) else {
+        fatalError("Failed to create background gradient")
+    }
     cg.drawLinearGradient(
         gradient,
         start: CGPoint(x: rect.midX, y: rect.minY),
@@ -77,11 +84,20 @@ func drawIcon(size: Int) -> NSBitmapImageRep {
     )
 
     // Subtle radial top highlight
-    let highlightColors = [
-        CGColor(red: 1, green: 1, blue: 1, alpha: 0.24),
-        CGColor(red: 1, green: 1, blue: 1, alpha: 0.0)
-    ] as CFArray
-    let highlightGrad = CGGradient(colorsSpace: colorSpace, colors: highlightColors, locations: [0, 1])!
+    let highlightColors =
+        [
+            CGColor(red: 1, green: 1, blue: 1, alpha: 0.24),
+            CGColor(red: 1, green: 1, blue: 1, alpha: 0.0)
+        ] as CFArray
+    guard
+        let highlightGrad = CGGradient(
+            colorsSpace: colorSpace,
+            colors: highlightColors,
+            locations: [0, 1]
+        )
+    else {
+        fatalError("Failed to create highlight gradient")
+    }
     cg.drawRadialGradient(
         highlightGrad,
         startCenter: CGPoint(x: rect.midX, y: rect.maxY * 0.92),
@@ -110,11 +126,14 @@ func drawIcon(size: Int) -> NSBitmapImageRep {
     cg.saveGState()
     cg.addPath(keyTopPath)
     cg.clip()
-    let capColors = [
-        CGColor(red: 0.91, green: 0.95, blue: 1.0, alpha: 1.0),
-        CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
-    ] as CFArray
-    let capGrad = CGGradient(colorsSpace: colorSpace, colors: capColors, locations: [0, 1])!
+    let capColors =
+        [
+            CGColor(red: 0.91, green: 0.95, blue: 1.0, alpha: 1.0),
+            CGColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
+        ] as CFArray
+    guard let capGrad = CGGradient(colorsSpace: colorSpace, colors: capColors, locations: [0, 1]) else {
+        fatalError("Failed to create keycap gradient")
+    }
     cg.drawLinearGradient(
         capGrad,
         start: CGPoint(x: keyTopRect.midX, y: keyTopRect.minY),
@@ -147,11 +166,14 @@ func drawIcon(size: Int) -> NSBitmapImageRep {
     cg.saveGState()
     cg.addPath(bolt)
     cg.clip()
-    let boltColors = [
-        CGColor(red: 0.106, green: 0.373, blue: 0.831, alpha: 1.0),
-        CGColor(red: 0.22, green: 0.56, blue: 0.98, alpha: 1.0)
-    ] as CFArray
-    let boltGrad = CGGradient(colorsSpace: colorSpace, colors: boltColors, locations: [0, 1])!
+    let boltColors =
+        [
+            CGColor(red: 0.106, green: 0.373, blue: 0.831, alpha: 1.0),
+            CGColor(red: 0.22, green: 0.56, blue: 0.98, alpha: 1.0)
+        ] as CFArray
+    guard let boltGrad = CGGradient(colorsSpace: colorSpace, colors: boltColors, locations: [0, 1]) else {
+        fatalError("Failed to create bolt gradient")
+    }
     cg.drawLinearGradient(
         boltGrad,
         start: CGPoint(x: bx, y: by - bh * 0.5),

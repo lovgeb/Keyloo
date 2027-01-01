@@ -1,4 +1,5 @@
 import AppKit
+import KeylooCore
 import KeylooEngine
 import SwiftUI
 
@@ -38,6 +39,27 @@ public final class FloatingHUDPanel: FloatingHostingPanel {
                     feedbackStore: appState.feedbackStore,
                     onStopRecording: { [weak appState] in
                         appState?.stopRecording()
+                    },
+                    onOpenAccessibility: { [weak appState] in
+                        appState?.permissions.openAccessibilitySettings()
+                    },
+                    onRepickElement: { [weak appState] failure in
+                        appState?.repickFailedElement(failure)
+                    },
+                    onRetryFailure: { [weak appState] failure in
+                        appState?.retryFailedMacro(failure)
+                    },
+                    onInspectFailure: { [weak appState] failure in
+                        appState?.inspectFailure(failure)
+                    },
+                    onDismissFailure: { [weak appState] in
+                        appState?.dismissRunFailure()
+                    },
+                    onErrorHUDHoverChanged: { [weak appState] hovering in
+                        appState?.setErrorHUDHovering(hovering)
+                    },
+                    canRepickElement: { [weak appState] failure in
+                        appState?.canRepickFailedAction(for: failure) ?? false
                     }
                 )
             )
@@ -63,7 +85,18 @@ private struct FloatingHUDView: View {
     @ObservedObject var preferencesStore: PreferencesStore
     @ObservedObject var feedbackStore: FeedbackStore
     let onStopRecording: @MainActor () -> Void
+    let onOpenAccessibility: @MainActor () -> Void
+    let onRepickElement: @MainActor (MacroRunFailure) -> Void
+    let onRetryFailure: @MainActor (MacroRunFailure) -> Void
+    let onInspectFailure: @MainActor (MacroRunFailure) -> Void
+    let onDismissFailure: @MainActor () -> Void
+    let onErrorHUDHoverChanged: @MainActor (Bool) -> Void
+    let canRepickElement: @MainActor (MacroRunFailure) -> Bool
     private var metrics = KeylooScaledMetrics()
+
+    private var isShowingFailure: Bool {
+        !recorder.isRecording && !runner.isWaitingForCyborg && !runner.isRunning && runner.lastFailure != nil
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: metrics.controlSpacing) {
@@ -73,6 +106,8 @@ private struct FloatingHUDView: View {
                 cyborgWaitContent
             } else if runner.isRunning {
                 runningContent
+            } else if let failure = runner.lastFailure {
+                errorContent(failure)
             } else if let toast = feedbackStore.statusMessage {
                 toastContent(toast)
             }
@@ -90,8 +125,110 @@ private struct FloatingHUDView: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(Color.white.opacity(0.22), lineWidth: 0.8)
+                .stroke(
+                    isShowingFailure ? Color.keylooRecordIcon.opacity(0.65) : Color.white.opacity(0.22),
+                    lineWidth: isShowingFailure ? 1.2 : 0.8
+                )
         )
+    }
+
+    private func errorContent(_ failure: MacroRunFailure) -> some View {
+        let stepBadge = failure.failedStepIndex.map { "Step \($0) failed" } ?? "Macro failed"
+        let showRepick = canRepickElement(failure)
+
+        let actionButtons = HStack(spacing: metrics.compactSpacing) {
+            if failure.errorKind == .accessibilityPermissionMissing {
+                Button("Open Accessibility") {
+                    onOpenAccessibility()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(KeylooTheme.accentFill)
+                .controlSize(.small)
+
+                Button("Retry") {
+                    onRetryFailure(failure)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            } else if showRepick {
+                Button("Re-pick Element") {
+                    onRepickElement(failure)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(KeylooTheme.accentFill)
+                .controlSize(.small)
+
+                Button("Inspect") {
+                    onInspectFailure(failure)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button("Retry") {
+                    onRetryFailure(failure)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            } else {
+                Button("Retry") {
+                    onRetryFailure(failure)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(KeylooTheme.accentFill)
+                .controlSize(.small)
+
+                Button("Inspect") {
+                    onInspectFailure(failure)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+
+            Button("Dismiss") {
+                onDismissFailure()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .accessibilityLabel("Dismiss macro error")
+        }
+
+        return VStack(alignment: .leading, spacing: metrics.controlSpacing) {
+            HStack(alignment: .top, spacing: metrics.sectionSpacing) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(KeylooTypography.bannerIcon)
+                    .foregroundColor(Color.keylooRecordIcon)
+                    .padding(.top, 1)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: metrics.compactSpacing) {
+                        Text(failure.macroName)
+                            .font(KeylooTypography.bodySemibold)
+                            .lineLimit(1)
+                        Text(stepBadge)
+                            .font(KeylooTypography.footnoteSemibold)
+                            .foregroundColor(KeylooTheme.recordText)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(KeylooTheme.destructiveSubtleFill))
+                    }
+                    Text(failure.message)
+                        .font(KeylooTypography.footnote)
+                        .foregroundColor(.secondary)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+
+            HStack {
+                Spacer(minLength: 0)
+                actionButtons
+            }
+        }
+        .onHover { hovering in
+            onErrorHUDHoverChanged(hovering)
+        }
     }
 
     private func toastContent(_ message: String) -> some View {
@@ -150,7 +287,8 @@ private struct FloatingHUDView: View {
     }
 
     private var runningContent: some View {
-        let iterText = runner.totalIterations > 1
+        let iterText =
+            runner.totalIterations > 1
             ? " · Run \(runner.currentIteration)/\(runner.totalIterations)"
             : ""
 
@@ -194,7 +332,8 @@ private struct FloatingHUDView: View {
 
     private var cyborgWaitContent: some View {
         let continueShortcut = preferencesStore.preferences.cyborgContinueHotkey.displayString
-        let instructionText = runner.cyborgContinueOnEnter
+        let instructionText =
+            runner.cyborgContinueOnEnter
             ? "Press Return or \(continueShortcut) to continue"
             : "Press \(continueShortcut) to continue"
 

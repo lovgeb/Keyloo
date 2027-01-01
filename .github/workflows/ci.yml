@@ -52,6 +52,15 @@ jobs:
           restore-keys: |
             swift-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-version.outputs.hash }}-${{ hashFiles('Package.swift') }}-
             swift-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-version.outputs.hash }}-
+      - name: Ensure SwiftLint is installed
+        run: |
+          if ! command -v swiftlint >/dev/null 2>&1; then
+            brew install swiftlint
+          fi
+          swiftlint version
+          swift format --version
+      - name: Lint and check Swift formatting
+        run: make lint
       - name: Validate Info.plist and entitlements
         run: bash scripts/validate.sh plist
       - name: Build debug

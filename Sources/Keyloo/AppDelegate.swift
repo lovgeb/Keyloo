@@ -3,7 +3,8 @@ import KeylooCore
 import SwiftUI
 
 @MainActor
-public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate, NSMenuItemValidation {
+public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate, NSMenuItemValidation
+{
     public let appState = AppState()
 
     private var statusItem: NSStatusItem?
@@ -14,6 +15,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private var preferencesWindow: NSWindow?
     private var hudPanel: FloatingHUDPanel?
     private var quickLauncherPanel: QuickLauncherPanel?
+    private var conflictPalettePanel: ConflictPalettePanel?
     private var repeatMacroPanel: RepeatMacroPanel?
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
@@ -96,6 +98,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         appState.onShowPreferences = { [weak self] in self?.showPreferencesWindow() }
         appState.onShowQuickLauncher = { [weak self] in self?.showQuickLauncherPanel() }
         appState.onHideQuickLauncher = { [weak self] in self?.quickLauncherPanel?.hidePanel() }
+        appState.onShowConflictPalette = { [weak self] in self?.showConflictPalettePanel() }
+        appState.onHideConflictPalette = { [weak self] in self?.conflictPalettePanel?.hidePanel() }
         appState.onShowRepeatPanel = { [weak self] macro in self?.showRepeatMacroPanel(for: macro) }
         appState.onHideRepeatPanel = { [weak self] in self?.repeatMacroPanel?.hidePanel() }
         appState.onShowHUD = { [weak self] in self?.showHUDPanel() }
@@ -194,6 +198,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         quickLauncherPanel?.positionAndFocus()
     }
 
+    private func showConflictPalettePanel() {
+        if conflictPalettePanel == nil {
+            conflictPalettePanel = ConflictPalettePanel(appState: appState)
+        }
+        conflictPalettePanel?.positionAndFocus()
+    }
+
     private func showRepeatMacroPanel(for macro: Macro) {
         if repeatMacroPanel == nil {
             repeatMacroPanel = RepeatMacroPanel(appState: appState)
@@ -243,7 +254,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         // App menu
         let appMenuItem = NSMenuItem()
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "About Keyloo", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(
+            withTitle: "About Keyloo", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+            keyEquivalent: "")
         appMenu.addItem(.separator())
         let prefsItem = NSMenuItem(title: "Settings…", action: #selector(menuOpenPreferences), keyEquivalent: ",")
         prefsItem.target = self
@@ -278,10 +291,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         let newItem = NSMenuItem(title: "New Macro", action: #selector(menuNewMacro), keyEquivalent: "n")
         newItem.target = self
         macroMenu.addItem(newItem)
-        let launcherItem = NSMenuItem(title: "Quick Launcher…", action: #selector(menuQuickLauncher), keyEquivalent: "k")
+        let launcherItem = NSMenuItem(
+            title: "Quick Launcher…", action: #selector(menuQuickLauncher), keyEquivalent: "k")
         launcherItem.target = self
         macroMenu.addItem(launcherItem)
-        let recItem = NSMenuItem(title: "Record / Stop Recording", action: #selector(menuToggleRecord), keyEquivalent: "r")
+        let recItem = NSMenuItem(
+            title: "Record / Stop Recording", action: #selector(menuToggleRecord), keyEquivalent: "r")
         recItem.keyEquivalentModifierMask = [.command, .shift]
         recItem.target = self
         macroMenu.addItem(recItem)
@@ -303,7 +318,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         let moveUpItem = NSMenuItem(
             title: "Move Up",
             action: #selector(menuMoveUp),
-            keyEquivalent: String(UnicodeScalar(NSUpArrowFunctionKey)!)
+            keyEquivalent: UnicodeScalar(NSUpArrowFunctionKey).map(String.init) ?? ""
         )
         moveUpItem.keyEquivalentModifierMask = [.option, .command]
         moveUpItem.target = self
@@ -311,7 +326,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         let moveDownItem = NSMenuItem(
             title: "Move Down",
             action: #selector(menuMoveDown),
-            keyEquivalent: String(UnicodeScalar(NSDownArrowFunctionKey)!)
+            keyEquivalent: UnicodeScalar(NSDownArrowFunctionKey).map(String.init) ?? ""
         )
         moveDownItem.keyEquivalentModifierMask = [.option, .command]
         moveDownItem.target = self
@@ -331,7 +346,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         // Window menu
         let windowMenuItem = NSMenuItem()
         let windowMenu = NSMenu(title: "Window")
-        windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(
+            withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         windowMenu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         windowMenuItem.submenu = windowMenu
         mainMenu.addItem(windowMenuItem)
@@ -476,7 +492,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         }
 
         if appState.runner.isRunning || appState.runner.isWaitingForCyborg {
-            let abortItem = NSMenuItem(title: "Abort Running Macro", action: #selector(menuAbortMacro), keyEquivalent: ".")
+            let abortItem = NSMenuItem(
+                title: "Abort Running Macro", action: #selector(menuAbortMacro), keyEquivalent: ".")
             abortItem.keyEquivalentModifierMask = [.command]
             abortItem.target = self
             menu.addItem(abortItem)
@@ -487,7 +504,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         runLast.isEnabled = appState.lastRecordedMacroID != nil
         menu.addItem(runLast)
 
-        let repeatLast = NSMenuItem(title: "Repeat Last Recorded Macro…", action: #selector(menuRepeatLast), keyEquivalent: "")
+        let repeatLast = NSMenuItem(
+            title: "Repeat Last Recorded Macro…", action: #selector(menuRepeatLast), keyEquivalent: "")
         repeatLast.target = self
         repeatLast.isEnabled = appState.lastRecordedMacroID != nil
         menu.addItem(repeatLast)
@@ -519,7 +537,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             submenu.addItem(empty)
         } else {
             for macro in appState.macros {
-                let mItem = NSMenuItem(title: macro.name, action: #selector(menuRunSpecificMacro(_:)), keyEquivalent: "")
+                let mItem = NSMenuItem(
+                    title: macro.name, action: #selector(menuRunSpecificMacro(_:)), keyEquivalent: "")
                 mItem.target = self
                 mItem.representedObject = macro.id
                 submenu.addItem(mItem)
@@ -546,7 +565,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     @objc private func menuRunSpecificMacro(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? UUID,
-              let macro = appState.macros.first(where: { $0.id == id }) else {
+            let macro = appState.macros.first(where: { $0.id == id })
+        else {
             appState.showToast("That macro no longer exists")
             return
         }

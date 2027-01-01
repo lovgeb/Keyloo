@@ -1,12 +1,12 @@
 import SwiftUI
 
-public extension Color {
-    static let keylooAccent = KeylooTheme.accentFill
-    static let keylooControlBorder = KeylooTheme.controlBorder
-    static let keylooRecordIcon = KeylooTheme.recordIcon
-    static let keylooStatusSuccess = KeylooTheme.statusSuccess
-    static let keylooStatusWarning = KeylooTheme.statusWarning
-    static let keylooSelectedAccent = KeylooTheme.selectedAccent
+extension Color {
+    public static let keylooAccent = KeylooTheme.accentFill
+    public static let keylooControlBorder = KeylooTheme.controlBorder
+    public static let keylooRecordIcon = KeylooTheme.recordIcon
+    public static let keylooStatusSuccess = KeylooTheme.statusSuccess
+    public static let keylooStatusWarning = KeylooTheme.statusWarning
+    public static let keylooSelectedAccent = KeylooTheme.selectedAccent
 }
 
 /// Renders an adaptive WCAG 2.2 SC 1.4.11 compliant input/control boundary:
@@ -31,8 +31,8 @@ public struct KeylooInputBorderModifier: ViewModifier {
     }
 }
 
-public extension View {
-    func keylooInputBorder(cornerRadius: CGFloat, isHighlighted: Bool = false) -> some View {
+extension View {
+    public func keylooInputBorder(cornerRadius: CGFloat, isHighlighted: Bool = false) -> some View {
         modifier(KeylooInputBorderModifier(cornerRadius: cornerRadius, isHighlighted: isHighlighted))
     }
 }

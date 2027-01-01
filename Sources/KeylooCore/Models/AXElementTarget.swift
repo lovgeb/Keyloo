@@ -90,16 +90,26 @@ public struct RelativePoint: Codable, Hashable, Sendable {
     }
 
     /// Computes a `RelativePoint` from a screen coordinate and window frame (top-left origin Quartz coords).
-    public static func from(screenPoint: CGPoint, windowFrame: CGRect, baseCorner: RelativeCorner = .topLeft) -> RelativePoint {
+    public static func from(screenPoint: CGPoint, windowFrame: CGRect, baseCorner: RelativeCorner = .topLeft)
+        -> RelativePoint
+    {
         switch baseCorner {
         case .topLeft:
-            return RelativePoint(x: Double(screenPoint.x - windowFrame.minX), y: Double(screenPoint.y - windowFrame.minY), baseCorner: baseCorner)
+            return RelativePoint(
+                x: Double(screenPoint.x - windowFrame.minX), y: Double(screenPoint.y - windowFrame.minY),
+                baseCorner: baseCorner)
         case .topRight:
-            return RelativePoint(x: Double(windowFrame.maxX - screenPoint.x), y: Double(screenPoint.y - windowFrame.minY), baseCorner: baseCorner)
+            return RelativePoint(
+                x: Double(windowFrame.maxX - screenPoint.x), y: Double(screenPoint.y - windowFrame.minY),
+                baseCorner: baseCorner)
         case .bottomLeft:
-            return RelativePoint(x: Double(screenPoint.x - windowFrame.minX), y: Double(windowFrame.maxY - screenPoint.y), baseCorner: baseCorner)
+            return RelativePoint(
+                x: Double(screenPoint.x - windowFrame.minX), y: Double(windowFrame.maxY - screenPoint.y),
+                baseCorner: baseCorner)
         case .bottomRight:
-            return RelativePoint(x: Double(windowFrame.maxX - screenPoint.x), y: Double(windowFrame.maxY - screenPoint.y), baseCorner: baseCorner)
+            return RelativePoint(
+                x: Double(windowFrame.maxX - screenPoint.x), y: Double(windowFrame.maxY - screenPoint.y),
+                baseCorner: baseCorner)
         }
     }
 

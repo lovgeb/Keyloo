@@ -1,7 +1,8 @@
 import AppKit
 import Foundation
-@testable import KeylooEngine
 import XCTest
+
+@testable import KeylooEngine
 
 final class PasteboardSnapshotTests: XCTestCase {
     func testCapturesAndRestoresMultiItemAndMultiTypePayloads() {

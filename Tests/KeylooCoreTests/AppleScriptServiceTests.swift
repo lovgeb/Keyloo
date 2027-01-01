@@ -1,6 +1,7 @@
 import Foundation
-@testable import KeylooEngine
 import XCTest
+
+@testable import KeylooEngine
 
 final class AppleScriptServiceTests: XCTestCase {
     func testCompileEmptyAndWhitespaceInputReturnsErrorWithoutDispatch() async {

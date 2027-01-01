@@ -20,8 +20,9 @@ public enum MacroURLParser {
     /// Rejects name-based targets and URLs without a non-empty authorization token.
     public static func parse(_ url: URL) -> MacroURLCommand? {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              components.scheme?.lowercased() == scheme,
-              components.host?.lowercased() == runMacroHost else {
+            components.scheme?.lowercased() == scheme,
+            components.host?.lowercased() == runMacroHost
+        else {
             return nil
         }
 
@@ -41,8 +42,9 @@ public enum MacroURLParser {
 
         var repeatCount = 1
         if let rawRepeat = components.queryItems?.first(where: { $0.name.lowercased() == "repeat" })?.value,
-           let parsed = Int(rawRepeat),
-           parsed >= 1 {
+            let parsed = Int(rawRepeat),
+            parsed >= 1
+        {
             repeatCount = MacroLimits.clampRepeatCount(parsed)
         }
 
@@ -60,7 +62,10 @@ public enum MacroURLParser {
             queryItems.append(URLQueryItem(name: "repeat", value: "\(clampedRepeat)"))
         }
         components.queryItems = queryItems
-        return components.url!
+        guard let url = components.url else {
+            preconditionFailure("Failed to construct keyloo run URL for macro \(macro.id.uuidString)")
+        }
+        return url
     }
 
     /// Compares two non-empty secret strings in constant time to prevent timing side channels.

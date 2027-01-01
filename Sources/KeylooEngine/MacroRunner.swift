@@ -47,6 +47,35 @@ public enum MacroRunnerError: LocalizedError, Equatable {
             return message
         }
     }
+
+    public var runErrorKind: MacroRunErrorKind? {
+        switch self {
+        case .aborted:
+            return nil
+        case .accessibilityPermissionMissing:
+            return .accessibilityPermissionMissing
+        case .elementNotFound:
+            return .elementNotFound
+        case .menuItemNotFound:
+            return .menuItemNotFound
+        case .dockItemNotFound:
+            return .dockItemNotFound
+        case .appNotFound:
+            return .appNotFound
+        case .invalidURL:
+            return .invalidURL
+        case .invalidBrowser:
+            return .invalidBrowser
+        case .macroNotFound:
+            return .macroNotFound
+        case .recursiveMacroCycle:
+            return .recursiveMacroCycle
+        case .executionLimitExceeded:
+            return .executionLimitExceeded
+        case .scriptError:
+            return .scriptError
+        }
+    }
 }
 
 public protocol MacroActionExecutor: Sendable {
@@ -106,14 +135,15 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
         var menuBarTargetPID: @Sendable (AppReference?) -> pid_t?
         var frontWindowFrame: @Sendable (pid_t) -> CGRect?
         var resizeFrontWindow: @Sendable (pid_t, CGSize) -> Void
-        var resolveElementClick: @Sendable (
-            AXElementTarget,
-            pid_t,
-            MouseButtonType,
-            Int,
-            ModifierFlags,
-            @escaping @Sendable () -> Bool
-        ) -> ElementClickResolution
+        var resolveElementClick:
+            @Sendable (
+                AXElementTarget,
+                pid_t,
+                MouseButtonType,
+                Int,
+                ModifierFlags,
+                @escaping @Sendable () -> Bool
+            ) -> ElementClickResolution
         var postMouseClick: @Sendable (CGPoint, MouseButtonType, Int, ModifierFlags) -> Void
         var postKeystroke: @Sendable (Keystroke) -> Void
         var clickMenuItem: @Sendable ([String], pid_t) -> Bool
@@ -137,18 +167,21 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
                 },
                 targetPID: { appScope in
                     if let bundleID = appScope?.bundleID,
-                       let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
+                        let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
+                    {
                         return app.processIdentifier
                     }
                     return NSWorkspace.shared.frontmostApplication?.processIdentifier
                 },
                 menuBarTargetPID: { appScope in
                     if let bundleID = appScope?.bundleID,
-                       let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
+                        let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
+                    {
                         return app.processIdentifier
                     }
                     return NSWorkspace.shared.frontmostApplication?.processIdentifier
-                        ?? NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systemuiserver").first?.processIdentifier
+                        ?? NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systemuiserver")
+                        .first?.processIdentifier
                 },
                 frontWindowFrame: { pid in
                     AXElementInspector.frontWindowFrame(pid: pid)
@@ -158,15 +191,19 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
                 },
                 resolveElementClick: { target, pid, button, clickCount, modifiers, shouldAbort in
                     if shouldAbort() { return .aborted }
-                    guard let element = AXElementInspector.findElement(
-                        matching: target,
-                        in: pid,
-                        shouldAbort: shouldAbort
-                    ) else {
+                    guard
+                        let element = AXElementInspector.findElement(
+                            matching: target,
+                            in: pid,
+                            shouldAbort: shouldAbort
+                        )
+                    else {
                         return shouldAbort() ? .aborted : .notFound
                     }
                     if shouldAbort() { return .aborted }
-                    if clickCount == 1 && button == .left && modifiers.isEmpty && AXElementInspector.performPress(on: element) {
+                    if clickCount == 1 && button == .left && modifiers.isEmpty
+                        && AXElementInspector.performPress(on: element)
+                    {
                         return .pressed
                     }
                     if shouldAbort() { return .aborted }
@@ -196,7 +233,8 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
                     AXElementInspector.clickDockItem(named: name)
                 },
                 activateOrLaunchApp: { app in
-                    if let running = NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID).first {
+                    if let running = NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID).first
+                    {
                         running.activate(options: [.activateIgnoringOtherApps])
                         EnhancedAXModeManager().enableIfAppropriate(for: running)
                         return AppActivationHandle(pid: running.processIdentifier, isColdLaunch: false)
@@ -214,10 +252,12 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
                     NSWorkspace.shared.frontmostApplication?.bundleIdentifier == app.bundleID
                 },
                 enableEnhancedAX: { app in
-                    if let running = NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID).first {
+                    if let running = NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID).first
+                    {
                         EnhancedAXModeManager().enableIfAppropriate(for: running)
                     } else if let front = NSWorkspace.shared.frontmostApplication,
-                              front.bundleIdentifier == app.bundleID {
+                        front.bundleIdentifier == app.bundleID
+                    {
                         EnhancedAXModeManager().enableIfAppropriate(for: front)
                     }
                 }
@@ -302,7 +342,8 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
                 button: button,
                 clickCount: clickCount,
                 modifiers: modifiers,
-                strategy: macro.shouldConvertAllClicksToCoordinate ? (windowRelative != nil ? .windowRelative : .screenRelative) : strategy,
+                strategy: macro.shouldConvertAllClicksToCoordinate
+                    ? (windowRelative != nil ? .windowRelative : .screenRelative) : strategy,
                 elementTarget: elementTarget,
                 windowRelative: windowRelative,
                 screenPoint: screenPoint,
@@ -328,7 +369,8 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
         case .dockItemClick(let itemName, let targetBundleID):
             if isAborted() || Task.isCancelled { throw MacroRunnerError.aborted }
             if let bundleID = targetBundleID,
-               let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+                let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+            {
                 try await NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
                 return
             }
@@ -373,15 +415,18 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
                 throw MacroRunnerError.invalidURL(urlString)
             }
             if let browserID = browserBundleID?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !browserID.isEmpty {
+                !browserID.isEmpty
+            {
                 let registeredBrowserURLs = Set(
                     Self.registeredWebBrowserURLs().map(\.standardizedFileURL)
                 )
                 guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: browserID),
-                      registeredBrowserURLs.contains(appURL.standardizedFileURL) else {
+                    registeredBrowserURLs.contains(appURL.standardizedFileURL)
+                else {
                     throw MacroRunnerError.invalidBrowser(browserID)
                 }
-                try await NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
+                try await NSWorkspace.shared.open(
+                    [url], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
             } else {
                 NSWorkspace.shared.open(url)
             }
@@ -468,7 +513,8 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
         }
 
         let handle = try await dependencies.activateOrLaunchApp(app)
-        let timeout = handle.isColdLaunch
+        let timeout =
+            handle.isColdLaunch
             ? readinessConfig.appLaunchTimeout
             : readinessConfig.appActivationTimeout
         var didEnableEnhancedAX = false
@@ -528,21 +574,31 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
         let upType: CGEventType
         switch button {
         case .left:
-            cgButton = .left; downType = .leftMouseDown; upType = .leftMouseUp
+            cgButton = .left
+            downType = .leftMouseDown
+            upType = .leftMouseUp
         case .right:
-            cgButton = .right; downType = .rightMouseDown; upType = .rightMouseUp
+            cgButton = .right
+            downType = .rightMouseDown
+            upType = .rightMouseUp
         case .other:
-            cgButton = .center; downType = .otherMouseDown; upType = .otherMouseUp
+            cgButton = .center
+            downType = .otherMouseDown
+            upType = .otherMouseUp
         }
 
         let count = max(1, min(clickCount, 3))
         for i in 1...count {
-            if let down = CGEvent(mouseEventSource: source, mouseType: downType, mouseCursorPosition: point, mouseButton: cgButton) {
+            if let down = CGEvent(
+                mouseEventSource: source, mouseType: downType, mouseCursorPosition: point, mouseButton: cgButton)
+            {
                 down.flags = modifiers.cgEventFlags
                 down.setIntegerValueField(.mouseEventClickState, value: Int64(i))
                 down.post(tap: .cghidEventTap)
             }
-            if let up = CGEvent(mouseEventSource: source, mouseType: upType, mouseCursorPosition: point, mouseButton: cgButton) {
+            if let up = CGEvent(
+                mouseEventSource: source, mouseType: upType, mouseCursorPosition: point, mouseButton: cgButton)
+            {
                 up.flags = modifiers.cgEventFlags
                 up.setIntegerValueField(.mouseEventClickState, value: Int64(i))
                 up.post(tap: .cghidEventTap)
@@ -606,7 +662,8 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
         let deps = dependencies
         var sawPID = false
 
-        let succeeded = try await pollUntilReady(timeout: readinessConfig.menuTimeout, isAborted: isAborted) { () async throws -> Bool? in
+        let succeeded = try await pollUntilReady(timeout: readinessConfig.menuTimeout, isAborted: isAborted) {
+            () async throws -> Bool? in
             guard let pid = deps.targetPID(appScope) else {
                 return nil
             }
@@ -634,7 +691,8 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
         let deps = dependencies
         var sawPID = false
 
-        let succeeded = try await pollUntilReady(timeout: readinessConfig.menuTimeout, isAborted: isAborted) { () async throws -> Bool? in
+        let succeeded = try await pollUntilReady(timeout: readinessConfig.menuTimeout, isAborted: isAborted) {
+            () async throws -> Bool? in
             guard let pid = deps.menuBarTargetPID(appScope) else {
                 return nil
             }
@@ -664,7 +722,8 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
         isAborted: @Sendable () -> Bool
     ) async throws {
         let deps = dependencies
-        let succeeded = try await pollUntilReady(timeout: readinessConfig.dockTimeout, isAborted: isAborted) { () async throws -> Bool? in
+        let succeeded = try await pollUntilReady(timeout: readinessConfig.dockTimeout, isAborted: isAborted) {
+            () async throws -> Bool? in
             let clicked = try await runOffCooperativePool(isAborted: isAborted) { _ in
                 deps.clickDockItem(itemName)
             }
@@ -833,6 +892,8 @@ public final class MacroRunner: ObservableObject {
     @Published public private(set) var totalSteps: Int = 0
     @Published public private(set) var currentIteration: Int = 1
     @Published public private(set) var totalIterations: Int = 1
+    @Published public private(set) var lastError: String?
+    @Published public private(set) var lastFailure: MacroRunFailure?
     public private(set) var lastRunWasAborted: Bool = false
 
     public var onRunLogAppended: ((UUID, MacroRunLog) -> Void)?
@@ -844,6 +905,11 @@ public final class MacroRunner: ObservableObject {
 
     public init(executor: MacroActionExecutor = LiveMacroActionExecutor()) {
         self.executor = executor
+    }
+
+    public func clearLastFailure() {
+        lastFailure = nil
+        lastError = nil
     }
 
     public func run(
@@ -859,6 +925,8 @@ public final class MacroRunner: ObservableObject {
 
         abortFlag = false
         lastRunWasAborted = false
+        lastFailure = nil
+        lastError = nil
         isRunning = true
         isWaitingForCyborg = false
         cyborgPrompt = ""
@@ -871,6 +939,8 @@ public final class MacroRunner: ObservableObject {
         var executedCount = 0
         var runError: Error?
         var wasAborted = false
+        var activeRootActionID: UUID?
+        var activeRootStepIndex: Int?
 
         let lookup = Dictionary(allMacros.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
@@ -884,7 +954,9 @@ public final class MacroRunner: ObservableObject {
                     visited: [macro.id],
                     depth: 0,
                     isRoot: true,
-                    executedCount: &executedCount
+                    executedCount: &executedCount,
+                    activeRootActionID: &activeRootActionID,
+                    activeRootStepIndex: &activeRootStepIndex
                 )
             }
         } catch MacroRunnerError.aborted {
@@ -898,13 +970,54 @@ public final class MacroRunner: ObservableObject {
         }
 
         let duration = max(0, Date().timeIntervalSince1970 - startTime)
+        let failureErrorKind: MacroRunErrorKind?
+        let failedActionID: UUID?
+        let failedStepIndex: Int?
+        let errorMessage: String?
+
+        if wasAborted {
+            failureErrorKind = nil
+            failedActionID = nil
+            failedStepIndex = nil
+            errorMessage = "Aborted by user"
+            lastFailure = nil
+            lastError = nil
+        } else if let error = runError {
+            let resolvedKind = (error as? MacroRunnerError)?.runErrorKind ?? .unknown
+            let localizedMessage = error.localizedDescription
+            failureErrorKind = resolvedKind
+            failedActionID = activeRootActionID
+            failedStepIndex = activeRootStepIndex
+            errorMessage = localizedMessage
+            lastError = localizedMessage
+            lastFailure = MacroRunFailure(
+                macroID: macro.id,
+                macroName: macro.name,
+                failedActionID: activeRootActionID,
+                failedStepIndex: activeRootStepIndex,
+                errorKind: resolvedKind,
+                message: localizedMessage,
+                occurredAt: Date()
+            )
+        } else {
+            failureErrorKind = nil
+            failedActionID = nil
+            failedStepIndex = nil
+            errorMessage = nil
+            lastFailure = nil
+            lastError = nil
+        }
+
         let log = MacroRunLog(
             startedAt: startedAt,
             durationSeconds: duration,
             succeeded: runError == nil,
             aborted: wasAborted,
-            errorMessage: wasAborted ? "Aborted by user" : runError?.localizedDescription,
-            executedActionCount: executedCount
+            errorMessage: errorMessage,
+            executedActionCount: executedCount,
+            failedActionID: failedActionID,
+            failedStepIndex: failedStepIndex,
+            errorKind: failureErrorKind
         )
 
         lastRunWasAborted = wasAborted
@@ -950,17 +1063,21 @@ public final class MacroRunner: ObservableObject {
         visited: Set<UUID>,
         depth: Int,
         isRoot: Bool,
-        executedCount: inout Int
+        executedCount: inout Int,
+        activeRootActionID: inout UUID?,
+        activeRootStepIndex: inout Int?
     ) async throws {
         for (index, action) in macro.actions.enumerated() {
             if abortFlag || Task.isCancelled { throw MacroRunnerError.aborted }
+            if isRoot {
+                currentStepIndex = index + 1
+                activeRootActionID = action.id
+                activeRootStepIndex = index + 1
+            }
             if executedCount >= MacroLimits.maxTotalExecutedActions {
                 throw MacroRunnerError.executionLimitExceeded(
                     "Stopped after reaching the maximum limit of \(MacroLimits.maxTotalExecutedActions) executed steps."
                 )
-            }
-            if isRoot {
-                currentStepIndex = index + 1
             }
 
             switch action.kind {
@@ -989,7 +1106,9 @@ public final class MacroRunner: ObservableObject {
                     visited: nextVisited,
                     depth: depth + 1,
                     isRoot: false,
-                    executedCount: &executedCount
+                    executedCount: &executedCount,
+                    activeRootActionID: &activeRootActionID,
+                    activeRootStepIndex: &activeRootStepIndex
                 )
 
             default:

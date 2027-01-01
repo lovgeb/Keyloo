@@ -137,7 +137,8 @@ final class QuickLauncherMatcherTests: XCTestCase {
         XCTAssertEqual(scopeResults.first?.score, 140)
         XCTAssertEqual(scopeResults.first?.matchesCurrentContext, true)
 
-        // Whitespace-only query behaves identically to empty query and preserves localizedCaseInsensitiveCompare tie-breaking
+        // Whitespace-only query behaves identically to empty query and preserves
+        // localizedCaseInsensitiveCompare tie-breaking
         let whitespaceResults = QuickLauncherMatcher.match(
             query: "   \n\t  ",
             in: [tieBeta, tieAlpha],
@@ -472,7 +473,8 @@ final class QuickLauncherMatcherTests: XCTestCase {
 
         return (0..<count).map { idx in
             let template = templates[idx % templates.count]
-            let shortcut: Keystroke? = idx.isMultiple(of: 2)
+            let shortcut: Keystroke? =
+                idx.isMultiple(of: 2)
                 ? Keystroke(key: keys[idx % keys.count], modifiers: [.control, .option, .command])
                 : nil
             return Macro(
@@ -494,7 +496,8 @@ final class QuickLauncherMatcherTests: XCTestCase {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
 
         let results: [QuickLauncherResult] = macros.compactMap { macro in
-            let contextMatch = !macro.keyboardShortcutScope.isGlobal
+            let contextMatch =
+                !macro.keyboardShortcutScope.isGlobal
                 && macro.keyboardShortcutScope.matchesContext(
                     activeAppBundleID: activeAppBundleID,
                     activeWebsiteHost: activeWebsiteHost
@@ -510,10 +513,12 @@ final class QuickLauncherMatcherTests: XCTestCase {
             }
 
             let nameScore = referenceFuzzyScore(query: trimmed, target: macro.name.lowercased())
-            let hotkeyScore = macro.keyboardShortcut.map {
-                referenceFuzzyScore(query: trimmed, target: $0.displayString.lowercased())
-            } ?? 0
-            let scopeScore = referenceFuzzyScore(query: trimmed, target: macro.keyboardShortcutScope.displayName.lowercased()) / 2
+            let hotkeyScore =
+                macro.keyboardShortcut.map {
+                    referenceFuzzyScore(query: trimmed, target: $0.displayString.lowercased())
+                } ?? 0
+            let scopeScore =
+                referenceFuzzyScore(query: trimmed, target: macro.keyboardShortcutScope.displayName.lowercased()) / 2
 
             let bestTextScore = max(nameScore, hotkeyScore, scopeScore)
             guard bestTextScore > 0 else { return nil }

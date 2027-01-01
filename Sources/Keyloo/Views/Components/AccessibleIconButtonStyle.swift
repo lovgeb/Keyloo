@@ -23,7 +23,8 @@ public struct AccessibleFocusRingModifier: ViewModifier {
     }
 
     public func body(content: Content) -> some View {
-        let effectiveLineWidth = colorSchemeContrast == .increased
+        let effectiveLineWidth =
+            colorSchemeContrast == .increased
             ? max(lineWidth, 2.5)
             : lineWidth
 
@@ -38,8 +39,8 @@ public struct AccessibleFocusRingModifier: ViewModifier {
     }
 }
 
-public extension View {
-    func accessibleFocusRing(
+extension View {
+    public func accessibleFocusRing(
         isFocused: Bool,
         cornerRadius: CGFloat = 6,
         lineWidth: CGFloat = 2,
@@ -118,12 +119,12 @@ private struct AccessibleIconButtonBody: View {
     }
 }
 
-public extension ButtonStyle where Self == AccessibleIconButtonStyle {
-    static var accessibleIcon: AccessibleIconButtonStyle {
+extension ButtonStyle where Self == AccessibleIconButtonStyle {
+    public static var accessibleIcon: AccessibleIconButtonStyle {
         AccessibleIconButtonStyle()
     }
 
-    static func accessibleIcon(
+    public static func accessibleIcon(
         cornerRadius: CGFloat = 6,
         minWidth: CGFloat = 24,
         minHeight: CGFloat = 24,

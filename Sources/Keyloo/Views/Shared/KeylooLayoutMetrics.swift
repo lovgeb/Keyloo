@@ -57,6 +57,12 @@ public enum KeylooLayoutBounds {
     public static let quickLauncherIdealSize = NSSize(width: 580, height: 380)
     public static let quickLauncherMaxSize = NSSize(width: 780, height: 640)
 
+    // MARK: - Conflict Palette Panel
+    public static let conflictPaletteMinWidth: CGFloat = 340
+    public static let conflictPaletteIdealWidth: CGFloat = 380
+    public static let conflictPaletteMaxWidth: CGFloat = 480
+    public static let conflictPaletteMaxListHeight: CGFloat = 320
+
     // MARK: - Floating HUD Panel
     public static let hudMinWidth: CGFloat = 320
     public static let hudIdealWidth: CGFloat = 360
