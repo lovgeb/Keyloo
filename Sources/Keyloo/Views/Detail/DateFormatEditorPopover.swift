@@ -33,8 +33,11 @@ public struct DateFormatEditorPopover: View {
             VStack(alignment: .leading, spacing: metrics.sectionSpacing) {
                 ViewThatFits(in: .horizontal) {
                     HStack {
-                        Text("Date Format")
-                            .font(KeylooTypography.popoverTitle)
+                        SectionHeading(
+                            "Date Format",
+                            font: KeylooTypography.popoverTitle,
+                            level: .h1
+                        )
                         Spacer()
                         StatusBadge(
                             spec.format(Date()),
@@ -45,8 +48,11 @@ public struct DateFormatEditorPopover: View {
                         )
                     }
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Date Format")
-                            .font(KeylooTypography.popoverTitle)
+                        SectionHeading(
+                            "Date Format",
+                            font: KeylooTypography.popoverTitle,
+                            level: .h1
+                        )
                         StatusBadge(
                             spec.format(Date()),
                             tone: .accent,
@@ -59,9 +65,12 @@ public struct DateFormatEditorPopover: View {
 
                 // Presets
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Presets")
-                        .font(KeylooTypography.footnoteMedium)
-                        .foregroundColor(.secondary)
+                    SectionHeading(
+                        "Presets",
+                        font: KeylooTypography.footnoteMedium,
+                        color: .secondary,
+                        level: .h2
+                    )
                     LazyVGrid(
                         columns: [GridItem(.adaptive(minimum: metrics.presetGridMinimum), spacing: 6)],
                         spacing: 6
@@ -82,9 +91,12 @@ public struct DateFormatEditorPopover: View {
                 // Active tokens
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Text("Current Pattern")
-                            .font(KeylooTypography.footnoteMedium)
-                            .foregroundColor(.secondary)
+                        SectionHeading(
+                            "Current Pattern",
+                            font: KeylooTypography.footnoteMedium,
+                            color: .secondary,
+                            level: .h2
+                        )
                         Spacer()
                         Button("Clear") {
                             spec = DateFormatSpec(parts: [])
@@ -116,9 +128,12 @@ public struct DateFormatEditorPopover: View {
 
                 // Token palette
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Add Token")
-                        .font(KeylooTypography.footnoteMedium)
-                        .foregroundColor(.secondary)
+                    SectionHeading(
+                        "Add Token",
+                        font: KeylooTypography.footnoteMedium,
+                        color: .secondary,
+                        level: .h2
+                    )
                     LazyVGrid(
                         columns: [GridItem(.adaptive(minimum: metrics.tokenGridMinimum), spacing: 6)],
                         spacing: 6

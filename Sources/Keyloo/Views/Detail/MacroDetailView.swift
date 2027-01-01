@@ -157,38 +157,45 @@ public struct MacroDetailView: View {
             }
 
             let hotkeyControls = HStack(spacing: 10) {
-                HStack(spacing: 6) {
-                    Text("Hotkey")
-                        .font(KeylooTypography.footnoteMedium)
-                        .foregroundColor(.secondary)
+                LabeledFieldRow(
+                    "Hotkey",
+                    labelFont: KeylooTypography.footnoteMedium,
+                    labelColor: .secondary,
+                    spacing: 6
+                ) {
                     HotkeyRecorderView(keystroke: binding.keyboardShortcut) { isRec in
                         appState.isRecordingHotkey = isRec
                     }
                 }
 
-                Text("in")
-                    .font(KeylooTypography.footnote)
-                    .foregroundColor(.secondary)
-
-                Button {
-                    showScopePicker.toggle()
-                } label: {
-                    HStack(spacing: 5) {
-                        scopeIcon(macro.keyboardShortcutScope)
-                        Text(macro.keyboardShortcutScope.displayName)
-                            .font(KeylooTypography.calloutMedium)
-                        Image(systemName: "chevron.down")
-                            .font(KeylooTypography.caption2Semibold)
-                            .foregroundColor(.secondary)
+                LabeledFieldRow(
+                    "in",
+                    labelFont: KeylooTypography.footnote,
+                    labelColor: .secondary,
+                    spacing: 10
+                ) {
+                    Button {
+                        showScopePicker.toggle()
+                    } label: {
+                        HStack(spacing: 5) {
+                            scopeIcon(macro.keyboardShortcutScope)
+                            Text(macro.keyboardShortcutScope.displayName)
+                                .font(KeylooTypography.calloutMedium)
+                            Image(systemName: "chevron.down")
+                                .font(KeylooTypography.caption2Semibold)
+                                .foregroundColor(.secondary)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(RoundedRectangle(cornerRadius: 7).fill(Color(NSColor.controlBackgroundColor)))
+                        .keylooInputBorder(cornerRadius: 7)
                     }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(RoundedRectangle(cornerRadius: 7).fill(Color(NSColor.controlBackgroundColor)))
-                    .keylooInputBorder(cornerRadius: 7)
-                }
-                .buttonStyle(.accessibleIcon(cornerRadius: 7))
-                .popover(isPresented: $showScopePicker, arrowEdge: .bottom) {
-                    ScopePickerPopover(scope: binding.keyboardShortcutScope)
+                    .buttonStyle(.accessibleIcon(cornerRadius: 7))
+                    .accessibilityLabel("Hotkey scope")
+                    .accessibilityValue(macro.keyboardShortcutScope.displayName)
+                    .popover(isPresented: $showScopePicker, arrowEdge: .bottom) {
+                        ScopePickerPopover(scope: binding.keyboardShortcutScope)
+                    }
                 }
             }
 
@@ -236,8 +243,11 @@ public struct MacroDetailView: View {
                     Image(systemName: "list.bullet.rectangle.portrait")
                         .font(KeylooTypography.emptyStateIcon)
                         .foregroundColor(.secondary.opacity(0.6))
-                    Text("No steps yet")
-                        .font(KeylooTypography.sectionHeader)
+                    SectionHeading(
+                        "No steps yet",
+                        font: KeylooTypography.sectionHeader,
+                        level: .h2
+                    )
                     Text("Click Record to capture your actions automatically, or add a step below.")
                         .font(KeylooTypography.callout)
                         .foregroundColor(.secondary)
@@ -522,8 +532,11 @@ public struct MacroDetailView: View {
 
     private func runHistoryPopover(logs: [MacroRunLog]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Recent Runs")
-                .font(KeylooTypography.popoverTitle)
+            SectionHeading(
+                "Recent Runs",
+                font: KeylooTypography.popoverTitle,
+                level: .h1
+            )
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(logs) { log in

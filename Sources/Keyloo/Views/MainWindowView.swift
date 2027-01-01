@@ -219,8 +219,11 @@ private struct DetailContentContainer: View {
                 Image(systemName: "command.square.fill")
                     .font(KeylooTypography.emptyStateIcon)
                     .foregroundColor(KeylooTheme.accentFill)
-                Text("Create or record a macro")
-                    .font(KeylooTypography.emptyStateTitle)
+                SectionHeading(
+                    "Create or record a macro",
+                    font: KeylooTypography.emptyStateTitle,
+                    level: .h1
+                )
                 Text("Turn repetitive clicks, keystrokes, text snippets, menus, and scripts into instant global shortcuts.")
                     .font(KeylooTypography.body)
                     .foregroundColor(.secondary)
@@ -318,8 +321,11 @@ private struct ImportConfirmationSheet: View {
                     .font(KeylooTypography.cardIcon)
                     .foregroundColor(plan.hasHighRiskActions ? Color.keylooStatusWarning : Color.keylooSelectedAccent)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Review Macro Bundle Import")
-                        .font(KeylooTypography.sectionHeader)
+                    SectionHeading(
+                        "Review Macro Bundle Import",
+                        font: KeylooTypography.sectionHeader,
+                        level: .h1
+                    )
                     Text("\(sourceName) — \(plan.importedMacros.count) macro(s)")
                         .font(KeylooTypography.caption)
                         .foregroundColor(.secondary)
@@ -330,9 +336,12 @@ private struct ImportConfirmationSheet: View {
                 VStack(alignment: .leading, spacing: 12) {
                     if !plan.securityWarnings.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("Actions to Review")
-                                .font(KeylooTypography.calloutSemibold)
-                                .foregroundColor(KeylooTheme.warningText)
+                            SectionHeading(
+                                "Actions to Review",
+                                font: KeylooTypography.calloutSemibold,
+                                color: KeylooTheme.warningText,
+                                level: .h2
+                            )
                             ForEach(plan.securityWarnings) { warning in
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("\(warning.macroName) · \(warningTitle(warning.kind))")
@@ -352,8 +361,11 @@ private struct ImportConfirmationSheet: View {
 
                     if !plan.strippedHotkeys.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Disabled Unsafe or Conflicting Hotkeys")
-                                .font(KeylooTypography.calloutSemibold)
+                            SectionHeading(
+                                "Disabled Unsafe or Conflicting Hotkeys",
+                                font: KeylooTypography.calloutSemibold,
+                                level: .h2
+                            )
                             ForEach(plan.strippedHotkeys) { stripped in
                                 Text("• \(stripped.macroName) (\(stripped.hotkeyDisplay)): \(stripped.reason)")
                                     .font(KeylooTypography.footnote)
@@ -364,8 +376,11 @@ private struct ImportConfirmationSheet: View {
                     }
 
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Macros to Import")
-                            .font(KeylooTypography.calloutSemibold)
+                        SectionHeading(
+                            "Macros to Import",
+                            font: KeylooTypography.calloutSemibold,
+                            level: .h2
+                        )
                         ForEach(plan.importedMacros) { macro in
                             HStack {
                                 Text(macro.name)

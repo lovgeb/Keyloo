@@ -51,67 +51,71 @@ public struct PreferencesView: View {
 
     private var generalTab: some View {
         Form {
-            Toggle("Launch Keyloo at login", isOn: Binding(
-                get: { preferencesStore.preferences.launchAtLogin },
-                set: { appState.setLaunchAtLogin($0) }
-            ))
-            loginItemStatusNotice
-
-            Toggle("Show Keyloo icon in the menu bar", isOn: $preferencesStore.preferences.showMenuBarIcon)
-                .disabled(!BackgroundModePolicy.canDisableMenuBarIcon(
-                    hideMainWindowOnClose: preferencesStore.preferences.hideMainWindowOnClose
+            Section("General") {
+                Toggle("Launch Keyloo at login", isOn: Binding(
+                    get: { preferencesStore.preferences.launchAtLogin },
+                    set: { appState.setLaunchAtLogin($0) }
                 ))
-            Toggle("Keep running in menu bar when editor window is closed", isOn: $preferencesStore.preferences.hideMainWindowOnClose)
-                .disabled(!preferencesStore.preferences.showMenuBarIcon)
+                loginItemStatusNotice
 
-            if preferencesStore.preferences.hideMainWindowOnClose {
-                Text("Turn off \"Keep running in menu bar when editor window is closed\" before hiding the menu bar icon.")
-                    .font(KeylooTypography.caption)
-                    .foregroundColor(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if !preferencesStore.preferences.showMenuBarIcon {
-                Text("Closing the editor window will quit Keyloo and stop global hotkeys while the menu bar icon is hidden.")
-                    .font(KeylooTypography.caption)
-                    .foregroundColor(KeylooTheme.warningText)
-                    .fixedSize(horizontal: false, vertical: true)
+                Toggle("Show Keyloo icon in the menu bar", isOn: $preferencesStore.preferences.showMenuBarIcon)
+                    .disabled(!BackgroundModePolicy.canDisableMenuBarIcon(
+                        hideMainWindowOnClose: preferencesStore.preferences.hideMainWindowOnClose
+                    ))
+                Toggle("Keep running in menu bar when editor window is closed", isOn: $preferencesStore.preferences.hideMainWindowOnClose)
+                    .disabled(!preferencesStore.preferences.showMenuBarIcon)
+
+                if preferencesStore.preferences.hideMainWindowOnClose {
+                    Text("Turn off \"Keep running in menu bar when editor window is closed\" before hiding the menu bar icon.")
+                        .font(KeylooTypography.caption)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if !preferencesStore.preferences.showMenuBarIcon {
+                    Text("Closing the editor window will quit Keyloo and stop global hotkeys while the menu bar icon is hidden.")
+                        .font(KeylooTypography.caption)
+                        .foregroundColor(KeylooTheme.warningText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Toggle("Abort running macro when wiggling the mouse rapidly", isOn: $preferencesStore.preferences.enableMouseWiggleAbort)
             }
 
-            Toggle("Abort running macro when wiggling the mouse rapidly", isOn: $preferencesStore.preferences.enableMouseWiggleAbort)
-
-            Divider()
-
-            Toggle("Insert wait actions for long pauses while recording", isOn: $preferencesStore.preferences.insertWaitThresholdEnabled)
-            if preferencesStore.preferences.insertWaitThresholdEnabled {
-                HStack {
-                    Text("Pause threshold")
-                    AccessibleLabeledSlider(
-                        label: "Pause threshold",
-                        value: $preferencesStore.preferences.insertWaitThresholdSeconds,
-                        in: 0.5...10.0,
-                        step: 0.5
-                    ) { seconds in
-                        String(format: "%.1f seconds", seconds)
+            Section("Recording") {
+                Toggle("Insert wait actions for long pauses while recording", isOn: $preferencesStore.preferences.insertWaitThresholdEnabled)
+                if preferencesStore.preferences.insertWaitThresholdEnabled {
+                    LabeledContent("Pause threshold") {
+                        HStack(spacing: metrics.controlSpacing) {
+                            AccessibleLabeledSlider(
+                                label: "Pause threshold",
+                                value: $preferencesStore.preferences.insertWaitThresholdSeconds,
+                                in: 0.5...10.0,
+                                step: 0.5
+                            ) { seconds in
+                                String(format: "%.1f seconds", seconds)
+                            }
+                            Text(String(format: "%.1fs", preferencesStore.preferences.insertWaitThresholdSeconds))
+                                .frame(minWidth: metrics.trailingValueWidth, alignment: .trailing)
+                                .monospacedDigit()
+                                .accessibilityHidden(true)
+                        }
                     }
-                    Text(String(format: "%.1fs", preferencesStore.preferences.insertWaitThresholdSeconds))
-                        .frame(minWidth: metrics.trailingValueWidth, alignment: .trailing)
-                        .monospacedDigit()
                 }
             }
 
-            Divider()
-
-            Toggle("Allow external keyloo:// URL triggers", isOn: $preferencesStore.preferences.enableURLTriggers)
-            if preferencesStore.preferences.enableURLTriggers {
-                Toggle("Ask for confirmation before running URL triggers", isOn: $preferencesStore.preferences.confirmURLTriggers)
-                HStack {
-                    Text("URL authorization token")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    Spacer()
-                    Button("Regenerate Token") {
-                        appState.regenerateURLTriggerSecret()
+            Section("URL Triggers") {
+                Toggle("Allow external keyloo:// URL triggers", isOn: $preferencesStore.preferences.enableURLTriggers)
+                if preferencesStore.preferences.enableURLTriggers {
+                    Toggle("Ask for confirmation before running URL triggers", isOn: $preferencesStore.preferences.confirmURLTriggers)
+                    LabeledContent {
+                        Button("Regenerate Token") {
+                            appState.regenerateURLTriggerSecret()
+                        }
+                        .controlSize(.small)
+                    } label: {
+                        Text("URL authorization token")
+                            .font(KeylooTypography.caption)
+                            .foregroundColor(.secondary)
                     }
-                    .controlSize(.small)
                 }
             }
         }
@@ -208,9 +212,7 @@ public struct PreferencesView: View {
     }
 
     private func hotkeyRow(_ label: String, keystroke: Binding<Keystroke?>) -> some View {
-        HStack {
-            Text(label)
-            Spacer()
+        LabeledContent(label) {
             HotkeyRecorderView(keystroke: keystroke) { isRec in
                 appState.isRecordingHotkey = isRec
             }
@@ -266,8 +268,11 @@ private struct PermissionsTabView: View {
             VStack(alignment: .leading, spacing: 4) {
                 ViewThatFits(in: .horizontal) {
                     HStack {
-                        Text(title)
-                            .font(KeylooTypography.sectionHeader)
+                        SectionHeading(
+                            title,
+                            font: KeylooTypography.sectionHeader,
+                            level: .h2
+                        )
                         if let granted = granted {
                             StatusBadge(
                                 granted ? "Granted" : "Not Granted",
@@ -276,9 +281,12 @@ private struct PermissionsTabView: View {
                         }
                     }
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(title)
-                            .font(KeylooTypography.sectionHeader)
-                            .fixedSize(horizontal: false, vertical: true)
+                        SectionHeading(
+                            title,
+                            font: KeylooTypography.sectionHeader,
+                            level: .h2
+                        )
+                        .fixedSize(horizontal: false, vertical: true)
                         if let granted = granted {
                             StatusBadge(
                                 granted ? "Granted" : "Not Granted",
@@ -332,8 +340,11 @@ private struct BackupTabView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Macro Library Backup")
-                        .font(KeylooTypography.sectionHeader)
+                    SectionHeading(
+                        "Macro Library Backup",
+                        font: KeylooTypography.sectionHeader,
+                        level: .h1
+                    )
                     Text("Your macros are stored locally at:")
                         .font(KeylooTypography.caption)
                         .foregroundColor(.secondary)

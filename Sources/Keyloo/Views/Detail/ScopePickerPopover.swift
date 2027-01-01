@@ -16,8 +16,11 @@ public struct ScopePickerPopover: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Hotkey Scope")
-                .font(KeylooTypography.popoverTitle)
+            SectionHeading(
+                "Hotkey Scope",
+                font: KeylooTypography.popoverTitle,
+                level: .h1
+            )
 
             Button {
                 scope = .global
@@ -29,9 +32,12 @@ public struct ScopePickerPopover: View {
 
             Divider()
 
-            Text("Website (in supported browsers)")
-                .font(KeylooTypography.footnoteMedium)
-                .foregroundColor(.secondary)
+            SectionHeading(
+                "Website (in supported browsers)",
+                font: KeylooTypography.footnoteMedium,
+                color: .secondary,
+                level: .h2
+            )
 
             HStack(spacing: metrics.compactSpacing) {
                 TextField("e.g. github.com", text: $websiteHost)
@@ -50,9 +56,12 @@ public struct ScopePickerPopover: View {
 
             Divider()
 
-            Text("Specific App (running apps)")
-                .font(KeylooTypography.footnoteMedium)
-                .foregroundColor(.secondary)
+            SectionHeading(
+                "Specific App (running apps)",
+                font: KeylooTypography.footnoteMedium,
+                color: .secondary,
+                level: .h2
+            )
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
