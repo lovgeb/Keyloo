@@ -576,6 +576,7 @@ public enum MacroImporter {
         edgesByID: inout [UUID: [UUID]],
         securityWarnings: inout [MacroImportSecurityWarning]
     ) -> [Macro?] {
+        var remappedByBundleIndex: [Macro?] = Array(repeating: nil, count: bundle.macros.count)
         // Pass 1: remap IDs, sanitize actions, collect direct warnings and call-graph edges for non-skipped macros.
         for (index, original) in bundle.macros.enumerated() {
             guard let assignedID = assignedIDs[index] else { continue }
@@ -809,7 +810,7 @@ public enum MacroImporter {
             globalActions: globalActions
         )
         let globalActionsByKeystroke = hotkeyLookup.globalActionsByKeystroke
-        let macrosByHotkeyBucket = hotkeyLookup.macrosByHotkeyBucket
+        var macrosByHotkeyBucket = hotkeyLookup.macrosByHotkeyBucket
 
         var importedMacros: [Macro] = []
         importedMacros.reserveCapacity(bundle.macros.count)
