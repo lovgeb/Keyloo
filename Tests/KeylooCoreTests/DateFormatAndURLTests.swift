@@ -4,7 +4,7 @@ import KeylooEngine
 import XCTest
 
 final class DateFormatAndURLTests: XCTestCase {
-    func testDateFormatSpecPresetsAndCustomTokens() {
+    func testDateFormatSpecPresetsAndCustomTokens() throws {
         var comps = DateComponents()
         comps.year = 2026
         comps.month = 12
@@ -13,8 +13,8 @@ final class DateFormatAndURLTests: XCTestCase {
         comps.minute = 5
         comps.second = 9
         comps.timeZone = TimeZone(secondsFromGMT: 0)
-        let date = Calendar(identifier: .gregorian).date(from: comps)!
-        let utc = TimeZone(secondsFromGMT: 0)!
+        let date = try XCTUnwrap(Calendar(identifier: .gregorian).date(from: comps))
+        let utc = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
 
         XCTAssertEqual(DateFormatSpec.isoDate.format(date, timeZone: utc), "2026-12-30")
         XCTAssertEqual(DateFormatSpec.usDate.format(date, timeZone: utc), "12/30/2026")
@@ -57,7 +57,7 @@ final class DateFormatAndURLTests: XCTestCase {
         XCTAssertEqual(DateFormatPart.literal("T").accessibleTokenName, "T")
     }
 
-    func testMacroURLParserValidAndInvalidURLs() {
+    func testMacroURLParserValidAndInvalidURLs() throws {
         let id = UUID()
         let token = MacroURLParser.generateSecretToken()
         XCTAssertEqual(token.count, 64)
@@ -65,26 +65,48 @@ final class DateFormatAndURLTests: XCTestCase {
         XCTAssertFalse(MacroURLParser.constantTimeEquals(token, "wrong-token"))
         XCTAssertFalse(MacroURLParser.constantTimeEquals("", ""))
 
-        let uuidURL = URL(string: "keyloo://run-macro/\(id.uuidString)?token=\(token)&repeat=4")!
+        let uuidURL = try XCTUnwrap(
+            URL(string: "keyloo://run-macro/\(id.uuidString)?token=\(token)&repeat=4")
+        )
         XCTAssertEqual(
             MacroURLParser.parse(uuidURL),
             MacroURLCommand(macroID: id, token: token, repeatCount: 4)
         )
 
         // Repeat count is clamped to MacroLimits.maxRepeatCount
-        let hugeRepeatURL = URL(string: "keyloo://run-macro/\(id.uuidString)?token=\(token)&repeat=999999")!
+        let hugeRepeatURL = try XCTUnwrap(
+            URL(string: "keyloo://run-macro/\(id.uuidString)?token=\(token)&repeat=999999")
+        )
         XCTAssertEqual(
             MacroURLParser.parse(hugeRepeatURL)?.repeatCount,
             MacroLimits.maxRepeatCount
         )
 
         // Rejects missing token, empty token, and name-based targets
-        XCTAssertNil(MacroURLParser.parse(URL(string: "keyloo://run-macro/\(id.uuidString)?repeat=4")!))
-        XCTAssertNil(MacroURLParser.parse(URL(string: "keyloo://run-macro/\(id.uuidString)?token=")!))
-        XCTAssertNil(MacroURLParser.parse(URL(string: "keyloo://run-macro/Insert%20Today%27s%20Date?token=\(token)")!))
-        XCTAssertNil(MacroURLParser.parse(URL(string: "https://example.com/run-macro/\(id.uuidString)?token=\(token)")!))
-        XCTAssertNil(MacroURLParser.parse(URL(string: "keyloo://other/\(id.uuidString)?token=\(token)")!))
-        XCTAssertNil(MacroURLParser.parse(URL(string: "keyloo://run-macro/?token=\(token)")!))
+        let missingTokenURL = try XCTUnwrap(
+            URL(string: "keyloo://run-macro/\(id.uuidString)?repeat=4")
+        )
+        let emptyTokenURL = try XCTUnwrap(
+            URL(string: "keyloo://run-macro/\(id.uuidString)?token=")
+        )
+        let nameTargetURL = try XCTUnwrap(
+            URL(string: "keyloo://run-macro/Insert%20Today%27s%20Date?token=\(token)")
+        )
+        let wrongSchemeURL = try XCTUnwrap(
+            URL(string: "https://example.com/run-macro/\(id.uuidString)?token=\(token)")
+        )
+        let wrongHostURL = try XCTUnwrap(
+            URL(string: "keyloo://other/\(id.uuidString)?token=\(token)")
+        )
+        let missingIDURL = try XCTUnwrap(
+            URL(string: "keyloo://run-macro/?token=\(token)")
+        )
+        XCTAssertNil(MacroURLParser.parse(missingTokenURL))
+        XCTAssertNil(MacroURLParser.parse(emptyTokenURL))
+        XCTAssertNil(MacroURLParser.parse(nameTargetURL))
+        XCTAssertNil(MacroURLParser.parse(wrongSchemeURL))
+        XCTAssertNil(MacroURLParser.parse(wrongHostURL))
+        XCTAssertNil(MacroURLParser.parse(missingIDURL))
 
         let macro = Macro(id: id, name: "Test")
         let builtURL = MacroURLParser.makeRunURL(for: macro, token: token, repeatCount: 3)
@@ -113,9 +135,11 @@ final class DateFormatAndURLTests: XCTestCase {
         XCTAssertTrue(OpenURLValidator.isAllowedBrowserBundleID("", allowedBrowserBundleIDs: browsers))
         XCTAssertTrue(OpenURLValidator.isAllowedBrowserBundleID("com.apple.Safari", allowedBrowserBundleIDs: browsers))
         XCTAssertTrue(OpenURLValidator.isAllowedBrowserBundleID("com.apple.safari", allowedBrowserBundleIDs: browsers))
-        XCTAssertFalse(OpenURLValidator.isAllowedBrowserBundleID("com.apple.Terminal", allowedBrowserBundleIDs: browsers))
+        XCTAssertFalse(
+            OpenURLValidator.isAllowedBrowserBundleID("com.apple.Terminal", allowedBrowserBundleIDs: browsers))
 
-        let openAction = MacroAction(kind: .openURL(urlString: "https://example.com", browserBundleID: "com.apple.Safari"))
+        let openAction = MacroAction(
+            kind: .openURL(urlString: "https://example.com", browserBundleID: "com.apple.Safari"))
         XCTAssertTrue(openAction.summary.contains("com.apple.Safari"))
     }
 
@@ -123,24 +147,24 @@ final class DateFormatAndURLTests: XCTestCase {
         let id = UUID()
         let actionID = UUID()
         let legacyJSON = """
-        {
-          "id": "\(id.uuidString)",
-          "name": "Legacy Macro",
-          "actions": [
             {
-              "id": "\(actionID.uuidString)",
-              "kind": { "manualWait": { "seconds": 999999.0 } },
-              "waitBeforeSeconds": 50000.0,
-              "shouldAutoLaunchApp": false
+              "id": "\(id.uuidString)",
+              "name": "Legacy Macro",
+              "actions": [
+                {
+                  "id": "\(actionID.uuidString)",
+                  "kind": { "manualWait": { "seconds": 999999.0 } },
+                  "waitBeforeSeconds": 50000.0,
+                  "shouldAutoLaunchApp": false
+                }
+              ],
+              "repeatCount": 999999,
+              "keyboardShortcutScope": { "global": {} },
+              "shouldResizeWindowsBeforeActions": false,
+              "shouldConvertAllClicksToCoordinate": false,
+              "runLogs": []
             }
-          ],
-          "repeatCount": 999999,
-          "keyboardShortcutScope": { "global": {} },
-          "shouldResizeWindowsBeforeActions": false,
-          "shouldConvertAllClicksToCoordinate": false,
-          "runLogs": []
-        }
-        """
+            """
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let decoded = try decoder.decode(Macro.self, from: Data(legacyJSON.utf8))
@@ -173,11 +197,10 @@ final class DateFormatAndURLTests: XCTestCase {
         detector.reset()
         let xs: [CGFloat] = [100, 160, 100, 160, 100, 160, 100]
         var triggered = false
-        for (i, x) in xs.enumerated() {
-            if detector.recordMousePoint(CGPoint(x: x, y: 100), timestamp: 10.0 + Double(i) * 0.05) {
-                triggered = true
-                break
-            }
+        for (i, x) in xs.enumerated()
+        where detector.recordMousePoint(CGPoint(x: x, y: 100), timestamp: 10.0 + Double(i) * 0.05) {
+            triggered = true
+            break
         }
         XCTAssertTrue(triggered)
     }

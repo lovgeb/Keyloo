@@ -1,24 +1,31 @@
 import Foundation
-#if canImport(Darwin)
-import Darwin
-#elseif canImport(Glibc)
-import Glibc
-#endif
 import KeylooCore
 import XCTest
+
+#if canImport(Darwin)
+    import Darwin
+#elseif canImport(Glibc)
+    import Glibc
+#endif
 
 final class MacroModelAndCodableTests: XCTestCase {
     func testAll15ActionKindsRoundTripCodable() throws {
         let refMacroID = UUID()
         let app = AppReference(bundleID: "com.apple.Notes", name: "Notes")
-        let target = AXElementTarget(role: "AXButton", title: "Save", identifier: "save-btn", ancestorRoles: ["AXWindow", "AXGroup"], indexInParent: 2, neighborTitles: ["Cancel"])
+        let target = AXElementTarget(
+            role: "AXButton", title: "Save", identifier: "save-btn", ancestorRoles: ["AXWindow", "AXGroup"],
+            indexInParent: 2, neighborTitles: ["Cancel"])
         let rel = RelativePoint(x: 24, y: 18, baseCorner: .topRight)
 
         let actions: [MacroAction] = [
             MacroAction(kind: .systemKeystroke(Keystroke(key: .k, modifiers: [.command]))),
             MacroAction(kind: .typedText(text: "Hello Keyloo")),
             MacroAction(kind: .pasteText(text: "Snippet", strategy: .customText)),
-            MacroAction(kind: .systemClick(button: .left, clickCount: 2, modifiers: [.shift], strategy: .windowRelative, elementTarget: target, windowRelative: rel, screenPoint: CodablePoint(x: 300, y: 200), originalWindowSize: CodableSize(width: 800, height: 600))),
+            MacroAction(
+                kind: .systemClick(
+                    button: .left, clickCount: 2, modifiers: [.shift], strategy: .windowRelative, elementTarget: target,
+                    windowRelative: rel, screenPoint: CodablePoint(x: 300, y: 200),
+                    originalWindowSize: CodableSize(width: 800, height: 600))),
             MacroAction(kind: .menuItemClick(menuPath: ["File", "Export"])),
             MacroAction(kind: .menuBarItemSelect(itemTitle: "Wi-Fi", menuPath: ["Join"])),
             MacroAction(kind: .dockItemClick(itemName: "Safari", targetBundleID: "com.apple.Safari")),
@@ -64,7 +71,9 @@ final class MacroModelAndCodableTests: XCTestCase {
         let parent = Macro(
             name: "Parent Macro",
             actions: [
-                MacroAction(kind: .activateApp(app: AppReference(bundleID: "com.missing.app", name: "Missing"), windowTitle: nil)),
+                MacroAction(
+                    kind: .activateApp(
+                        app: AppReference(bundleID: "com.missing.app", name: "Missing"), windowTitle: nil)),
                 MacroAction(kind: .executeMacro(macroID: child.id))
             ]
         )
@@ -242,7 +251,7 @@ final class MacroModelAndCodableTests: XCTestCase {
         let validMacro = Macro(name: "Valid One", actions: [MacroAction(kind: .typedText(text: "ok"))])
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        let validJSON = String(data: try encoder.encode(validMacro), encoding: .utf8)!
+        let validJSON = try XCTUnwrap(String(data: try encoder.encode(validMacro), encoding: .utf8))
         let partialJSON = "[\(validJSON), {\"id\": \"not-a-uuid\", \"broken\": true}]"
         try Data(partialJSON.utf8).write(to: storeURL)
 
@@ -521,15 +530,15 @@ final class MacroModelAndCodableTests: XCTestCase {
 
         XCTAssertTrue(plan.hasHighRiskActions)
         // Transitive callers must have hotkeys stripped
-        XCTAssertNil(plan.importedMacros[0].keyboardShortcut) // Top Wrapper
-        XCTAssertNil(plan.importedMacros[1].keyboardShortcut) // Middle Caller
-        XCTAssertNil(plan.importedMacros[3].keyboardShortcut) // Shortcut Wrapper
+        XCTAssertNil(plan.importedMacros[0].keyboardShortcut)  // Top Wrapper
+        XCTAssertNil(plan.importedMacros[1].keyboardShortcut)  // Middle Caller
+        XCTAssertNil(plan.importedMacros[3].keyboardShortcut)  // Shortcut Wrapper
         // Safe cycle keeps its hotkeys
-        XCTAssertNotNil(plan.importedMacros[5].keyboardShortcut) // Safe Cycle A
-        XCTAssertNotNil(plan.importedMacros[6].keyboardShortcut) // Safe Cycle B
+        XCTAssertNotNil(plan.importedMacros[5].keyboardShortcut)  // Safe Cycle A
+        XCTAssertNotNil(plan.importedMacros[6].keyboardShortcut)  // Safe Cycle B
         // Privileged cycle strips both hotkeys
-        XCTAssertNil(plan.importedMacros[7].keyboardShortcut) // Priv Cycle C
-        XCTAssertNil(plan.importedMacros[8].keyboardShortcut) // Priv Cycle D
+        XCTAssertNil(plan.importedMacros[7].keyboardShortcut)  // Priv Cycle C
+        XCTAssertNil(plan.importedMacros[8].keyboardShortcut)  // Priv Cycle D
 
         let strippedNames = Set(plan.strippedHotkeys.map(\.macroName))
         XCTAssertTrue(strippedNames.contains("Top Wrapper"))
@@ -565,7 +574,8 @@ final class MacroModelAndCodableTests: XCTestCase {
 
         // Calling an existing privileged local macro must flag high-risk and strip hotkey
         XCTAssertTrue(plan.hasHighRiskActions)
-        XCTAssertTrue(plan.securityWarnings.contains { $0.macroName == "External Priv Caller" && $0.kind == .appleScript })
+        XCTAssertTrue(
+            plan.securityWarnings.contains { $0.macroName == "External Priv Caller" && $0.kind == .appleScript })
         XCTAssertNil(plan.importedMacros[0].keyboardShortcut)
 
         // Calling an unknown external macro UUID must conservatively strip hotkey
@@ -928,9 +938,11 @@ final class MacroModelAndCodableTests: XCTestCase {
         let elapsed = CFAbsoluteTimeGetCurrent() - start
 
         XCTAssertEqual(plan.importedMacros.count, importCount)
-        // First 50 collide with existing macros; plus any non-conflicting imported macros with .r collide with Quick Record
+        // First 50 collide with existing macros; plus any non-conflicting imported macros with .r
+        // collide with Quick Record
         XCTAssertGreaterThanOrEqual(plan.hotkeyConflicts.count, 50)
         XCTAssertGreaterThanOrEqual(plan.strippedHotkeys.count, 50)
-        XCTAssertLessThan(elapsed, 2.0, "Indexed prepareImport for 500+500 macros should complete well under 2s (took \(elapsed)s)")
+        XCTAssertLessThan(
+            elapsed, 2.0, "Indexed prepareImport for 500+500 macros should complete well under 2s (took \(elapsed)s)")
     }
 }

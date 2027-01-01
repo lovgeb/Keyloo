@@ -31,7 +31,7 @@ public struct MacroRunLog: Identifiable, Codable, Hashable, Sendable {
 public enum MacroLimits {
     public static let maxRepeatCount: Int = 1_000
     public static let maxWaitSeconds: Double = 3_600.0
-    public static let maxBundleFileSizeBytes: Int = 10 * 1024 * 1024 // 10 MiB
+    public static let maxBundleFileSizeBytes: Int = 10 * 1024 * 1024  // 10 MiB
     public static let maxMacrosPerBundle: Int = 500
     public static let maxNestingDepth: Int = 16
     public static let maxTotalExecutedActions: Int = 10_000
@@ -118,9 +118,12 @@ public struct Macro: Identifiable, Codable, Hashable, Sendable {
         self.startedRecordingAt = try container.decodeIfPresent(Date.self, forKey: .startedRecordingAt)
         self.stoppedRecordingAt = try container.decodeIfPresent(Date.self, forKey: .stoppedRecordingAt)
         self.keyboardShortcut = try container.decodeIfPresent(Keystroke.self, forKey: .keyboardShortcut)
-        self.keyboardShortcutScope = try container.decodeIfPresent(ShortcutScope.self, forKey: .keyboardShortcutScope) ?? .global
-        self.shouldResizeWindowsBeforeActions = try container.decodeIfPresent(Bool.self, forKey: .shouldResizeWindowsBeforeActions) ?? false
-        self.shouldConvertAllClicksToCoordinate = try container.decodeIfPresent(Bool.self, forKey: .shouldConvertAllClicksToCoordinate) ?? false
+        self.keyboardShortcutScope =
+            try container.decodeIfPresent(ShortcutScope.self, forKey: .keyboardShortcutScope) ?? .global
+        self.shouldResizeWindowsBeforeActions =
+            try container.decodeIfPresent(Bool.self, forKey: .shouldResizeWindowsBeforeActions) ?? false
+        self.shouldConvertAllClicksToCoordinate =
+            try container.decodeIfPresent(Bool.self, forKey: .shouldConvertAllClicksToCoordinate) ?? false
         self.allowURLTrigger = try container.decodeIfPresent(Bool.self, forKey: .allowURLTrigger) ?? false
         self.runLogs = try container.decodeIfPresent([MacroRunLog].self, forKey: .runLogs) ?? []
     }
@@ -292,26 +295,24 @@ public enum MacroImporter {
         var directPrivilegesByID: [UUID: PrivilegeFlags] = [:]
         var edgesByID: [UUID: [UUID]] = [:]
 
-        for existing in existingMacros {
-            if existingByID[existing.id] == nil {
-                existingByID[existing.id] = existing
-                var flags = PrivilegeFlags()
-                var edges: [UUID] = []
-                for action in existing.actions {
-                    switch action.kind {
-                    case .executeAppleScript:
-                        flags.appleScript = true
-                    case .executeAppleShortcut:
-                        flags.appleShortcut = true
-                    case .executeMacro(let targetID):
-                        edges.append(targetID)
-                    default:
-                        break
-                    }
+        for existing in existingMacros where existingByID[existing.id] == nil {
+            existingByID[existing.id] = existing
+            var flags = PrivilegeFlags()
+            var edges: [UUID] = []
+            for action in existing.actions {
+                switch action.kind {
+                case .executeAppleScript:
+                    flags.appleScript = true
+                case .executeAppleShortcut:
+                    flags.appleShortcut = true
+                case .executeMacro(let targetID):
+                    edges.append(targetID)
+                default:
+                    break
                 }
-                directPrivilegesByID[existing.id] = flags
-                edgesByID[existing.id] = edges
             }
+            directPrivilegesByID[existing.id] = flags
+            edgesByID[existing.id] = edges
         }
 
         var remapped: [Macro] = []
@@ -378,7 +379,8 @@ public enum MacroImporter {
                     } else {
                         let detail: String
                         if let browserID = browserBundleID?.trimmingCharacters(in: .whitespacesAndNewlines),
-                           !browserID.isEmpty {
+                            !browserID.isEmpty
+                        {
                             detail = "\(urlString) (\(browserID))"
                         } else {
                             detail = urlString
@@ -392,9 +394,10 @@ public enum MacroImporter {
                         )
                     }
                     if let allowedBrowsers = allowedBrowserBundleIDs,
-                       let browserID = browserBundleID?.trimmingCharacters(in: .whitespacesAndNewlines),
-                       !browserID.isEmpty,
-                       !OpenURLValidator.isAllowedBrowserBundleID(browserID, allowedBrowserBundleIDs: allowedBrowsers) {
+                        let browserID = browserBundleID?.trimmingCharacters(in: .whitespacesAndNewlines),
+                        !browserID.isEmpty,
+                        !OpenURLValidator.isAllowedBrowserBundleID(browserID, allowedBrowserBundleIDs: allowedBrowsers)
+                    {
                         securityWarnings.append(
                             MacroImportSecurityWarning(
                                 macroName: copy.name,
@@ -537,7 +540,8 @@ public enum MacroImporter {
                     )
                     copy.keyboardShortcut = nil
                 } else if reachablePrivileges.isPrivileged {
-                    let reason = directFlags.isPrivileged
+                    let reason =
+                        directFlags.isPrivileged
                         ? "Disabled automatically because this macro runs AppleScript or Apple Shortcuts."
                         : "Disabled automatically because this macro transitively runs AppleScript or Apple Shortcuts."
                     strippedHotkeys.append(
@@ -549,8 +553,10 @@ public enum MacroImporter {
                     )
                     copy.keyboardShortcut = nil
                 } else if reachesExternalMacro {
-                    let reason = reachesUnknownExternalMacro
-                        ? "Disabled automatically because this macro references an unknown external macro outside this bundle."
+                    let reason =
+                        reachesUnknownExternalMacro
+                        ? "Disabled automatically because this macro references "
+                            + "an unknown external macro outside this bundle."
                         : "Disabled automatically because this macro references an external macro outside this bundle."
                     strippedHotkeys.append(
                         StrippedImportHotkey(

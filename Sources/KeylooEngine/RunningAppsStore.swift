@@ -118,8 +118,9 @@ public final class RunningAppsStore: ObservableObject {
     public static func defaultRunningApps() -> [RunningAppInfo] {
         NSWorkspace.shared.runningApplications.compactMap { app in
             guard let id = app.bundleIdentifier,
-                  let name = app.localizedName,
-                  app.activationPolicy == .regular else { return nil }
+                let name = app.localizedName,
+                app.activationPolicy == .regular
+            else { return nil }
             return RunningAppInfo(bundleID: id, name: name)
         }
     }

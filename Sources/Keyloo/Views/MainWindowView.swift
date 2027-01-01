@@ -96,10 +96,12 @@ private struct StoreStatusBannersContainer: View {
 
     var body: some View {
         if libraryStore.isPersistenceBlocked {
-            let skippedText = libraryStore.storeSkippedEntryCount > 0
+            let skippedText =
+                libraryStore.storeSkippedEntryCount > 0
                 ? " Skipped \(libraryStore.storeSkippedEntryCount) unreadable macro(s)."
                 : ""
-            let backupText = libraryStore.storeCorruptionBackupURL != nil
+            let backupText =
+                libraryStore.storeCorruptionBackupURL != nil
                 ? " A backup copy was saved."
                 : ""
 
@@ -111,10 +113,12 @@ private struct StoreStatusBannersContainer: View {
                     Text("Macro library could not be loaded cleanly — automatic saving is paused")
                         .font(KeylooTypography.calloutSemibold)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("Your original macros.json file is protected from being overwritten.\(skippedText)\(backupText)")
-                        .font(KeylooTypography.footnote)
-                        .foregroundColor(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(
+                        "Your original macros.json file is protected from being overwritten.\(skippedText)\(backupText)"
+                    )
+                    .font(KeylooTypography.footnote)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
@@ -212,7 +216,8 @@ private struct DetailContentContainer: View {
 
     var body: some View {
         if let selectedID = selectionStore.selectedMacroID,
-           libraryStore.macros.contains(where: { $0.id == selectedID }) {
+            libraryStore.macros.contains(where: { $0.id == selectedID })
+        {
             MacroDetailView(appState: appState, macroID: selectedID)
         } else {
             VStack(spacing: 16) {
@@ -224,11 +229,14 @@ private struct DetailContentContainer: View {
                     font: KeylooTypography.emptyStateTitle,
                     level: .h1
                 )
-                Text("Turn repetitive clicks, keystrokes, text snippets, menus, and scripts into instant global shortcuts.")
-                    .font(KeylooTypography.body)
-                    .foregroundColor(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 420)
+                Text(
+                    "Turn repetitive clicks, keystrokes, text snippets, menus, "
+                        + "and scripts into instant global shortcuts."
+                )
+                .font(KeylooTypography.body)
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 420)
                 HStack(spacing: 12) {
                     Button {
                         appState.createMacro()

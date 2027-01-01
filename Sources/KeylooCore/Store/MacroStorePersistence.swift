@@ -1,8 +1,9 @@
 import Foundation
+
 #if canImport(Darwin)
-import Darwin
+    import Darwin
 #elseif canImport(Glibc)
-import Glibc
+    import Glibc
 #endif
 
 public enum MacroStoreError: LocalizedError, Equatable {
@@ -58,9 +59,11 @@ public struct MacroStorePersistence: Sendable {
     }
 
     public static func defaultStoreURL() -> URL {
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+        let appSupport =
+            FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
-        return appSupport
+        return
+            appSupport
             .appendingPathComponent("Keyloo", isDirectory: true)
             .appendingPathComponent("macros.json")
     }
@@ -112,8 +115,9 @@ public struct MacroStorePersistence: Sendable {
             if let rawArray = (try? JSONSerialization.jsonObject(with: data)) as? [Any] {
                 for element in rawArray {
                     guard JSONSerialization.isValidJSONObject(element),
-                          let itemData = try? JSONSerialization.data(withJSONObject: element),
-                          let macro = try? decoder.decode(Macro.self, from: itemData) else {
+                        let itemData = try? JSONSerialization.data(withJSONObject: element),
+                        let macro = try? decoder.decode(Macro.self, from: itemData)
+                    else {
                         skippedCount += 1
                         continue
                     }
@@ -136,7 +140,8 @@ public struct MacroStorePersistence: Sendable {
         try Self.ensureStoreDirectory(at: directory)
 
         if FileManager.default.fileExists(atPath: fileURL.path),
-           let existingData = try? Data(contentsOf: fileURL) {
+            let existingData = try? Data(contentsOf: fileURL)
+        {
             try? Self.writeProtectedData(existingData, to: rollingBackupURL)
         }
 

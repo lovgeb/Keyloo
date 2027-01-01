@@ -33,9 +33,10 @@ public final class AccessibilityAnnouncer {
 
         let now = nowProvider()
         if let lastMessage,
-           let lastTimestamp,
-           lastMessage == trimmed,
-           now - lastTimestamp < deduplicationWindow {
+            let lastTimestamp,
+            lastMessage == trimmed,
+            now - lastTimestamp < deduplicationWindow
+        {
             return
         }
 

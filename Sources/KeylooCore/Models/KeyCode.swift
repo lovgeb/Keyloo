@@ -220,7 +220,7 @@ public enum KeyCode: String, Codable, CaseIterable, Hashable, Sendable {
     public var displaySymbol: String {
         switch self {
         case .a, .b, .c, .d, .e, .f, .g, .h, .i, .j, .k, .l, .m,
-             .n, .o, .p, .q, .r, .s, .t, .u, .v, .w, .x, .y, .z:
+            .n, .o, .p, .q, .r, .s, .t, .u, .v, .w, .x, .y, .z:
             return rawValue.uppercased()
         case .zero: return "0"
         case .one: return "1"
@@ -259,7 +259,7 @@ public enum KeyCode: String, Codable, CaseIterable, Hashable, Sendable {
         case .downArrow: return "↓"
         case .help: return "Help"
         case .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10,
-             .f11, .f12, .f13, .f14, .f15, .f16, .f17, .f18, .f19, .f20:
+            .f11, .f12, .f13, .f14, .f15, .f16, .f17, .f18, .f19, .f20:
             return rawValue.uppercased()
         case .keypadZero: return "Num0"
         case .keypadOne: return "Num1"

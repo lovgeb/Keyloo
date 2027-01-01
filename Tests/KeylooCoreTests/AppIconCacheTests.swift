@@ -239,7 +239,7 @@ final class AppIconCacheTests: XCTestCase {
         ]
 
         let slowLoader: @Sendable (String) -> NSImage? = { bundleID in
-            Thread.sleep(forTimeInterval: 0.002) // Simulated 2 ms LaunchServices IPC
+            Thread.sleep(forTimeInterval: 0.002)  // Simulated 2 ms LaunchServices IPC
             if installedBundleIDs.contains(bundleID) {
                 return NSImage(size: NSSize(width: 32, height: 32))
             }
@@ -449,7 +449,7 @@ final class AppIconCacheTests: XCTestCase {
     @MainActor
     func testBenchmark50RepeatedWebBrowserLookupsAvoidMainThreadLatency() async {
         let slowBrowserProvider: @Sendable () -> [(bundleID: String, name: String)] = {
-            Thread.sleep(forTimeInterval: 0.002) // Simulated 2 ms LaunchServices + Info.plist lookup
+            Thread.sleep(forTimeInterval: 0.002)  // Simulated 2 ms LaunchServices + Info.plist lookup
             return [
                 (bundleID: "com.apple.Safari", name: "Safari"),
                 (bundleID: "com.google.Chrome", name: "Google Chrome"),
@@ -727,15 +727,18 @@ final class AppIconCacheTests: XCTestCase {
             let typeName = String(describing: type(of: child.value))
             XCTAssertFalse(
                 typeName.contains("ObservedObject"),
-                "ActionRowView must not own @ObservedObject properties (found \(child.label ?? "<unnamed>"): \(typeName))"
+                "ActionRowView must not own @ObservedObject properties "
+                    + "(found \(child.label ?? "<unnamed>"): \(typeName))"
             )
             XCTAssertFalse(
                 typeName.contains("AppIconCache"),
-                "ActionRowView must not observe AppIconCache directly (found \(child.label ?? "<unnamed>"): \(typeName))"
+                "ActionRowView must not observe AppIconCache directly "
+                    + "(found \(child.label ?? "<unnamed>"): \(typeName))"
             )
             XCTAssertFalse(
                 typeName.contains("RunningAppsStore"),
-                "ActionRowView must not observe RunningAppsStore directly (found \(child.label ?? "<unnamed>"): \(typeName))"
+                "ActionRowView must not observe RunningAppsStore directly "
+                    + "(found \(child.label ?? "<unnamed>"): \(typeName))"
             )
         }
     }

@@ -345,7 +345,8 @@ public final class AppIconCache: ObservableObject {
         if invalidated {
             iconCacheRevision &+= 1
             if let activeSubscribers = subscribers[normalizedKey],
-               let targetBundleID = activeSubscribers.values.first?.bundleID {
+                let targetBundleID = activeSubscribers.values.first?.bundleID
+            {
                 startIconLoad(for: targetBundleID)
             }
         }
@@ -370,12 +371,14 @@ public final class AppIconCache: ObservableObject {
         browsers.reserveCapacity(urls.count)
         for url in urls {
             guard let bundle = Bundle(url: url),
-                  let bundleID = bundle.bundleIdentifier,
-                  !bundleID.isEmpty,
-                  seen.insert(bundleID.lowercased()).inserted else {
+                let bundleID = bundle.bundleIdentifier,
+                !bundleID.isEmpty,
+                seen.insert(bundleID.lowercased()).inserted
+            else {
                 continue
             }
-            let displayName = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+            let displayName =
+                (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
                 ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
                 ?? FileManager.default.displayName(atPath: url.path)
             browsers.append((bundleID: bundleID, name: displayName))

@@ -150,7 +150,8 @@ private struct FloatingHUDView: View {
     }
 
     private var runningContent: some View {
-        let iterText = runner.totalIterations > 1
+        let iterText =
+            runner.totalIterations > 1
             ? " · Run \(runner.currentIteration)/\(runner.totalIterations)"
             : ""
 
@@ -194,7 +195,8 @@ private struct FloatingHUDView: View {
 
     private var cyborgWaitContent: some View {
         let continueShortcut = preferencesStore.preferences.cyborgContinueHotkey.displayString
-        let instructionText = runner.cyborgContinueOnEnter
+        let instructionText =
+            runner.cyborgContinueOnEnter
             ? "Press Return or \(continueShortcut) to continue"
             : "Press \(continueShortcut) to continue"
 

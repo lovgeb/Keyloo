@@ -266,7 +266,8 @@ public struct MacroDetailView: View {
                     if case .executeMacro = $0.kind { return true }
                     return false
                 }
-                let otherMacros: [MacroReference] = hasExecuteMacroAction
+                let otherMacros: [MacroReference] =
+                    hasExecuteMacroAction
                     ? libraryStore.macros.compactMap { m in
                         m.id == macro.id ? nil : MacroReference(id: m.id, name: m.name)
                     }
@@ -301,12 +302,14 @@ public struct MacroDetailView: View {
                             },
                             onMoveUp: {
                                 if appState.moveAction(id: action.id, in: macro.id, offset: -1) {
-                                    AccessibilityAnnouncer.shared.announce("Moved step \(index + 1) up", priority: .medium)
+                                    AccessibilityAnnouncer.shared.announce(
+                                        "Moved step \(index + 1) up", priority: .medium)
                                 }
                             },
                             onMoveDown: {
                                 if appState.moveAction(id: action.id, in: macro.id, offset: 1) {
-                                    AccessibilityAnnouncer.shared.announce("Moved step \(index + 1) down", priority: .medium)
+                                    AccessibilityAnnouncer.shared.announce(
+                                        "Moved step \(index + 1) down", priority: .medium)
                                 }
                             },
                             onConvertTypedTextToPaste: {
@@ -394,9 +397,11 @@ public struct MacroDetailView: View {
             .controlSize(.small)
         }
 
-        let abortHint = Text("Abort: Esc × 2\(preferencesStore.preferences.enableMouseWiggleAbort ? " or wiggle mouse" : "")")
-            .font(KeylooTypography.footnote)
-            .foregroundColor(.secondary)
+        let abortHint = Text(
+            "Abort: Esc × 2\(preferencesStore.preferences.enableMouseWiggleAbort ? " or wiggle mouse" : "")"
+        )
+        .font(KeylooTypography.footnote)
+        .foregroundColor(.secondary)
 
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: 10) {
@@ -454,7 +459,8 @@ public struct MacroDetailView: View {
                     appState.addAction(.menuBarItemSelect(itemTitle: "", menuPath: []), to: macroID)
                 }
                 Button("Click Dock Item") {
-                    appState.addAction(.dockItemClick(itemName: "Finder", targetBundleID: "com.apple.finder"), to: macroID)
+                    appState.addAction(
+                        .dockItemClick(itemName: "Finder", targetBundleID: "com.apple.finder"), to: macroID)
                 }
             }
             Section("Flow & Automation") {
@@ -462,7 +468,8 @@ public struct MacroDetailView: View {
                     appState.addAction(.manualWait(seconds: 1.0), to: macroID)
                 }
                 Button("Pause for User (Cyborg Wait)") {
-                    appState.addAction(.cyborgWait(prompt: "Finish this step, then press Return", continueOnEnter: true), to: macroID)
+                    appState.addAction(
+                        .cyborgWait(prompt: "Finish this step, then press Return", continueOnEnter: true), to: macroID)
                 }
                 Button("Activate App") {
                     let app = AppReference(bundleID: "com.apple.finder", name: "Finder")
@@ -474,11 +481,14 @@ public struct MacroDetailView: View {
             }
             Section("Scripts & Sub-Macros") {
                 Button("Run AppleScript") {
-                    appState.addAction(.executeAppleScript(script: "display notification \"Hello!\" with title \"Keyloo\""), to: macroID)
+                    appState.addAction(
+                        .executeAppleScript(script: "display notification \"Hello!\" with title \"Keyloo\""),
+                        to: macroID)
                 }
                 Button("Run Apple Shortcut") {
                     appState.refreshShortcutsList()
-                    appState.addAction(.executeAppleShortcut(shortcutName: libraryStore.availableShortcuts.first ?? ""), to: macroID)
+                    appState.addAction(
+                        .executeAppleShortcut(shortcutName: libraryStore.availableShortcuts.first ?? ""), to: macroID)
                 }
                 Button("Run Another Macro") {
                     if let other = libraryStore.macros.first(where: { $0.id != macroID }) {
@@ -541,16 +551,27 @@ public struct MacroDetailView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(logs) { log in
                         HStack(alignment: .top, spacing: 8) {
-                            Image(systemName: log.succeeded ? "checkmark.circle.fill" : (log.aborted ? "stop.circle.fill" : "xmark.circle.fill"))
-                                .foregroundColor(log.succeeded ? Color.keylooStatusSuccess : (log.aborted ? Color.keylooStatusWarning : Color.keylooRecordIcon))
-                                .font(KeylooTypography.controlIcon)
+                            Image(
+                                systemName: log.succeeded
+                                    ? "checkmark.circle.fill" : (log.aborted ? "stop.circle.fill" : "xmark.circle.fill")
+                            )
+                            .foregroundColor(
+                                log.succeeded
+                                    ? Color.keylooStatusSuccess
+                                    : (log.aborted ? Color.keylooStatusWarning : Color.keylooRecordIcon)
+                            )
+                            .font(KeylooTypography.controlIcon)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(log.startedAt, style: .time)
                                     .font(KeylooTypography.footnoteMedium)
-                                Text(log.errorMessage ?? "\(log.executedActionCount) steps · \(String(format: "%.2fs", log.durationSeconds))")
-                                    .font(KeylooTypography.caption)
-                                    .foregroundColor(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
+                                Text(
+                                    log.errorMessage
+                                        ?? "\(log.executedActionCount) steps · "
+                                        + String(format: "%.2fs", log.durationSeconds)
+                                )
+                                .font(KeylooTypography.caption)
+                                .foregroundColor(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
                             }
                             Spacer(minLength: 0)
                         }

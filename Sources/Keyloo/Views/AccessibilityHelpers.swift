@@ -39,11 +39,11 @@ private struct SemanticHeadingModifier: ViewModifier {
     }
 }
 
-public extension View {
+extension View {
     /// Marks a view as a semantic accessibility heading (WCAG 2.2 SC 1.3.1, G115).
     /// Applies `.accessibilityAddTraits(.isHeader)` on macOS 13+ and
     /// `.accessibilityHeading(_:)` hierarchy levels on macOS 14+.
-    func semanticHeading(_ level: SemanticHeadingLevel = .h2) -> some View {
+    public func semanticHeading(_ level: SemanticHeadingLevel = .h2) -> some View {
         modifier(SemanticHeadingModifier(level: level))
     }
 }

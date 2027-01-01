@@ -1,8 +1,9 @@
 import ApplicationServices
 import Foundation
 import KeylooCore
-@testable import KeylooEngine
 import XCTest
+
+@testable import KeylooEngine
 
 private final class LockedBox<Value>: @unchecked Sendable {
     private let lock = NSLock()
@@ -168,7 +169,7 @@ final class ActiveBrowserHostCacheTests: XCTestCase {
         let fetcherCalls = LockedBox(0)
         let cache = ActiveBrowserHostCache { _ in
             fetcherCalls.withLock { $0 += 1 }
-            Thread.sleep(forTimeInterval: 0.15) // Slow 150ms mock browser IPC
+            Thread.sleep(forTimeInterval: 0.15)  // Slow 150ms mock browser IPC
             return "github.com"
         }
 

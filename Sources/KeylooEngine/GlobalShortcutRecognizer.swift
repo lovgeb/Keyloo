@@ -232,13 +232,15 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
             // 2. Cyborg Wait continuation (plain Return when enabled, or dedicated Continue shortcut)
             if state.isWaitingForCyborg || state.isWaitingForCyborgEnter {
                 if state.isWaitingForCyborgEnter,
-                   (keystroke.key == .return || keystroke.key == .keypadEnter),
-                   keystroke.modifiers.hotkeyComparable.isEmpty {
+                    keystroke.key == .return || keystroke.key == .keypadEnter,
+                    keystroke.modifiers.hotkeyComparable.isEmpty
+                {
                     return .cyborgContinue(handler: state.onCyborgEnterPressed)
                 }
                 if state.isWaitingForCyborg {
                     let hotkey = state.cyborgContinueHotkey
-                    let matchesContinueHotkey = keystroke.matches(hotkey)
+                    let matchesContinueHotkey =
+                        keystroke.matches(hotkey)
                         || (hotkey.key == .return
                             && keystroke.key == .keypadEnter
                             && keystroke.modifiers.hotkeyComparable == hotkey.modifiers.hotkeyComparable)
@@ -293,8 +295,9 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
             }
             let normalizedActiveHost: String?
             if bucket.hasWebsiteScope,
-               let rawHost = browserHostCache.cachedHost(for: activeAppID),
-               !rawHost.isEmpty {
+                let rawHost = browserHostCache.cachedHost(for: activeAppID),
+                !rawHost.isEmpty
+            {
                 normalizedActiveHost = ShortcutScope.normalizeHost(rawHost)
             } else {
                 normalizedActiveHost = nil
@@ -315,7 +318,9 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
         }
     }
 
-    private static func buildGlobalActionIndex(_ actions: [RegisteredGlobalAction]) -> [NormalizedKeystroke: RegisteredGlobalAction] {
+    private static func buildGlobalActionIndex(_ actions: [RegisteredGlobalAction]) -> [NormalizedKeystroke:
+        RegisteredGlobalAction]
+    {
         var index: [NormalizedKeystroke: RegisteredGlobalAction] = [:]
         index.reserveCapacity(actions.count)
         for action in actions {

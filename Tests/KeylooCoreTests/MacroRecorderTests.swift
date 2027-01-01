@@ -3,8 +3,9 @@ import Combine
 import CoreGraphics
 import Foundation
 import KeylooCore
-@testable import KeylooEngine
 import XCTest
+
+@testable import KeylooEngine
 
 private final class LockedFlag: @unchecked Sendable {
     private let lock = NSLock()
@@ -78,7 +79,8 @@ final class MacroRecorderTests: XCTestCase {
         XCTAssertLessThan(
             elapsedSeconds,
             0.001,
-            "mouseClickObserver should return in under 1 ms when AX inspection sleeps for 150 ms (took \(elapsedSeconds * 1000) ms)"
+            "mouseClickObserver should return in under 1 ms when AX inspection sleeps for 150 ms "
+                + "(took \(elapsedSeconds * 1000) ms)"
         )
 
         let captured = await waitUntil { inspectionFinished.value && recorder.liveActions.count == 1 }
@@ -125,7 +127,8 @@ final class MacroRecorderTests: XCTestCase {
         XCTAssertLessThan(
             elapsedSeconds,
             0.001,
-            "Element picking mouseClickObserver should return in under 1 ms when AX inspection sleeps for 150 ms (took \(elapsedSeconds * 1000) ms)"
+            "Element picking mouseClickObserver should return in under 1 ms when AX inspection sleeps for 150 ms "
+                + "(took \(elapsedSeconds * 1000) ms)"
         )
 
         let completed = await waitUntil { callbackCount == 1 }
@@ -262,7 +265,8 @@ final class MacroRecorderTests: XCTestCase {
         XCTAssertTrue(finished)
         try? await Task.sleep(nanoseconds: 50_000_000)
 
-        XCTAssertEqual(callbackCount, 0, "Stale picking inspection should not invoke completion after stopElementPicking()")
+        XCTAssertEqual(
+            callbackCount, 0, "Stale picking inspection should not invoke completion after stopElementPicking()")
         XCTAssertFalse(recorder.isPickingElement)
     }
 
@@ -398,7 +402,8 @@ final class MacroRecorderTests: XCTestCase {
         let emptied = await waitUntil { recorder.liveActionCount == 0 }
         XCTAssertTrue(emptied)
 
-        // Rapid double-click increments liveActionCount to 1 on first click and collapses the second without incrementing.
+        // Rapid double-click increments liveActionCount to 1 on first click and collapses the second
+        // without incrementing.
         monitor.mouseClickObserver?(.left, [], CGPoint(x: 100, y: 100), 601.0)
         let firstClickRecorded = await waitUntil { recorder.liveActionCount == 1 }
         XCTAssertTrue(firstClickRecorded)
@@ -448,7 +453,8 @@ final class MacroRecorderTests: XCTestCase {
         XCTAssertLessThan(
             elapsedSeconds,
             0.001,
-            "keyObserver should return in under 1 ms when secureFieldChecker sleeps for 150 ms (took \(elapsedSeconds * 1000) ms)"
+            "keyObserver should return in under 1 ms when secureFieldChecker sleeps for 150 ms "
+                + "(took \(elapsedSeconds * 1000) ms)"
         )
 
         let secureChecked = await waitUntil { inspectionCount.value == 1 }
@@ -470,62 +476,40 @@ final class MacroRecorderTests: XCTestCase {
     }
 
     func testSecureTextFieldGuardWithMockAXAttributeProvider() {
-        final class MockElement {
-            let attributes: [String: AnyObject]
-            let focused: MockElement?
-
-            init(attributes: [String: AnyObject] = [:], focused: MockElement? = nil) {
-                self.attributes = attributes
-                self.focused = focused
-            }
-        }
-
-        struct MockProvider: AXAttributeProvider {
-            typealias Element = MockElement
-
-            func isSameElement(_ lhs: MockElement, _ rhs: MockElement) -> Bool { lhs === rhs }
-            func copyAttribute(_ element: MockElement, _ attribute: String) -> AnyObject? { element.attributes[attribute] }
-            func copyMultipleAttributes(_ element: MockElement, _ attributes: [String]) -> [String: AnyObject]? { nil }
-            func copyElement(_ element: MockElement, _ attribute: String) -> MockElement? {
-                attribute == kAXFocusedUIElementAttribute ? element.focused : nil
-            }
-            func copyElementArray(_ element: MockElement, _ attribute: String) -> [MockElement]? { nil }
-        }
-
-        let provider = MockProvider()
+        let provider = MockSecureFieldProvider()
 
         // 1. Focused element with AXSecureTextField subrole -> true
-        let secureSubroleNode = MockElement(attributes: [
+        let secureSubroleNode = MockSecureFieldElement(attributes: [
             kAXRoleAttribute: kAXTextFieldRole as NSString,
             kAXSubroleAttribute: kAXSecureTextFieldSubrole as NSString
         ])
         XCTAssertTrue(
             SecureTextFieldGuard.isFocusedElementSecureTextField(
-                systemWide: MockElement(focused: secureSubroleNode),
+                systemWide: MockSecureFieldElement(focused: secureSubroleNode),
                 provider: provider,
                 isSecureEventInputEnabled: { false }
             )
         )
 
         // 2. Focused element with AXSecureTextField role -> true
-        let secureRoleNode = MockElement(attributes: [
+        let secureRoleNode = MockSecureFieldElement(attributes: [
             kAXRoleAttribute: kAXSecureTextFieldSubrole as NSString
         ])
         XCTAssertTrue(
             SecureTextFieldGuard.isFocusedElementSecureTextField(
-                systemWide: MockElement(focused: secureRoleNode),
+                systemWide: MockSecureFieldElement(focused: secureRoleNode),
                 provider: provider,
                 isSecureEventInputEnabled: { false }
             )
         )
 
         // 3. Normal text field -> false
-        let normalTextField = MockElement(attributes: [
+        let normalTextField = MockSecureFieldElement(attributes: [
             kAXRoleAttribute: kAXTextFieldRole as NSString
         ])
         XCTAssertFalse(
             SecureTextFieldGuard.isFocusedElementSecureTextField(
-                systemWide: MockElement(focused: normalTextField),
+                systemWide: MockSecureFieldElement(focused: normalTextField),
                 provider: provider,
                 isSecureEventInputEnabled: { false }
             )
@@ -534,7 +518,7 @@ final class MacroRecorderTests: XCTestCase {
         // 4. Nil focused element (AX IPC failure) -> fails open (false)
         XCTAssertFalse(
             SecureTextFieldGuard.isFocusedElementSecureTextField(
-                systemWide: MockElement(focused: nil),
+                systemWide: MockSecureFieldElement(focused: nil),
                 provider: provider,
                 isSecureEventInputEnabled: { false }
             )
@@ -543,7 +527,7 @@ final class MacroRecorderTests: XCTestCase {
         // 5. IsSecureEventInputEnabled() == true always blocks even if AX IPC returns nil
         XCTAssertTrue(
             SecureTextFieldGuard.isFocusedElementSecureTextField(
-                systemWide: MockElement(focused: nil),
+                systemWide: MockSecureFieldElement(focused: nil),
                 provider: provider,
                 isSecureEventInputEnabled: { true }
             )
@@ -616,7 +600,7 @@ final class MacroRecorderTests: XCTestCase {
         recorder.attach(to: monitor)
         recorder.startRecording()
 
-        let totalBlocks = 15 // 15 * 100 = 1,500 keystrokes + 15 delayed clicks across multiple 64-event checkpoints
+        let totalBlocks = 15  // 15 * 100 = 1,500 keystrokes + 15 delayed clicks across multiple 64-event checkpoints
         var expectedEvents: [RecordedRawEvent] = []
         let keys: [(KeyCode, String)] = [(.a, "a"), (.b, "b"), (.c, "c"), (.d, "d")]
 
@@ -670,7 +654,8 @@ final class MacroRecorderTests: XCTestCase {
         let elapsedSeconds = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000_000.0
 
         expectedEvents.sort { $0.timestamp < $1.timestamp }
-        let expectedActions = EventReducer.reduce(expectedEvents, options: ReducerOptions(ignoreBundleID: keylooApp.bundleID))
+        let expectedActions = EventReducer.reduce(
+            expectedEvents, options: ReducerOptions(ignoreBundleID: keylooApp.bundleID))
 
         XCTAssertEqual(result.actions.map(\.kind), expectedActions.map(\.kind))
         XCTAssertLessThan(
@@ -678,5 +663,37 @@ final class MacroRecorderTests: XCTestCase {
             3.0,
             "Checkpointed out-of-order replay should complete quickly (took \(elapsedSeconds)s)"
         )
+    }
+}
+
+private final class MockSecureFieldElement {
+    let attributes: [String: AnyObject]
+    let focused: MockSecureFieldElement?
+
+    init(attributes: [String: AnyObject] = [:], focused: MockSecureFieldElement? = nil) {
+        self.attributes = attributes
+        self.focused = focused
+    }
+}
+
+private struct MockSecureFieldProvider: AXAttributeProvider {
+    typealias Element = MockSecureFieldElement
+
+    func isSameElement(_ lhs: MockSecureFieldElement, _ rhs: MockSecureFieldElement) -> Bool { lhs === rhs }
+
+    func copyAttribute(_ element: MockSecureFieldElement, _ attribute: String) -> AnyObject? {
+        element.attributes[attribute]
+    }
+
+    func copyMultipleAttributes(_ element: MockSecureFieldElement, _ attributes: [String]) -> [String: AnyObject]? {
+        nil
+    }
+
+    func copyElement(_ element: MockSecureFieldElement, _ attribute: String) -> MockSecureFieldElement? {
+        attribute == kAXFocusedUIElementAttribute ? element.focused : nil
+    }
+
+    func copyElementArray(_ element: MockSecureFieldElement, _ attribute: String) -> [MockSecureFieldElement]? {
+        nil
     }
 }

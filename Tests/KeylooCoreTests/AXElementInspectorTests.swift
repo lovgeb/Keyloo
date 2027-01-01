@@ -1,8 +1,9 @@
 import ApplicationServices
 import Foundation
 import KeylooCore
-@testable import KeylooEngine
 import XCTest
+
+@testable import KeylooEngine
 
 private final class MockAXNode {
     let id: String
@@ -160,7 +161,8 @@ final class AXElementInspectorTests: XCTestCase {
         )
 
         XCTAssertEqual(batchedTarget, fallbackTarget)
-        XCTAssertEqual(batchedTarget.matchScore(against: fallbackTarget), fallbackTarget.matchScore(against: batchedTarget))
+        XCTAssertEqual(
+            batchedTarget.matchScore(against: fallbackTarget), fallbackTarget.matchScore(against: batchedTarget))
         XCTAssertEqual(batchedTarget.valuePreview?.count, 64)
         XCTAssertEqual(batchedTarget.neighborTitles, ["Back", "Cancel"])
         XCTAssertEqual(batchedTarget.ancestorRoles, ["AXWindow", "AXToolbar"])
@@ -218,7 +220,7 @@ final class AXElementInspectorTests: XCTestCase {
             "AXTextField",
             "AXTextArea",
             "AXComboBox",
-            "AXSearchField",
+            "AXSearchField"
         ]
 
         for role in sensitiveRoles {
@@ -315,7 +317,8 @@ final class AXElementInspectorTests: XCTestCase {
             neighbors,
             ["From Description", "Sibling 1", "Sibling 2", "Sibling 3", "Sibling 4", "Sibling 5"]
         )
-        // Only the 8 siblings before hitting 6 valid labels (unlabeled, empty-title, desc-only, sib-1..sib-5) should be queried
+        // Only the 8 siblings before hitting 6 valid labels
+        // (unlabeled, empty-title, desc-only, sib-1..sib-5) should be queried
         XCTAssertEqual(provider.multiAttributeCalls, 8)
         XCTAssertEqual(provider.totalIPCCalls, 8)
         XCTAssertNil(provider.requestedAttributesByNodeID["sib-6"])
@@ -467,7 +470,8 @@ final class AXElementInspectorTests: XCTestCase {
         // - 0 kAXParentAttribute IPCs (siblings reused from DFS stack)
         // - 0 kAXValueAttribute IPCs (valuePreview skipped during search)
         // - 0 separate kAXChildrenAttribute element-array calls (batched with kAXRoleAttribute in DFS)
-        // - 102 batched DFS reads + 100 batched candidate attribute reads + 7 memoized sibling label reads = 209 multi-attribute calls
+        // - 102 batched DFS reads + 100 batched candidate attribute reads + 7 memoized sibling label reads
+        //   = 209 multi-attribute calls
         XCTAssertFalse(searchProvider.requestedAttributes.contains(kAXParentAttribute))
         XCTAssertFalse(searchProvider.requestedAttributes.contains(kAXValueAttribute))
         XCTAssertEqual(searchProvider.elementArrayCalls, 0)

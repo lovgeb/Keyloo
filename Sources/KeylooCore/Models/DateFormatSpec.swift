@@ -107,7 +107,9 @@ public struct DateFormatSpec: Codable, Hashable, Sendable {
         parts.map(\.dateFormatPattern).joined()
     }
 
-    public func format(_ date: Date, locale: Locale = Locale(identifier: "en_US_POSIX"), timeZone: TimeZone = .current) -> String {
+    public func format(_ date: Date, locale: Locale = Locale(identifier: "en_US_POSIX"), timeZone: TimeZone = .current)
+        -> String
+    {
         let formatter = DateFormatter()
         formatter.locale = locale
         formatter.timeZone = timeZone

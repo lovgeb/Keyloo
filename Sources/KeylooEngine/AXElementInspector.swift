@@ -90,9 +90,11 @@ struct SystemAXAttributeProvider: AXAttributeProvider, Sendable {
             if rawValue is NSNull {
                 continue
             }
-            if CFGetTypeID(rawValue as CFTypeRef) == AXValueGetTypeID(),
-               AXValueGetType(rawValue as! AXValue) == .axError {
-                continue
+            if CFGetTypeID(rawValue as CFTypeRef) == AXValueGetTypeID() {
+                let axValue = unsafeBitCast(rawValue, to: AXValue.self)
+                if AXValueGetType(axValue) == .axError {
+                    continue
+                }
             }
             result[attribute] = rawValue
         }
@@ -102,7 +104,7 @@ struct SystemAXAttributeProvider: AXAttributeProvider, Sendable {
     func copyElement(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
         guard let value = copyAttribute(element, attribute) else { return nil }
         guard CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
-        return (value as! AXUIElement)
+        return unsafeBitCast(value, to: AXUIElement.self)
     }
 
     func copyElementArray(_ element: AXUIElement, _ attribute: String) -> [AXUIElement]? {
@@ -122,7 +124,8 @@ final class SiblingLabelCache {
             return fetch()
         }
         if let parentLabels = labelsByParent[parentID],
-           let cached = parentLabels[siblingIndex] {
+            let cached = parentLabels[siblingIndex]
+        {
             return cached
         }
         let resolved = fetch()
@@ -139,12 +142,12 @@ public enum AXElementInspector {
         "AXTextField",
         "AXTextArea",
         "AXComboBox",
-        "AXSearchField",
+        "AXSearchField"
     ]
 
     static let sensitiveValueSubroles: Set<String> = [
         "AXSecureTextField",
-        "AXSearchField",
+        "AXSearchField"
     ]
 
     static func isSensitiveValueElement(role: String?, subrole: String? = nil) -> Bool {
@@ -162,7 +165,8 @@ public enum AXElementInspector {
 
     public static func inspectElement(at screenPoint: CGPoint) -> AXInspectResult {
         guard AXIsProcessTrusted() else {
-            return AXInspectResult(app: frontmostAppReference(), pid: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+            return AXInspectResult(
+                app: frontmostAppReference(), pid: NSWorkspace.shared.frontmostApplication?.processIdentifier)
         }
 
         var hitElement: AXUIElement?
@@ -290,9 +294,11 @@ public enum AXElementInspector {
     ) -> AXUIElement? {
         guard AXIsProcessTrusted(), !shouldAbort() else { return nil }
         let axApp = AXUIElementCreateApplication(pid)
-        guard let root = copyElement(axApp, kAXFocusedWindowAttribute)
-            ?? copyElement(axApp, kAXMainWindowAttribute)
-            ?? Optional(axApp) else {
+        guard
+            let root = copyElement(axApp, kAXFocusedWindowAttribute)
+                ?? copyElement(axApp, kAXMainWindowAttribute)
+                ?? Optional(axApp)
+        else {
             return nil
         }
 
@@ -326,16 +332,17 @@ public enum AXElementInspector {
         let siblingLabelCache = needsNeighbors ? SiblingLabelCache() : nil
         var nextParentID = 0
 
-        var stack: [(
-            element: Provider.Element,
-            depth: Int,
-            ancestors: [String],
-            index: Int,
-            siblings: [Provider.Element],
-            parentID: Int?
-        )] = [
-            (root, 0, [], 0, [], nil)
-        ]
+        var stack:
+            [(
+                element: Provider.Element,
+                depth: Int,
+                ancestors: [String],
+                index: Int,
+                siblings: [Provider.Element],
+                parentID: Int?
+            )] = [
+                (root, 0, [], 0, [], nil)
+            ]
 
         while let current = stack.popLast(), visited < maxNodes {
             if shouldAbort() {
@@ -416,7 +423,8 @@ public enum AXElementInspector {
         guard AXIsProcessTrusted(), let firstTitle = path.first else { return false }
         let axApp = AXUIElementCreateApplication(pid)
         guard let menuBar = copyElement(axApp, kAXMenuBarAttribute),
-              let topItems = copyElementArray(menuBar, kAXChildrenAttribute) else {
+            let topItems = copyElementArray(menuBar, kAXChildrenAttribute)
+        else {
             return false
         }
 
@@ -427,9 +435,10 @@ public enum AXElementInspector {
         var currentItem = topMatch
         for segment in path.dropFirst() {
             guard let menus = copyElementArray(currentItem, kAXChildrenAttribute),
-                  let submenu = menus.first(where: { copyString($0, kAXRoleAttribute) == "AXMenu" }),
-                  let subItems = copyElementArray(submenu, kAXChildrenAttribute),
-                  let next = findMenuChild(named: segment, in: subItems) else {
+                let submenu = menus.first(where: { copyString($0, kAXRoleAttribute) == "AXMenu" }),
+                let subItems = copyElementArray(submenu, kAXChildrenAttribute),
+                let next = findMenuChild(named: segment, in: subItems)
+            else {
                 return false
             }
             currentItem = next
@@ -453,7 +462,8 @@ public enum AXElementInspector {
     /// Clicks a Dock icon by name.
     public static func clickDockItem(named name: String) -> Bool {
         guard AXIsProcessTrusted(),
-              let dockApp = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first else {
+            let dockApp = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first
+        else {
             return false
         }
         let axDock = AXUIElementCreateApplication(dockApp.processIdentifier)
@@ -471,7 +481,8 @@ public enum AXElementInspector {
 
     private static func findMenuChild(named title: String, in items: [AXUIElement]) -> AXUIElement? {
         items.first { item in
-            let itemTitle = copyString(item, kAXTitleAttribute)
+            let itemTitle =
+                copyString(item, kAXTitleAttribute)
                 ?? copyString(item, kAXDescriptionAttribute)
                 ?? ""
             return itemTitle.localizedCaseInsensitiveCompare(title) == .orderedSame
@@ -643,7 +654,8 @@ public enum AXElementInspector {
         if let knownSiblings {
             siblings = knownSiblings
         } else if knownIndex == nil || includeNeighbors {
-            let parent = didFetchFirstParent
+            let parent =
+                didFetchFirstParent
                 ? fetchedFirstParent
                 : provider.copyElement(element, kAXParentAttribute)
             siblings = parent.flatMap { provider.copyElementArray($0, kAXChildrenAttribute) }
@@ -694,7 +706,8 @@ public enum AXElementInspector {
         provider: Provider
     ) -> (indexInParent: Int?, neighbors: [String]) {
         let indexInParent = knownIndex ?? siblings.firstIndex(where: { provider.isSameElement($0, element) })
-        let neighbors = includeNeighbors
+        let neighbors =
+            includeNeighbors
             ? collectNeighbors(
                 for: element,
                 in: siblings,
@@ -711,11 +724,17 @@ public enum AXElementInspector {
         var pos = CGPoint.zero
         var size = CGSize.zero
         guard let posVal = copyAttribute(element, kAXPositionAttribute),
-              CFGetTypeID(posVal as CFTypeRef) == AXValueGetTypeID(),
-              AXValueGetValue(posVal as! AXValue, .cgPoint, &pos),
-              let sizeVal = copyAttribute(element, kAXSizeAttribute),
-              CFGetTypeID(sizeVal as CFTypeRef) == AXValueGetTypeID(),
-              AXValueGetValue(sizeVal as! AXValue, .cgSize, &size) else {
+            CFGetTypeID(posVal as CFTypeRef) == AXValueGetTypeID(),
+            let sizeVal = copyAttribute(element, kAXSizeAttribute),
+            CFGetTypeID(sizeVal as CFTypeRef) == AXValueGetTypeID()
+        else {
+            return nil
+        }
+        let posAX = unsafeBitCast(posVal, to: AXValue.self)
+        let sizeAX = unsafeBitCast(sizeVal, to: AXValue.self)
+        guard AXValueGetValue(posAX, .cgPoint, &pos),
+            AXValueGetValue(sizeAX, .cgSize, &size)
+        else {
             return nil
         }
         return CGRect(origin: pos, size: size)

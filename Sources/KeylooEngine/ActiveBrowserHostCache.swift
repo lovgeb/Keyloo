@@ -64,8 +64,9 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
             var err: NSDictionary?
             let descriptor = script.executeAndReturnError(&err)
             guard err == nil,
-                  let rawURL = descriptor.stringValue,
-                  let url = URL(string: rawURL) else {
+                let rawURL = descriptor.stringValue,
+                let url = URL(string: rawURL)
+            else {
                 return nil
             }
             return url.host
@@ -307,14 +308,16 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
 
             let err = AXObserverCreate(pid, callback, &observer)
             guard err == .success, let createdObserver = observer,
-                  let currentRunLoop = CFRunLoopGetCurrent() else {
+                let currentRunLoop = CFRunLoopGetCurrent()
+            else {
                 return
             }
 
             let refcon = Unmanaged.passUnretained(self).toOpaque()
             let axApp = AXUIElementCreateApplication(pid)
 
-            _ = AXObserverAddNotification(createdObserver, axApp, kAXFocusedWindowChangedNotification as CFString, refcon)
+            _ = AXObserverAddNotification(
+                createdObserver, axApp, kAXFocusedWindowChangedNotification as CFString, refcon)
             _ = AXObserverAddNotification(createdObserver, axApp, kAXMainWindowChangedNotification as CFString, refcon)
             _ = AXObserverAddNotification(createdObserver, axApp, kAXTitleChangedNotification as CFString, refcon)
 
@@ -336,12 +339,14 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
             }
 
             guard trustProvider(),
-                  let window = AXElementInspector.frontWindowElement(pid: pid) else {
+                let window = AXElementInspector.frontWindowElement(pid: pid)
+            else {
                 return
             }
 
             let refcon = Unmanaged.passUnretained(self).toOpaque()
-            if AXObserverAddNotification(observer, window, kAXTitleChangedNotification as CFString, refcon) == .success {
+            if AXObserverAddNotification(observer, window, kAXTitleChangedNotification as CFString, refcon) == .success
+            {
                 observedWindow = window
             }
         }
@@ -485,7 +490,8 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
 
     private static func normalizedSupportedBundleID(_ bundleID: String?) -> String? {
         guard let normalized = bundleID?.lowercased(),
-              supportedBrowserBundleIDs.contains(normalized) else {
+            supportedBrowserBundleIDs.contains(normalized)
+        else {
             return nil
         }
         return normalized
@@ -533,8 +539,9 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
     /// was granted after `start()`. All AX IPC executes asynchronously on the background worker thread.
     public func refreshAXObserverIfNeeded() {
         guard trustProvider(),
-              let front = frontmostAppProvider(),
-              let normalized = Self.normalizedSupportedBundleID(front.bundleID) else {
+            let front = frontmostAppProvider(),
+            let normalized = Self.normalizedSupportedBundleID(front.bundleID)
+        else {
             return
         }
         scheduleAXAttach(for: front.pid, bundleID: normalized)
@@ -669,7 +676,8 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
         completionsToCall = bundleState.inFlightCompletions
         bundleState.inFlightCompletions = []
 
-        let shouldRunTrailing = bundleState.needsTrailingRefresh
+        let shouldRunTrailing =
+            bundleState.needsTrailingRefresh
             && (!bundleState.trailingCompletions.isEmpty || state.activeBundleID == bundleID)
 
         if shouldRunTrailing {
@@ -743,7 +751,8 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
                 self.lock.lock()
                 if self.state.titleDebounceToken == token
                     && self.state.activeBundleID == normalized
-                    && self.state.generation == generation {
+                    && self.state.generation == generation
+                {
                     self.state.pendingTitleRefreshWorkItem = nil
                     shouldRefresh = true
                 } else {
@@ -790,7 +799,8 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
     /// Intended for background worker execution only — never call on `@MainActor` or an event tap.
     public static func fetchBrowserHost(for bundleID: String?) -> String? {
         guard let normalized = bundleID?.lowercased(),
-              let source = scriptSource(for: normalized) else {
+            let source = scriptSource(for: normalized)
+        else {
             return nil
         }
 

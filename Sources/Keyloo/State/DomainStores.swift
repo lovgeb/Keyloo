@@ -157,8 +157,9 @@ public final class HotkeyConflictCache {
         }
 
         if let cached = conflictsByMacroID[macro.id],
-           cached.shortcut == shortcut,
-           cached.scope == macro.keyboardShortcutScope {
+            cached.shortcut == shortcut,
+            cached.scope == macro.keyboardShortcutScope
+        {
             hitCount += 1
             return cached.conflicts
         }

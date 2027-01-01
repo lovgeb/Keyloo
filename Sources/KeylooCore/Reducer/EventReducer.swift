@@ -133,8 +133,9 @@ public struct IncrementalEventReducer: Sendable {
 
     public mutating func append(_ event: RecordedRawEvent) {
         if let ignore = options.ignoreBundleID,
-           let bundleID = event.app?.bundleID,
-           bundleID.caseInsensitiveCompare(ignore) == .orderedSame {
+            let bundleID = event.app?.bundleID,
+            bundleID.caseInsensitiveCompare(ignore) == .orderedSame
+        {
             return
         }
 
@@ -186,15 +187,18 @@ public struct IncrementalEventReducer: Sendable {
             }
 
             let mods = keystroke.modifiers.hotkeyComparable
-            let isPlainPrintable = !mods.contains(.command)
+            let isPlainPrintable =
+                !mods.contains(.command)
                 && !mods.contains(.control)
                 && (!mods.contains(.option) || !(characters ?? "").isEmpty)
 
             if isPlainPrintable,
-               let char = EventReducer.printableText(for: keystroke, fallbackCharacters: characters) {
+                let char = EventReducer.printableText(for: keystroke, fallbackCharacters: characters)
+            {
                 if let existingApp = activeTextApp,
-                   let currentApp = event.app,
-                   existingApp.bundleID != currentApp.bundleID {
+                    let currentApp = event.app,
+                    existingApp.bundleID != currentApp.bundleID
+                {
                     flushTextBuffer()
                 }
                 activeTextApp = activeTextApp ?? event.app
@@ -246,34 +250,37 @@ public struct IncrementalEventReducer: Sendable {
                 return
             }
 
-            activeDrag = button == .left ? ActiveDragState(
-                button: button,
-                modifiers: modifiers,
-                startPoint: screenPoint,
-                lastPoint: screenPoint,
-                exceededThreshold: false,
-                appScope: event.app
-            ) : nil
+            activeDrag =
+                button == .left
+                ? ActiveDragState(
+                    button: button,
+                    modifiers: modifiers,
+                    startPoint: screenPoint,
+                    lastPoint: screenPoint,
+                    exceededThreshold: false,
+                    appScope: event.app
+                ) : nil
 
             // Collapse rapid multi-clicks at the same location
             if let prev = lastClickMeta,
-               let lastAction = actions.last,
-               case .systemClick(
-                   let prevButton,
-                   let prevCount,
-                   let prevMods,
-                   let prevStrategy,
-                   let prevTarget,
-                   let prevWinRel,
-                   let prevScreen,
-                   let prevWinSize
-               ) = lastAction.kind,
-               prevButton == button,
-               prevMods == modifiers,
-               prev.appBundleID == event.app?.bundleID,
-               prevCount < 3,
-               event.timestamp - prev.timestamp <= options.multiClickInterval,
-               hypot(screenPoint.x - prev.point.x, screenPoint.y - prev.point.y) <= options.multiClickRadius {
+                let lastAction = actions.last,
+                case .systemClick(
+                    let prevButton,
+                    let prevCount,
+                    let prevMods,
+                    let prevStrategy,
+                    let prevTarget,
+                    let prevWinRel,
+                    let prevScreen,
+                    let prevWinSize
+                ) = lastAction.kind,
+                prevButton == button,
+                prevMods == modifiers,
+                prev.appBundleID == event.app?.bundleID,
+                prevCount < 3,
+                event.timestamp - prev.timestamp <= options.multiClickInterval,
+                hypot(screenPoint.x - prev.point.x, screenPoint.y - prev.point.y) <= options.multiClickRadius
+            {
                 var updated = lastAction
                 updated.kind = .systemClick(
                     button: prevButton,
@@ -361,11 +368,12 @@ public struct IncrementalEventReducer: Sendable {
             activeDrag = nil
 
             if let prevScroll = lastScrollMeta,
-               let lastGesture = pointerGestures.last,
-               case .mouseScroll(let prevDX, let prevDY, _, let prevMods, let prevApp) = lastGesture,
-               prevScroll.appBundleID == event.app?.bundleID,
-               prevMods == modifiers,
-               event.timestamp - prevScroll.timestamp <= options.scrollCoalesceInterval {
+                let lastGesture = pointerGestures.last,
+                case .mouseScroll(let prevDX, let prevDY, _, let prevMods, let prevApp) = lastGesture,
+                prevScroll.appBundleID == event.app?.bundleID,
+                prevMods == modifiers,
+                event.timestamp - prevScroll.timestamp <= options.scrollCoalesceInterval
+            {
                 pointerGestures[pointerGestures.count - 1] = .mouseScroll(
                     deltaX: prevDX + deltaX,
                     deltaY: prevDY + deltaY,
@@ -412,7 +420,8 @@ public struct IncrementalEventReducer: Sendable {
 
     private mutating func maybeInsertWait(at timestamp: TimeInterval, app: AppReference?) {
         guard let threshold = options.insertWaitThresholdSeconds,
-              let previous = lastEventTimestamp else { return }
+            let previous = lastEventTimestamp
+        else { return }
         let delta = timestamp - previous
         if delta >= threshold {
             flushTextBuffer()
@@ -455,7 +464,8 @@ public enum EventReducer {
             RelativePoint.from(screenPoint: screenPoint.cgPoint, windowFrame: $0.cgRect, baseCorner: .topLeft)
         }
         let winSize = windowFrame.map { CodableSize($0.cgRect.size) }
-        let strategy: ClickTargetStrategy = elementTarget != nil
+        let strategy: ClickTargetStrategy =
+            elementTarget != nil
             ? .element
             : (winRelative != nil ? .windowRelative : .screenRelative)
 

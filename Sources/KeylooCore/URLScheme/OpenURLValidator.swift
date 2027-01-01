@@ -7,11 +7,12 @@ public enum OpenURLValidator {
     public static func validatedURL(from rawString: String) -> URL? {
         let trimmed = rawString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
-              let url = URL(string: trimmed),
-              let scheme = url.scheme?.lowercased(),
-              allowedSchemes.contains(scheme),
-              let host = url.host,
-              !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            let url = URL(string: trimmed),
+            let scheme = url.scheme?.lowercased(),
+            allowedSchemes.contains(scheme),
+            let host = url.host,
+            !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else {
             return nil
         }
         return url
@@ -21,13 +22,15 @@ public enum OpenURLValidator {
         validatedURL(from: rawString) != nil
     }
 
-    /// Returns `true` when `bundleID` is nil/empty (default browser) or matches one of `allowedBrowserBundleIDs` (case-insensitively).
+    /// Returns `true` when `bundleID` is nil/empty (default browser) or matches one of
+    /// `allowedBrowserBundleIDs` (case-insensitively).
     public static func isAllowedBrowserBundleID(
         _ bundleID: String?,
         allowedBrowserBundleIDs: Set<String>
     ) -> Bool {
         guard let raw = bundleID?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !raw.isEmpty else {
+            !raw.isEmpty
+        else {
             return true
         }
         return allowedBrowserBundleIDs.contains { existing in

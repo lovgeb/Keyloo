@@ -21,7 +21,9 @@ public struct AccessibleIconButton: View {
         iconPadding: CGFloat = 0,
         action: @escaping () -> Void
     ) {
-        assert(!label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "AccessibleIconButton requires a non-empty label.")
+        assert(
+            !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            "AccessibleIconButton requires a non-empty label.")
         self.systemImage = systemImage
         self.label = label
         self.help = help
@@ -76,7 +78,9 @@ public struct AccessibleIconMenu<Content: View>: View {
         iconSize: CGSize? = nil,
         @ViewBuilder content: () -> Content
     ) {
-        assert(!label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "AccessibleIconMenu requires a non-empty label.")
+        assert(
+            !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            "AccessibleIconMenu requires a non-empty label.")
         self.systemImage = systemImage
         self.label = label
         self.help = help
@@ -130,7 +134,9 @@ public struct AccessibleLabeledStepper<Value: Strideable>: View {
         step: Value.Stride = 1,
         valueDescription: @escaping (Value) -> String
     ) {
-        assert(!label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "AccessibleLabeledStepper requires a non-empty label.")
+        assert(
+            !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            "AccessibleLabeledStepper requires a non-empty label.")
         self.label = label
         self._value = value
         self.bounds = bounds
@@ -164,7 +170,9 @@ public struct AccessibleLabeledSlider<Value: BinaryFloatingPoint>: View where Va
         hidesVisualLabel: Bool = true,
         valueDescription: @escaping (Value) -> String
     ) {
-        assert(!label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "AccessibleLabeledSlider requires a non-empty label.")
+        assert(
+            !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            "AccessibleLabeledSlider requires a non-empty label.")
         self.label = label
         self._value = value
         self.bounds = bounds
@@ -214,7 +222,9 @@ public struct AccessibleTextEditor: View {
         minHeight: CGFloat = 54,
         maxHeight: CGFloat = 110
     ) {
-        assert(!label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "AccessibleTextEditor requires a non-empty label.")
+        assert(
+            !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            "AccessibleTextEditor requires a non-empty label.")
         self.label = label
         self._text = text
         self.hint = hint
@@ -261,7 +271,9 @@ public struct AccessibleTokenChipButton: View {
         help: String? = "Remove token",
         action: @escaping () -> Void
     ) {
-        assert(!accessibilityLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "AccessibleTokenChipButton requires a non-empty accessibilityLabel.")
+        assert(
+            !accessibilityLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            "AccessibleTokenChipButton requires a non-empty accessibilityLabel.")
         self.displayText = displayText
         self.accessibilityLabel = accessibilityLabel
         self.help = help

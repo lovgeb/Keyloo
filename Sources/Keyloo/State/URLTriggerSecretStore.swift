@@ -61,7 +61,8 @@ public struct KeychainURLTriggerSecretStore: URLTriggerSecretStore, Sendable {
             throw URLTriggerSecretStoreError.keychainError(status)
         }
         guard let data = item as? Data,
-              let secret = String(data: data, encoding: .utf8) else {
+            let secret = String(data: data, encoding: .utf8)
+        else {
             throw URLTriggerSecretStoreError.invalidData
         }
         return secret

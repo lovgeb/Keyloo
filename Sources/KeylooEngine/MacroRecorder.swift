@@ -113,7 +113,8 @@ public final class MacroRecorder: ObservableObject {
                 guard !isSecureField() else { return }
                 let app = frontmostCache.get()
                 if let bundleID = app?.bundleID,
-                   bundleID.caseInsensitiveCompare(ignoreBundleID) == .orderedSame {
+                    bundleID.caseInsensitiveCompare(ignoreBundleID) == .orderedSame
+                {
                     return
                 }
                 let event = RecordedRawEvent(
@@ -133,7 +134,8 @@ public final class MacroRecorder: ObservableObject {
                 let inspection = inspectElement(location)
                 let resolvedApp = inspection.app ?? frontmostCache.get()
                 if let bundleID = resolvedApp?.bundleID,
-                   bundleID.caseInsensitiveCompare(ignoreBundleID) == .orderedSame {
+                    bundleID.caseInsensitiveCompare(ignoreBundleID) == .orderedSame
+                {
                     return
                 }
                 let event = RecordedRawEvent(
@@ -217,7 +219,9 @@ public final class MacroRecorder: ObservableObject {
             object: nil,
             queue: .main
         ) { [weak self] note in
-            guard let runningApp = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+            guard let runningApp = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
+                return
+            }
             let appRef = AXElementInspector.appReference(from: runningApp)
             frontmostCache.set(appRef)
             let event = RecordedRawEvent(
@@ -291,7 +295,8 @@ public final class MacroRecorder: ObservableObject {
                 let inspection = inspectElement(location)
                 // Ignore clicks on Keyloo itself while picking
                 if let bundleID = inspection.app?.bundleID,
-                   bundleID.caseInsensitiveCompare(ignoreBundleID) == .orderedSame {
+                    bundleID.caseInsensitiveCompare(ignoreBundleID) == .orderedSame
+                {
                     return
                 }
 
@@ -309,8 +314,9 @@ public final class MacroRecorder: ObservableObject {
 
                 Task { @MainActor [weak self] in
                     guard let self = self,
-                          self.isPickingElement,
-                          self.pickingSessionToken == sessionToken else {
+                        self.isPickingElement,
+                        self.pickingSessionToken == sessionToken
+                    else {
                         return
                     }
                     let cb = self.pickElementCompletion
@@ -335,7 +341,8 @@ public final class MacroRecorder: ObservableObject {
     private func append(_ event: RecordedRawEvent) {
         guard isRecording else { return }
         if let bundleID = event.app?.bundleID,
-           bundleID.caseInsensitiveCompare(ignoreBundleID) == .orderedSame {
+            bundleID.caseInsensitiveCompare(ignoreBundleID) == .orderedSame
+        {
             return
         }
         if let last = rawEvents.last, event.timestamp < last.timestamp {
@@ -394,7 +401,8 @@ public final class MacroRecorder: ObservableObject {
     ) {
         guard let last = rawEvents.last, Self.isPlainEscape(last) else { return }
         guard referenceTimestamp - last.timestamp <= Self.doubleEscapeTrimWindow,
-              last.timestamp <= referenceTimestamp + 0.05 else {
+            last.timestamp <= referenceTimestamp + 0.05
+        else {
             return
         }
 

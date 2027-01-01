@@ -93,12 +93,12 @@ final class URLTriggerSecretAndPasteboardTests: XCTestCase {
         let legacyToken = MacroURLParser.generateSecretToken()
         let macro = Macro(name: "Existing URL Macro")
         let legacyJSON = """
-        {
-          "enableURLTriggers": true,
-          "confirmURLTriggers": false,
-          "urlTriggerSecret": "\(legacyToken)"
-        }
-        """
+            {
+              "enableURLTriggers": true,
+              "confirmURLTriggers": false,
+              "urlTriggerSecret": "\(legacyToken)"
+            }
+            """
 
         let env = try makeTestEnvironment(
             macros: [macro],
@@ -130,11 +130,11 @@ final class URLTriggerSecretAndPasteboardTests: XCTestCase {
         let existingKeychainToken = MacroURLParser.generateSecretToken()
         let legacyUserDefaultsToken = MacroURLParser.generateSecretToken()
         let legacyJSON = """
-        {
-          "enableURLTriggers": true,
-          "urlTriggerSecret": "\(legacyUserDefaultsToken)"
-        }
-        """
+            {
+              "enableURLTriggers": true,
+              "urlTriggerSecret": "\(legacyUserDefaultsToken)"
+            }
+            """
 
         let secretStore = InMemoryURLTriggerSecretStore(initialSecret: existingKeychainToken)
         let env = try makeTestEnvironment(
@@ -180,7 +180,8 @@ final class URLTriggerSecretAndPasteboardTests: XCTestCase {
         XCTAssertEqual(env.secretStore.storedSecret, regenerated)
         XCTAssertTrue(env.appState.statusMessage?.contains("Keychain") ?? false)
         if let savedData = env.userDefaults.data(forKey: preferencesKey),
-           let savedJSON = String(data: savedData, encoding: .utf8) {
+            let savedJSON = String(data: savedData, encoding: .utf8)
+        {
             XCTAssertFalse(savedJSON.contains("urlTriggerSecret"))
         }
     }
@@ -229,11 +230,11 @@ final class URLTriggerSecretAndPasteboardTests: XCTestCase {
     func testLegacyMigrationFailureShowsToastAndPreservesLegacyEntry() throws {
         let legacyToken = MacroURLParser.generateSecretToken()
         let legacyJSON = """
-        {
-          "enableURLTriggers": true,
-          "urlTriggerSecret": "\(legacyToken)"
-        }
-        """
+            {
+              "enableURLTriggers": true,
+              "urlTriggerSecret": "\(legacyToken)"
+            }
+            """
 
         let secretStore = InMemoryURLTriggerSecretStore()
         secretStore.saveError = URLTriggerSecretStoreError.keychainError(errSecInteractionNotAllowed)

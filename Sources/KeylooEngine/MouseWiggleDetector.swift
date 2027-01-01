@@ -49,7 +49,7 @@ public final class MouseWiggleDetector: @unchecked Sendable {
 
             guard samples.count >= 4 else { return false }
 
-            var lastDirection = 0 // -1 left, +1 right
+            var lastDirection = 0  // -1 left, +1 right
             var anchorX = samples[0].point.x
             var reversals = 0
 

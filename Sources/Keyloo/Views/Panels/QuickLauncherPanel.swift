@@ -261,8 +261,9 @@ private struct QuickLauncherView: View {
         }
         .onChange(of: focusedField) { newFocus in
             if case .row(let id) = newFocus,
-               let idx = cachedResults.firstIndex(where: { $0.id == id }),
-               idx != selectedIndex {
+                let idx = cachedResults.firstIndex(where: { $0.id == id }),
+                idx != selectedIndex
+            {
                 selectedIndex = idx
             }
         }
@@ -280,7 +281,7 @@ private struct QuickLauncherView: View {
                 let relevantModifiers: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
                 let mods = event.modifierFlags.intersection(relevantModifiers)
                 let blockedModifiers: NSEvent.ModifierFlags = [.command, .control]
-                let hasBlockedModifier = !event.modifierFlags.intersection(blockedModifiers).isEmpty
+                let hasBlockedModifier = !event.modifierFlags.isDisjoint(with: blockedModifiers)
 
                 switch event.keyCode {
                 case KeyCode.downArrow.virtualKeyCode:
@@ -378,7 +379,9 @@ private struct QuickLauncherView: View {
                     .foregroundColor(isSelected ? KeylooTheme.onAccentText : .secondary)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(RoundedRectangle(cornerRadius: 5).fill(isSelected ? KeylooTheme.selectedRowPillFill : Color(NSColor.controlBackgroundColor)))
+                    .background(
+                        RoundedRectangle(cornerRadius: 5).fill(
+                            isSelected ? KeylooTheme.selectedRowPillFill : Color(NSColor.controlBackgroundColor)))
             }
         }
         .padding(.horizontal, 12)
@@ -442,11 +445,12 @@ private struct QuickLauncherView: View {
 
     private func announceSelection(at index: Int) {
         guard launcherStore.isQuickLauncherVisible,
-              let message = QuickLauncherMatcher.selectionAnnouncement(
-                  for: cachedResults,
-                  selectedIndex: index
-              ),
-              let app = NSApp else {
+            let message = QuickLauncherMatcher.selectionAnnouncement(
+                for: cachedResults,
+                selectedIndex: index
+            ),
+            let app = NSApp
+        else {
             return
         }
         NSAccessibility.post(
@@ -557,9 +561,10 @@ private struct KeyHandlingBridge: NSViewRepresentable {
             guard monitor == nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard let self = self,
-                      let window = self.hostView?.window,
-                      window.isKeyWindow,
-                      event.window === window else {
+                    let window = self.hostView?.window,
+                    window.isKeyWindow,
+                    event.window === window
+                else {
                     return event
                 }
                 if self.onKeyDown?(event) == true {
