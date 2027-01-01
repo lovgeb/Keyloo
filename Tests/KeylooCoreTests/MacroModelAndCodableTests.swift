@@ -686,4 +686,251 @@ final class MacroModelAndCodableTests: XCTestCase {
             XCTFail("Expected systemClick action")
         }
     }
+
+    func testImportIndexedHotkeyValidationAcrossScopesAndStrippedHotkeys() {
+        // Verify canonical bucket key equivalence directly
+        XCTAssertEqual(
+            ShortcutScope.global.bucketKey,
+            ShortcutScope.global.bucketKey
+        )
+        XCTAssertEqual(
+            ShortcutScope.app(bundleID: "com.apple.Notes", appName: "Notes").bucketKey,
+            ShortcutScope.app(bundleID: "COM.APPLE.NOTES", appName: "Notes Variant").bucketKey
+        )
+        XCTAssertEqual(
+            ShortcutScope.website(host: "https://WWW.GitHub.com/keyloo").bucketKey,
+            ShortcutScope.website(host: "github.com").bucketKey
+        )
+        XCTAssertNotEqual(
+            ShortcutScope.global.bucketKey,
+            ShortcutScope.app(bundleID: "com.apple.Notes", appName: "Notes").bucketKey
+        )
+
+        let globalShortcut = Keystroke(key: .g, modifiers: [.control, .option, .command])
+        let appShortcut = Keystroke(key: .a, modifiers: [.control, .option, .command])
+        let webShortcut = Keystroke(key: .w, modifiers: [.control, .option, .command])
+        let bundleShortcut = Keystroke(key: .p, modifiers: [.control, .option, .command])
+        let reservedShortcut = Keystroke(key: .space, modifiers: [.option, .command])
+
+        let existingMacros = [
+            Macro(
+                name: "Existing Global",
+                keyboardShortcut: globalShortcut,
+                keyboardShortcutScope: .global
+            ),
+            Macro(
+                name: "Existing Notes",
+                keyboardShortcut: appShortcut,
+                keyboardShortcutScope: .app(bundleID: "com.apple.Notes", appName: "Notes")
+            ),
+            Macro(
+                name: "Existing GitHub",
+                keyboardShortcut: webShortcut,
+                keyboardShortcutScope: .website(host: "https://www.GitHub.com/orgs/keyloo")
+            ),
+            Macro(
+                name: "Existing No Shortcut",
+                keyboardShortcut: nil,
+                keyboardShortcutScope: .global
+            )
+        ]
+
+        let globalActions = [
+            (name: "Quick Launcher", keystroke: reservedShortcut)
+        ]
+
+        let bundleMacros = [
+            // 0: Global duplicate (with .function modifier to verify NormalizedKeystroke matching)
+            Macro(
+                name: "Dup Global",
+                keyboardShortcut: Keystroke(key: .g, modifiers: [.control, .option, .command, .function]),
+                keyboardShortcutScope: .global
+            ),
+            // 1: Case-variant app bundle ID duplicate
+            Macro(
+                name: "Dup App Case Variant",
+                keyboardShortcut: appShortcut,
+                keyboardShortcutScope: .app(bundleID: "COM.APPLE.NOTES", appName: "Notes Copy")
+            ),
+            // 2: Host-variant website duplicate
+            Macro(
+                name: "Dup Website Host Variant",
+                keyboardShortcut: webShortcut,
+                keyboardShortcutScope: .website(host: "github.com")
+            ),
+            // 3: Same keystroke as globalShortcut, but different app scope -> allowed & kept
+            Macro(
+                name: "Finder Scoped Allowed",
+                keyboardShortcut: globalShortcut,
+                keyboardShortcutScope: .app(bundleID: "com.apple.Finder", appName: "Finder")
+            ),
+            // 4: Collides with reserved global action
+            Macro(
+                name: "Reserved Action",
+                keyboardShortcut: reservedShortcut,
+                keyboardShortcutScope: .global
+            ),
+            // 5: Bare key without non-shift modifier
+            Macro(
+                name: "Bare Key",
+                keyboardShortcut: Keystroke(key: .k, modifiers: []),
+                keyboardShortcutScope: .global
+            ),
+            // 6: Privileged macro stripped before indexing -> must NOT block subsequent imported macro
+            Macro(
+                name: "Privileged First",
+                actions: [MacroAction(kind: .executeAppleScript(script: "beep"))],
+                keyboardShortcut: bundleShortcut,
+                keyboardShortcutScope: .global
+            ),
+            // 7: Reuses bundleShortcut after privileged macro was stripped -> kept
+            Macro(
+                name: "Safe After Privileged",
+                actions: [MacroAction(kind: .typedText(text: "safe"))],
+                keyboardShortcut: bundleShortcut,
+                keyboardShortcutScope: .global
+            ),
+            // 8: Collides with #7 (which kept its hotkey) -> stripped
+            Macro(
+                name: "Dup Within Bundle",
+                actions: [MacroAction(kind: .typedText(text: "dup"))],
+                keyboardShortcut: bundleShortcut,
+                keyboardShortcutScope: .global
+            ),
+            // 9: References a missing app
+            Macro(
+                name: "Missing App Macro",
+                actions: [
+                    MacroAction(
+                        kind: .activateApp(
+                            app: AppReference(bundleID: "com.example.MissingApp", name: "Missing"),
+                            windowTitle: nil
+                        )
+                    )
+                ]
+            )
+        ]
+
+        let plan = MacroImporter.prepareImport(
+            bundle: MacroExportBundle(macros: bundleMacros),
+            existingMacros: existingMacros,
+            installedBundleIDs: ["com.apple.Finder", "com.apple.Notes", "COM.APPLE.NOTES"],
+            globalActions: globalActions
+        )
+
+        XCTAssertEqual(plan.importedMacros.count, bundleMacros.count)
+
+        let expectedConflicts: [(macroName: String, conflict: HotkeyConflict)] = [
+            ("Dup Global", .duplicateMacro(macroName: "Existing Global", scopeName: "Everywhere")),
+            ("Dup App Case Variant", .duplicateMacro(macroName: "Existing Notes", scopeName: "Notes")),
+            ("Dup Website Host Variant", .duplicateMacro(macroName: "Existing GitHub", scopeName: "github.com")),
+            ("Reserved Action", .reservedGlobalAction(actionName: "Quick Launcher")),
+            ("Bare Key", .missingModifiers(character: "k")),
+            ("Dup Within Bundle", .duplicateMacro(macroName: "Safe After Privileged", scopeName: "Everywhere"))
+        ]
+        XCTAssertEqual(plan.hotkeyConflicts.count, expectedConflicts.count)
+        for (actual, expected) in zip(plan.hotkeyConflicts, expectedConflicts) {
+            XCTAssertEqual(actual.macroName, expected.macroName)
+            XCTAssertEqual(actual.conflict, expected.conflict)
+        }
+
+        // Kept hotkeys
+        XCTAssertEqual(plan.importedMacros[3].keyboardShortcut, globalShortcut)
+        XCTAssertEqual(plan.importedMacros[7].keyboardShortcut, bundleShortcut)
+
+        // Stripped hotkeys
+        for strippedIndex in [0, 1, 2, 4, 5, 6, 8] {
+            XCTAssertNil(plan.importedMacros[strippedIndex].keyboardShortcut)
+        }
+        XCTAssertEqual(
+            plan.strippedHotkeys.map(\.macroName),
+            [
+                "Dup Global",
+                "Dup App Case Variant",
+                "Dup Website Host Variant",
+                "Reserved Action",
+                "Bare Key",
+                "Privileged First",
+                "Dup Within Bundle"
+            ]
+        )
+
+        XCTAssertEqual(plan.missingAppBundleIDs, ["com.example.MissingApp"])
+    }
+
+    func testImportPrepare500MacrosWith500ExistingCompletesQuickly() {
+        let keys = Array(KeyCode.allCases.prefix(26))
+        let existingCount = MacroLimits.maxMacrosPerBundle
+        let importCount = MacroLimits.maxMacrosPerBundle
+
+        var existingMacros: [Macro] = []
+        existingMacros.reserveCapacity(existingCount)
+        for i in 0..<existingCount {
+            let key = keys[i % keys.count]
+            let scope: ShortcutScope
+            switch i % 3 {
+            case 0:
+                scope = .app(bundleID: "com.example.existing.\(i)", appName: "Existing \(i)")
+            case 1:
+                scope = .website(host: "https://www.existing-\(i).example.com")
+            default:
+                scope = .app(bundleID: "com.example.shared.\(i)", appName: "Shared \(i)")
+            }
+            existingMacros.append(
+                Macro(
+                    name: "Existing \(i)",
+                    keyboardShortcut: Keystroke(key: key, modifiers: [.control, .option, .command]),
+                    keyboardShortcutScope: scope
+                )
+            )
+        }
+
+        var importedMacros: [Macro] = []
+        importedMacros.reserveCapacity(importCount)
+        for i in 0..<importCount {
+            let key = keys[i % keys.count]
+            let scope: ShortcutScope
+            if i < 50 {
+                // Intentional conflicts with first 50 existing macros (including case/host variants)
+                switch i % 3 {
+                case 0:
+                    scope = .app(bundleID: "COM.EXAMPLE.EXISTING.\(i)", appName: "Existing \(i)")
+                case 1:
+                    scope = .website(host: "existing-\(i).example.com")
+                default:
+                    scope = .app(bundleID: "com.example.shared.\(i)", appName: "Shared \(i)")
+                }
+            } else {
+                scope = .app(bundleID: "com.example.imported.\(i)", appName: "Imported \(i)")
+            }
+            importedMacros.append(
+                Macro(
+                    name: "Imported \(i)",
+                    actions: [MacroAction(kind: .typedText(text: "macro-\(i)"))],
+                    keyboardShortcut: Keystroke(key: key, modifiers: [.control, .option, .command]),
+                    keyboardShortcutScope: scope
+                )
+            )
+        }
+
+        let globalActions = [
+            (name: "Quick Launcher", keystroke: Keystroke(key: .space, modifiers: [.option, .command])),
+            (name: "Quick Record", keystroke: Keystroke(key: .r, modifiers: [.control, .option, .command]))
+        ]
+
+        let start = CFAbsoluteTimeGetCurrent()
+        let plan = MacroImporter.prepareImport(
+            bundle: MacroExportBundle(macros: importedMacros),
+            existingMacros: existingMacros,
+            installedBundleIDs: [],
+            globalActions: globalActions
+        )
+        let elapsed = CFAbsoluteTimeGetCurrent() - start
+
+        XCTAssertEqual(plan.importedMacros.count, importCount)
+        // First 50 collide with existing macros; plus any non-conflicting imported macros with .r collide with Quick Record
+        XCTAssertGreaterThanOrEqual(plan.hotkeyConflicts.count, 50)
+        XCTAssertGreaterThanOrEqual(plan.strippedHotkeys.count, 50)
+        XCTAssertLessThan(elapsed, 2.0, "Indexed prepareImport for 500+500 macros should complete well under 2s (took \(elapsed)s)")
+    }
 }

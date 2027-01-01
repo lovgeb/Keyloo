@@ -416,7 +416,22 @@ public enum MacroImporter {
         }
 
         // Pass 2: compute transitive privilege & external-call reachability and validate/strip hotkeys.
-        var combinedExisting = existingMacros
+        var globalActionsByKeystroke: [NormalizedKeystroke: [String]] = [:]
+        globalActionsByKeystroke.reserveCapacity(globalActions.count)
+        for reserved in globalActions {
+            globalActionsByKeystroke[reserved.keystroke.normalized, default: []].append(reserved.name)
+        }
+
+        var macrosByHotkeyBucket: [HotkeyBucketKey: [(id: UUID, name: String, scopeDisplayName: String)]] = [:]
+        macrosByHotkeyBucket.reserveCapacity(existingMacros.count)
+        for existing in existingMacros {
+            guard let shortcut = existing.keyboardShortcut else { continue }
+            let bucketKey = HotkeyBucketKey(keystroke: shortcut, scope: existing.keyboardShortcutScope)
+            macrosByHotkeyBucket[bucketKey, default: []].append(
+                (id: existing.id, name: existing.name, scopeDisplayName: existing.keyboardShortcutScope.displayName)
+            )
+        }
+
         for index in remapped.indices {
             var copy = remapped[index]
             let directFlags = directPrivilegesByID[copy.id] ?? PrivilegeFlags()
@@ -482,13 +497,32 @@ public enum MacroImporter {
             }
 
             if let shortcut = copy.keyboardShortcut {
-                let found = HotkeyValidator.validate(
-                    shortcut,
-                    scope: copy.keyboardShortcutScope,
-                    forMacroID: copy.id,
-                    against: combinedExisting,
-                    globalActions: globalActions
+                let normalizedShortcut = shortcut.normalized
+                let bucketKey = HotkeyBucketKey(
+                    keystroke: normalizedShortcut,
+                    scope: copy.keyboardShortcutScope.bucketKey
                 )
+
+                var found: [HotkeyConflict] = []
+                if let missingModifier = HotkeyValidator.missingModifierConflict(for: shortcut) {
+                    found.append(missingModifier)
+                }
+                if let reservedNames = globalActionsByKeystroke[normalizedShortcut] {
+                    for actionName in reservedNames {
+                        found.append(.reservedGlobalAction(actionName: actionName))
+                    }
+                }
+                if let existingEntries = macrosByHotkeyBucket[bucketKey] {
+                    for entry in existingEntries where entry.id != copy.id {
+                        found.append(
+                            .duplicateMacro(
+                                macroName: entry.name,
+                                scopeName: entry.scopeDisplayName
+                            )
+                        )
+                    }
+                }
+
                 for c in found {
                     conflicts.append((macroName: copy.name, conflict: c))
                 }
@@ -526,6 +560,10 @@ public enum MacroImporter {
                         )
                     )
                     copy.keyboardShortcut = nil
+                } else {
+                    macrosByHotkeyBucket[bucketKey, default: []].append(
+                        (id: copy.id, name: copy.name, scopeDisplayName: copy.keyboardShortcutScope.displayName)
+                    )
                 }
             }
 
@@ -534,7 +572,6 @@ public enum MacroImporter {
             }
 
             remapped[index] = copy
-            combinedExisting.append(copy)
         }
 
         return MacroImportPlan(
