@@ -1684,13 +1684,6 @@ public final class AppState {
         }
     }
 
-    public func refreshShortcutsList() {
-        Task {
-            let names = await AppleShortcutsService.listShortcuts()
-            self.availableShortcuts = names
-        }
-    }
-
     // MARK: - Alerts, Toasts & HUD
 
     public func updateHUDVisibility() {

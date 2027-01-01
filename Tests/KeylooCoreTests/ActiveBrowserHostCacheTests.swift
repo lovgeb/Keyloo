@@ -592,50 +592,6 @@ final class ActiveBrowserHostCacheTests: XCTestCase {
     }
 
     func testExtractHostFromAXWindowPrecedenceAndTraversal() {
-        final class MockAXNode {
-            let id = UUID()
-            var attributes: [String: AnyObject]
-            var children: [MockAXNode]
-
-            init(attributes: [String: AnyObject] = [:], children: [MockAXNode] = []) {
-                self.attributes = attributes
-                self.children = children
-            }
-        }
-
-        struct MockAXProvider: AXAttributeProvider {
-            typealias Element = MockAXNode
-            let visitedIDs: LockedBox<Set<UUID>>
-
-            func isSameElement(_ lhs: MockAXNode, _ rhs: MockAXNode) -> Bool {
-                lhs.id == rhs.id
-            }
-
-            func copyAttribute(_ element: MockAXNode, _ attribute: String) -> AnyObject? {
-                visitedIDs.withLock { _ = $0.insert(element.id) }
-                return element.attributes[attribute]
-            }
-
-            func copyMultipleAttributes(_ element: MockAXNode, _ attributes: [String]) -> [String: AnyObject]? {
-                visitedIDs.withLock { _ = $0.insert(element.id) }
-                var result: [String: AnyObject] = [:]
-                for attr in attributes {
-                    if let val = element.attributes[attr] {
-                        result[attr] = val
-                    }
-                }
-                return result
-            }
-
-            func copyElement(_ element: MockAXNode, _ attribute: String) -> MockAXNode? {
-                element.attributes[attribute] as? MockAXNode
-            }
-
-            func copyElementArray(_ element: MockAXNode, _ attribute: String) -> [MockAXNode]? {
-                attribute == kAXChildrenAttribute ? element.children : nil
-            }
-        }
-
         // 1. AXDocument on window returns immediately.
         let docVisited = LockedBox<Set<UUID>>([])
         let docChild = MockAXNode(attributes: [kAXRoleAttribute: "AXGroup" as NSString])
@@ -802,5 +758,49 @@ final class ActiveBrowserHostCacheTests: XCTestCase {
         XCTAssertNil(cache.cachedHost(for: "org.mozilla.firefox"))
         XCTAssertEqual(cache.mostRecentBrowserHost?.host, "github.com")
         XCTAssertEqual(cache.mostRecentBrowserHost?.bundleID, "org.mozilla.firefox")
+    }
+}
+
+final class MockAXNode {
+    let id = UUID()
+    var attributes: [String: AnyObject]
+    var children: [MockAXNode]
+
+    init(attributes: [String: AnyObject] = [:], children: [MockAXNode] = []) {
+        self.attributes = attributes
+        self.children = children
+    }
+}
+
+struct MockAXProvider: AXAttributeProvider {
+    typealias Element = MockAXNode
+    let visitedIDs: LockedBox<Set<UUID>>
+
+    func isSameElement(_ lhs: MockAXNode, _ rhs: MockAXNode) -> Bool {
+        lhs.id == rhs.id
+    }
+
+    func copyAttribute(_ element: MockAXNode, _ attribute: String) -> AnyObject? {
+        visitedIDs.withLock { _ = $0.insert(element.id) }
+        return element.attributes[attribute]
+    }
+
+    func copyMultipleAttributes(_ element: MockAXNode, _ attributes: [String]) -> [String: AnyObject]? {
+        visitedIDs.withLock { _ = $0.insert(element.id) }
+        var result: [String: AnyObject] = [:]
+        for attr in attributes {
+            if let val = element.attributes[attr] {
+                result[attr] = val
+            }
+        }
+        return result
+    }
+
+    func copyElement(_ element: MockAXNode, _ attribute: String) -> MockAXNode? {
+        element.attributes[attribute] as? MockAXNode
+    }
+
+    func copyElementArray(_ element: MockAXNode, _ attribute: String) -> [MockAXNode]? {
+        attribute == kAXChildrenAttribute ? element.children : nil
     }
 }
