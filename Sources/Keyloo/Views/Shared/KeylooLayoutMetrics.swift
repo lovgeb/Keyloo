@@ -48,7 +48,7 @@ public struct KeylooScaledMetrics: DynamicProperty {
 /// popovers, and floating panels.
 public enum KeylooLayoutBounds {
     // MARK: - Preferences Window
-    public static let preferencesMinSize = NSSize(width: 520, height: 380)
+    public static let preferencesMinSize = NSSize(width: 560, height: 420)
     public static let preferencesIdealSize = NSSize(width: 560, height: 420)
     public static let preferencesAutosaveName = "KeylooPreferencesWindowFrame"
 
@@ -68,6 +68,14 @@ public enum KeylooLayoutBounds {
     public static let hudIdealWidth: CGFloat = 360
     public static let hudMaxWidth: CGFloat = 520
     public static let hudMinHeight: CGFloat = 84
+    public static let hudMaxHeightFraction: CGFloat = 0.45
+    public static let hudFallbackMaxHeight: CGFloat = 405
+
+    public static func hudMaxHeight(for visibleHeight: CGFloat) -> CGFloat {
+        guard visibleHeight > 0 else { return hudFallbackMaxHeight }
+        let proportionalHeight = floor(visibleHeight * hudMaxHeightFraction)
+        return min(visibleHeight, max(hudMinHeight, proportionalHeight))
+    }
 
     // MARK: - Repeat Macro Sheet
     public static let repeatSheetMinWidth: CGFloat = 320

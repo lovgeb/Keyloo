@@ -67,11 +67,20 @@ public final class FloatingHUDPanel: FloatingHostingPanel {
                     },
                     onContentSizeChanged: { [weak self] size in
                         self?.handleContentSizeChanged(size)
+                    },
+                    maxPanelHeight: { [weak self] in
+                        KeylooLayoutBounds.hudMaxHeight(for: self?.activeVisibleFrame?.height ?? 0)
                     }
                 )
             )
         }
-        let fittingSize = hostedFittingSize
+        let rawFittingSize = hostedFittingSize
+        let fittingSize: NSSize
+        if rawFittingSize.width > 0 && rawFittingSize.height > 0 {
+            fittingSize = Self.clampedContentSize(rawFittingSize, within: activeVisibleFrame)
+        } else {
+            fittingSize = .zero
+        }
         let needsPosition = Self.shouldPositionNearTopCenter(
             hasPositioned: hasPositioned,
             frame: frame,
@@ -88,11 +97,15 @@ public final class FloatingHUDPanel: FloatingHostingPanel {
         orderFrontRegardless()
     }
 
+    private var activeVisibleFrame: NSRect? {
+        (screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+    }
+
     private func handleContentSizeChanged(_ size: CGSize) {
         guard isContentMounted, size.width > 0, size.height > 0 else { return }
-        let targetSize = NSSize(
-            width: min(max(ceil(size.width), KeylooLayoutBounds.hudMinWidth), KeylooLayoutBounds.hudMaxWidth),
-            height: ceil(size.height)
+        let targetSize = Self.clampedContentSize(
+            NSSize(width: size.width, height: size.height),
+            within: activeVisibleFrame
         )
         Task { @MainActor [weak self] in
             self?.resizeKeepingTopAnchored(to: targetSize)
@@ -101,8 +114,7 @@ public final class FloatingHUDPanel: FloatingHostingPanel {
 
     private func resizeKeepingTopAnchored(to newSize: NSSize) {
         guard newSize.width > 0, newSize.height > 0 else { return }
-        let visibleFrame = (screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
-        let updatedFrame = Self.topAnchoredFrame(from: frame, to: newSize, within: visibleFrame)
+        let updatedFrame = Self.topAnchoredFrame(from: frame, to: newSize, within: activeVisibleFrame)
         let widthChanged = abs(updatedFrame.width - frame.width) > 0.5
         let heightChanged = abs(updatedFrame.height - frame.height) > 0.5
         let originChanged =
@@ -112,13 +124,31 @@ public final class FloatingHUDPanel: FloatingHostingPanel {
         setFrame(updatedFrame, display: true)
     }
 
+    public nonisolated static func clampedContentSize(
+        _ size: NSSize,
+        within visibleFrame: NSRect? = nil
+    ) -> NSSize {
+        let width = min(max(ceil(size.width), KeylooLayoutBounds.hudMinWidth), KeylooLayoutBounds.hudMaxWidth)
+        let rawHeight = max(1, ceil(size.height))
+        let height: CGFloat
+        if let visible = visibleFrame, !visible.isEmpty {
+            height = min(rawHeight, KeylooLayoutBounds.hudMaxHeight(for: visible.height))
+        } else {
+            height = rawHeight
+        }
+        return NSSize(width: width, height: height)
+    }
+
     public nonisolated static func topAnchoredFrame(
         from currentFrame: NSRect,
         to newSize: NSSize,
         within visibleFrame: NSRect? = nil
     ) -> NSRect {
         let clampedWidth = max(1, ceil(newSize.width))
-        let clampedHeight = max(1, ceil(newSize.height))
+        var clampedHeight = max(1, ceil(newSize.height))
+        if let visible = visibleFrame, !visible.isEmpty {
+            clampedHeight = min(clampedHeight, KeylooLayoutBounds.hudMaxHeight(for: visible.height))
+        }
         var originX = round(currentFrame.midX - clampedWidth / 2)
         var originY = round(currentFrame.maxY - clampedHeight)
 
@@ -212,6 +242,7 @@ private struct FloatingHUDView: View {
     let onDismissFailure: @MainActor () -> Void
     let onErrorHUDHoverChanged: @MainActor (Bool) -> Void
     let onContentSizeChanged: @MainActor (CGSize) -> Void
+    let maxPanelHeight: @MainActor () -> CGFloat
     @State private var isHoveringErrorHUD: Bool = false
     private var metrics = KeylooScaledMetrics()
 
@@ -249,6 +280,7 @@ private struct FloatingHUDView: View {
             minWidth: KeylooLayoutBounds.hudMinWidth,
             idealWidth: KeylooLayoutBounds.hudIdealWidth,
             maxWidth: KeylooLayoutBounds.hudMaxWidth,
+            maxHeight: maxPanelHeight(),
             alignment: .leading
         )
         .background(
@@ -369,6 +401,13 @@ private struct FloatingHUDView: View {
             }
         }
 
+        let messageText = Text(failure.message)
+            .font(KeylooTypography.callout)
+            .foregroundColor(.primary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.leading, 30)
+        let maxMessageHeight = max(KeylooLayoutBounds.hudMinHeight, maxPanelHeight() - 128)
+
         return VStack(alignment: .leading, spacing: metrics.controlSpacing) {
             HStack(alignment: .top, spacing: metrics.sectionSpacing) {
                 Image(systemName: "exclamationmark.triangle.fill")
@@ -391,11 +430,14 @@ private struct FloatingHUDView: View {
                 Spacer(minLength: 0)
             }
 
-            Text(failure.message)
-                .font(KeylooTypography.callout)
-                .foregroundColor(.primary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.leading, 30)
+            ViewThatFits(in: .vertical) {
+                messageText
+                ScrollView {
+                    messageText
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: maxMessageHeight)
+            }
 
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: metrics.controlSpacing) {
@@ -543,15 +585,25 @@ private struct FloatingHUDView: View {
             .accessibilityLabel("Continue macro (\(continueShortcut))")
         }
 
+        let promptText = Text(runner.cyborgPrompt.isEmpty ? "Paused for your input" : runner.cyborgPrompt)
+            .font(KeylooTypography.calloutSemibold)
+            .fixedSize(horizontal: false, vertical: true)
+        let maxPromptHeight = max(KeylooLayoutBounds.hudMinHeight, maxPanelHeight() - 104)
+
         return VStack(alignment: .leading, spacing: metrics.controlSpacing) {
             HStack(alignment: .top, spacing: metrics.controlSpacing) {
                 Image(systemName: "hand.raised.fill")
                     .font(KeylooTypography.controlIcon)
                     .foregroundColor(KeylooTheme.accentText)
                     .accessibilityHidden(true)
-                Text(runner.cyborgPrompt.isEmpty ? "Paused for your input" : runner.cyborgPrompt)
-                    .font(KeylooTypography.calloutSemibold)
-                    .fixedSize(horizontal: false, vertical: true)
+                ViewThatFits(in: .vertical) {
+                    promptText
+                    ScrollView {
+                        promptText
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxHeight: maxPromptHeight)
+                }
             }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: metrics.controlSpacing) {
