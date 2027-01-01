@@ -393,6 +393,9 @@ private struct PermissionsTabView: View {
             }
             .padding(8)
         }
+        .onAppear {
+            permissions.refreshAutomationStatus()
+        }
     }
 
     @ViewBuilder

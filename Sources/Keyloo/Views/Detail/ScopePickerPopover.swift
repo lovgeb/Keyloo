@@ -214,29 +214,48 @@ public struct ScopePickerPopover: View {
     }
 
     private var browserSupportHint: some View {
-        HStack(alignment: .top, spacing: 5) {
-            if permissions.isAccessibilityTrusted {
-                Image(systemName: "info.circle")
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top, spacing: 5) {
+                if permissions.automationStatus == .denied {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(KeylooTypography.caption)
+                        .foregroundColor(Color.keylooStatusWarning)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(
+                            "macOS Automation permission is denied. Enable it in System Settings → "
+                                + "Privacy & Security → Automation for Safari, Chrome, Arc, Brave, or Edge."
+                        )
+                        .font(KeylooTypography.caption)
+                        .foregroundColor(KeylooTheme.warningText)
+                        .fixedSize(horizontal: false, vertical: true)
+                        Button("Open Settings") {
+                            permissions.openAutomationSettings()
+                        }
+                        .controlSize(.mini)
+                    }
+                } else if permissions.isAccessibilityTrusted {
+                    Image(systemName: "info.circle")
+                        .font(KeylooTypography.caption)
+                        .foregroundColor(.secondary)
+                    Text(
+                        "Works in Safari, Chrome, Arc, Brave, Edge, Firefox, Zen, Vivaldi, and Orion. "
+                            + "macOS Automation permission is required for AppleScript tab detection."
+                    )
                     .font(KeylooTypography.caption)
                     .foregroundColor(.secondary)
-                Text(
-                    "Works in Safari, Chrome, Arc, Brave, Edge, Firefox, Zen, Vivaldi, Orion, "
-                        + "and installed browsers via Accessibility."
-                )
-                .font(KeylooTypography.caption)
-                .foregroundColor(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            } else {
-                Image(systemName: "exclamationmark.triangle.fill")
+                    .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(KeylooTypography.caption)
+                        .foregroundColor(Color.keylooStatusWarning)
+                    Text(
+                        "Grant Accessibility and macOS Automation permissions to detect active tabs "
+                            + "in Safari, Chrome, Arc, Brave, Edge, Firefox, Zen, Vivaldi, and Orion."
+                    )
                     .font(KeylooTypography.caption)
-                    .foregroundColor(Color.keylooStatusWarning)
-                Text(
-                    "Grant Accessibility permission to detect active tabs in Safari, Chrome, Arc, "
-                        + "Brave, Edge, Firefox, Zen, Vivaldi, and Orion."
-                )
-                .font(KeylooTypography.caption)
-                .foregroundColor(KeylooTheme.warningText)
-                .fixedSize(horizontal: false, vertical: true)
+                    .foregroundColor(KeylooTheme.warningText)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }
