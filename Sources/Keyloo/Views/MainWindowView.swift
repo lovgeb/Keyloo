@@ -106,7 +106,7 @@ private struct StoreStatusBannersContainer: View {
             let blockedMessage = HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .font(KeylooTypography.bannerIcon)
-                    .foregroundColor(KeylooTheme.warningText)
+                    .foregroundColor(Color.keylooStatusWarning)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Macro library could not be loaded cleanly — automatic saving is paused")
                         .font(KeylooTypography.calloutSemibold)
@@ -316,7 +316,7 @@ private struct ImportConfirmationSheet: View {
             HStack(spacing: 10) {
                 Image(systemName: plan.hasHighRiskActions ? "exclamationmark.shield.fill" : "square.and.arrow.down")
                     .font(KeylooTypography.cardIcon)
-                    .foregroundColor(plan.hasHighRiskActions ? KeylooTheme.warningText : KeylooTheme.accentText)
+                    .foregroundColor(plan.hasHighRiskActions ? Color.keylooStatusWarning : Color.keylooSelectedAccent)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Review Macro Bundle Import")
                         .font(KeylooTypography.sectionHeader)

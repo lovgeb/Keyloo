@@ -194,10 +194,10 @@ public struct PreferencesView: View {
                         HStack(spacing: 5) {
                             Image(systemName: conflict.isSevere ? "exclamationmark.triangle.fill" : "info.circle.fill")
                                 .font(KeylooTypography.smallIcon)
-                                .foregroundColor(conflict.isSevere ? .red : .orange)
+                                .foregroundColor(conflict.isSevere ? Color.keylooRecordIcon : Color.keylooStatusWarning)
                             Text(conflict.message)
                                 .font(KeylooTypography.footnoteMedium)
-                                .foregroundColor(conflict.isSevere ? .red : .orange)
+                                .foregroundColor(conflict.isSevere ? KeylooTheme.recordText : KeylooTheme.warningText)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -261,7 +261,7 @@ private struct PermissionsTabView: View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: granted == true ? "checkmark.shield.fill" : (granted == false ? "exclamationmark.shield.fill" : "shield"))
                 .font(KeylooTypography.cardIcon)
-                .foregroundColor(granted == true ? KeylooTheme.successText : (granted == false ? KeylooTheme.warningText : KeylooTheme.accentText))
+                .foregroundColor(granted == true ? Color.keylooStatusSuccess : (granted == false ? Color.keylooStatusWarning : Color.keylooSelectedAccent))
 
             VStack(alignment: .leading, spacing: 4) {
                 ViewThatFits(in: .horizontal) {

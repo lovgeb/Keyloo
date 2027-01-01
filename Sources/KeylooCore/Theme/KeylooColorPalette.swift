@@ -130,8 +130,13 @@ public struct DynamicSRGBColor: Equatable, Hashable, Sendable {
 public enum KeylooColorPalette {
     // Reference surfaces used for contrast verification
     public static let lightSurface = SRGBColor(hex: 0xFFFFFF)
+    public static let lightButtonSurface = SRGBColor(hex: 0xF6F6F6)
     public static let lightControlSurface = SRGBColor(hex: 0xF5F5F5)
+    public static let lightWindowSurface = SRGBColor(hex: 0xECECEC)
+    public static let darkWindowSurface = SRGBColor(hex: 0x1E1E1E)
+    public static let darkSidebarSurface = SRGBColor(hex: 0x262626)
     public static let darkSurface = SRGBColor(hex: 0x2A2A2A)
+    public static let darkButtonSurface = SRGBColor(hex: 0x3C3C3C)
 
     /// Primary filled accent surface (e.g. Run button, Quick Launcher selected row).
     /// - Standard: `#1D5EC9` (6.01:1 with `#FFFFFF`)
@@ -226,5 +231,57 @@ public enum KeylooColorPalette {
     /// Dark translucent pill fill over `accentFill` (22% black -> 8.46:1 with `#FFFFFF` text).
     public static let selectedRowPillFill = DynamicSRGBColor(
         constant: SRGBColor(hex: 0x000000, alpha: 0.22)
+    )
+
+    // MARK: - Non-Text Contrast Tokens (WCAG 2.2 SC 1.4.11 >= 3.0:1)
+
+    /// Interactive control border stroke (TextEditor, plain search TextField, plain-styled buttons).
+    /// - Light: `#767676` (4.54:1 on `#FFFFFF`, 4.17:1 on `#F5F5F5`, 3.84:1 on `#ECECEC`)
+    /// - Dark: `#8E8E93` (5.11:1 on `#1E1E1E`, 4.64:1 on `#262626`)
+    public static let controlBorder = DynamicSRGBColor(
+        light: SRGBColor(hex: 0x767676),
+        dark: SRGBColor(hex: 0x8E8E93),
+        lightHighContrast: SRGBColor(hex: 0x595959),
+        darkHighContrast: SRGBColor(hex: 0xAEAEB2)
+    )
+
+    /// Record and severe-status icon color.
+    /// - Light: `#C92A2A` (5.05:1 on `#F6F6F6`, 5.46:1 on `#FFFFFF`)
+    /// - Dark: `#FF6B6B` (3.98:1 on `#3C3C3C`, 6.01:1 on `#1E1E1E`)
+    public static let recordIcon = DynamicSRGBColor(
+        light: SRGBColor(hex: 0xC92A2A),
+        dark: SRGBColor(hex: 0xFF6B6B),
+        lightHighContrast: SRGBColor(hex: 0x8F151A),
+        darkHighContrast: SRGBColor(hex: 0xFF9E9E)
+    )
+
+    /// Semantic success icon color (compile success, run succeeded, permission granted).
+    /// - Light: `#157A2E` (5.45:1 on `#FFFFFF`, 4.61:1 on `#ECECEC`)
+    /// - Dark: `#30D158` (8.25:1 on `#1E1E1E`, 7.49:1 on `#262626`)
+    public static let statusSuccess = DynamicSRGBColor(
+        light: SRGBColor(hex: 0x157A2E),
+        dark: SRGBColor(hex: 0x30D158),
+        lightHighContrast: SRGBColor(hex: 0x0C4D1E),
+        darkHighContrast: SRGBColor(hex: 0x82F29E)
+    )
+
+    /// Semantic warning icon color (conflicts, aborted runs, invalid URLs, permission/persistence warnings).
+    /// - Light: `#AD5300` (5.23:1 on `#FFFFFF`, 4.80:1 on `#F5F5F5`, >= 3.75:1 on 12% warning tint over `#ECECEC`)
+    /// - Dark: `#FF9F0A` (8.11:1 on `#1E1E1E`, >= 5.18:1 on warning tint over `#262626`)
+    public static let statusWarning = DynamicSRGBColor(
+        light: SRGBColor(hex: 0xAD5300),
+        dark: SRGBColor(hex: 0xFF9F0A),
+        lightHighContrast: SRGBColor(hex: 0x6E3600),
+        darkHighContrast: SRGBColor(hex: 0xFFD073)
+    )
+
+    /// Semantic accent icon color on neutral or subtle accent-tinted surfaces.
+    /// - Light: `#1B5FC1` (>= 4.12:1 on 16% `accentFill` tint over `#ECECEC`)
+    /// - Dark: `#64A8FF` (>= 4.54:1 on 16% accent tint over `#262626`)
+    public static let selectedAccent = DynamicSRGBColor(
+        light: SRGBColor(hex: 0x1B5FC1),
+        dark: SRGBColor(hex: 0x64A8FF),
+        lightHighContrast: SRGBColor(hex: 0x0F387D),
+        darkHighContrast: SRGBColor(hex: 0x9CC9FF)
     )
 }

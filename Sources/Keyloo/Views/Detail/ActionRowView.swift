@@ -560,7 +560,7 @@ public struct ActionRowView: View, Equatable {
                     } else if let res = compileResult {
                         HStack(alignment: .top, spacing: 4) {
                             Image(systemName: res.succeeded ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                .foregroundColor(res.succeeded ? KeylooTheme.successText : KeylooTheme.recordText)
+                                .foregroundColor(res.succeeded ? Color.keylooStatusSuccess : Color.keylooRecordIcon)
                                 .font(KeylooTypography.smallIcon)
                             Text(res.succeeded ? "Compiled successfully" : (res.errorMessage ?? "Compile error"))
                                 .font(KeylooTypography.footnote)
@@ -646,7 +646,7 @@ public struct ActionRowView: View, Equatable {
                     HStack(alignment: .top, spacing: 4) {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(KeylooTypography.smallIcon)
-                            .foregroundColor(KeylooTheme.warningText)
+                            .foregroundColor(Color.keylooStatusWarning)
                         Text("Only http:// and https:// URLs with a valid host are allowed.")
                             .font(KeylooTypography.footnote)
                             .foregroundColor(KeylooTheme.warningText)
