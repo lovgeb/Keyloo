@@ -1630,3 +1630,93 @@ private struct DockItemPickerView: View {
         }
     }
 }
+
+@MainActor
+private struct OpenURLBrowserPickerView: View {
+    @ObservedObject private var iconCache: AppIconCache
+    let browserBundleID: String?
+    let onSelectBrowser: @MainActor (String?) -> Void
+    private var metrics = KeylooScaledMetrics()
+
+    init(
+        browserBundleID: String?,
+        iconCache: AppIconCache? = nil,
+        onSelectBrowser: @escaping @MainActor (String?) -> Void
+    ) {
+        self.browserBundleID = browserBundleID
+        self._iconCache = ObservedObject(wrappedValue: iconCache ?? .shared)
+        self.onSelectBrowser = onSelectBrowser
+    }
+
+    var body: some View {
+        let browsers = iconCache.installedWebBrowsers()
+        let trimmedBrowserID = browserBundleID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let isKnownBrowser =
+            trimmedBrowserID.isEmpty
+            || browsers.contains(where: { $0.bundleID.caseInsensitiveCompare(trimmedBrowserID) == .orderedSame })
+
+        VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+            LabeledFieldRow(
+                "Browser:",
+                labelFont: KeylooTypography.footnote,
+                labelColor: .secondary,
+                spacing: metrics.controlSpacing
+            ) {
+                Picker(
+                    "Browser",
+                    selection: Binding(
+                        get: { isKnownBrowser ? trimmedBrowserID : "" },
+                        set: { newID in
+                            onSelectBrowser(newID.isEmpty ? nil : newID)
+                        }
+                    )
+                ) {
+                    Text("Default Browser").tag("")
+                    ForEach(browsers, id: \.bundleID) { browser in
+                        Text(browser.name).tag(browser.bundleID)
+                    }
+                }
+                .labelsHidden()
+                .font(KeylooTypography.callout)
+                .frame(maxWidth: metrics.browserPickerMaxWidth)
+            }
+
+            if iconCache.hasLoadedWebBrowsers && !isKnownBrowser {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: metrics.compactSpacing) {
+                        Image(systemName: "exclamationmark.shield.fill")
+                            .font(KeylooTypography.smallIcon)
+                            .foregroundColor(KeylooTheme.recordText)
+                        Text("Unverified browser: \(trimmedBrowserID)")
+                            .font(KeylooTypography.footnote)
+                            .foregroundColor(KeylooTheme.recordText)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button("Reset to Default") {
+                            onSelectBrowser(nil)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .frame(minHeight: 24)
+                    }
+                    VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+                        HStack(alignment: .top, spacing: metrics.compactSpacing) {
+                            Image(systemName: "exclamationmark.shield.fill")
+                                .font(KeylooTypography.smallIcon)
+                                .foregroundColor(KeylooTheme.recordText)
+                            Text("Unverified browser: \(trimmedBrowserID)")
+                                .font(KeylooTypography.footnote)
+                                .foregroundColor(KeylooTheme.recordText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Button("Reset to Default") {
+                            onSelectBrowser(nil)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .frame(minHeight: 24)
+                    }
+                }
+            }
+        }
+    }
+}

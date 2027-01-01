@@ -103,11 +103,11 @@ public final class RunningAppsStore: ObservableObject {
         ) { [weak self] _ in
             if Thread.isMainThread {
                 MainActor.assumeIsolated {
-                    self?.handleApplicationDidLaunch()
+                    self?.refreshRunningApps()
                 }
             } else {
                 Task { @MainActor [weak self] in
-                    self?.handleApplicationDidLaunch()
+                    self?.refreshRunningApps()
                 }
             }
         }
@@ -156,13 +156,6 @@ public final class RunningAppsStore: ObservableObject {
             pendingInstalledAppsGroup.notify(queue: .main) {
                 continuation.resume()
             }
-        }
-    }
-
-    private func handleApplicationDidLaunch() {
-        refreshRunningApps()
-        if hasLoadedInstalledApps || isLoadingInstalledApps {
-            refreshInstalledApps()
         }
     }
 
@@ -239,92 +232,19 @@ public final class RunningAppsStore: ObservableObject {
 
     /// Reads bundle identifier and display name metadata from an `.app` bundle URL on disk.
     public nonisolated static func appInfo(fromAppBundleURL url: URL, isRunning: Bool = false) -> RunningAppInfo? {
-        appInfo(fromBundleURL: url, isRunning: isRunning)
-    }
-
-    /// Extracts bundle identifier and display name from a `.app` bundle URL.
-    public nonisolated static func appInfo(
-        fromBundleURL url: URL,
-        isRunning: Bool = false,
-        fileManager: FileManager = .default
-    ) -> RunningAppInfo? {
-        guard url.pathExtension.lowercased() == "app" else {
-            return nil
-        }
-        let resolvedURL = url.resolvingSymlinksInPath()
-        guard let bundle = Bundle(url: resolvedURL),
-            let rawBundleID = bundle.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines),
-            !rawBundleID.isEmpty
+        guard url.pathExtension.lowercased() == "app",
+            let bundle = Bundle(url: url),
+            let bundleID = bundle.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !bundleID.isEmpty
         else {
             return nil
         }
-
-        let rawDisplayName = fileManager.displayName(atPath: url.path)
-        let strippedDisplayName =
-            rawDisplayName.lowercased().hasSuffix(".app")
-            ? String(rawDisplayName.dropLast(4))
-            : rawDisplayName
-
         let displayName =
             nonEmptyTrimmed(bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
             ?? nonEmptyTrimmed(bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
-            ?? nonEmptyTrimmed(strippedDisplayName)
-            ?? url.deletingPathExtension().lastPathComponent
-
-        return RunningAppInfo(bundleID: rawBundleID, name: displayName, isRunning: isRunning)
-    }
-
-    /// Scans `directories` for `.app` bundles up to `maxDepth` subdirectories deep without
-    /// descending into `.app` bundles (so nested helper apps are never listed as standalone apps).
-    public nonisolated static func scanApplications(
-        in directories: [URL],
-        maxDepth: Int = 2,
-        fileManager: FileManager = .default
-    ) -> [RunningAppInfo] {
-        guard maxDepth >= 1 else { return [] }
-        var discovered: [RunningAppInfo] = []
-        var visitedDirectories = Set<String>()
-
-        func scan(directory: URL, depth: Int) {
-            let canonicalPath = directory.resolvingSymlinksInPath().path
-            guard visitedDirectories.insert(canonicalPath).inserted else { return }
-
-            let resourceKeys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey, .isSymbolicLinkKey]
-            let contents = try? fileManager.contentsOfDirectory(
-                at: directory,
-                includingPropertiesForKeys: resourceKeys,
-                options: [.skipsHiddenFiles]
-            )
-            guard let contents else {
-                return
-            }
-
-            for itemURL in contents {
-                if itemURL.pathExtension.lowercased() == "app" {
-                    if let info = appInfo(fromBundleURL: itemURL, isRunning: false, fileManager: fileManager) {
-                        discovered.append(info)
-                    }
-                    continue
-                }
-
-                guard depth < maxDepth else { continue }
-                let values = try? itemURL.resourceValues(forKeys: Set(resourceKeys))
-                guard let values,
-                    values.isDirectory == true,
-                    values.isPackage != true,
-                    values.isSymbolicLink != true
-                else {
-                    continue
-                }
-                scan(directory: itemURL, depth: depth + 1)
-            }
-        }
-
-        for directory in directories {
-            scan(directory: directory, depth: 1)
-        }
-
-        return discovered
+            ?? nonEmptyTrimmed(url.deletingPathExtension().lastPathComponent)
+            ?? FileManager.default.displayName(atPath: url.path)
+        return RunningAppInfo(bundleID: bundleID, name: displayName, isRunning: isRunning)
     }
 
     /// Scans the specified directories for `.app` bundles off the main thread.
@@ -332,7 +252,44 @@ public final class RunningAppsStore: ObservableObject {
     public nonisolated static func defaultDiskInstalledApps(
         in directories: [URL] = defaultApplicationDirectories
     ) -> [RunningAppInfo] {
-        normalizeDiskInstalledApps(scanApplications(in: directories, maxDepth: 2))
+        let fileManager = FileManager.default
+        var seen = Set<String>()
+        var apps: [RunningAppInfo] = []
+
+        for directory in directories {
+            var isDir: ObjCBool = false
+            guard fileManager.fileExists(atPath: directory.path, isDirectory: &isDir), isDir.boolValue else {
+                continue
+            }
+            guard
+                let enumerator = fileManager.enumerator(
+                    at: directory,
+                    includingPropertiesForKeys: [.isDirectoryKey, .isPackageKey],
+                    options: [.skipsHiddenFiles, .skipsPackageDescendants]
+                )
+            else {
+                continue
+            }
+
+            let baseDepth = directory.standardizedFileURL.pathComponents.count
+            for case let itemURL as URL in enumerator {
+                if itemURL.pathExtension.lowercased() == "app" {
+                    enumerator.skipDescendants()
+                    if let info = appInfo(fromAppBundleURL: itemURL, isRunning: false),
+                        seen.insert(info.bundleID.lowercased()).inserted
+                    {
+                        apps.append(info)
+                    }
+                    continue
+                }
+                let depth = itemURL.standardizedFileURL.pathComponents.count - baseDepth
+                if depth >= 2 {
+                    enumerator.skipDescendants()
+                }
+            }
+        }
+
+        return sortApps(apps)
     }
 
     /// Merges running apps (`isRunning: true`) and disk-installed apps (`isRunning: false`),

@@ -3,52 +3,9 @@ import KeylooEngine
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Filtered and grouped application sections displayed by `SearchableAppPickerView`.
-public struct AppPickerSections: Equatable, Sendable {
-    public let running: [RunningAppInfo]
-    public let installed: [RunningAppInfo]
-
-    public init(running: [RunningAppInfo], installed: [RunningAppInfo]) {
-        self.running = running
-        self.installed = installed
-    }
-
-    public var isEmpty: Bool {
-        running.isEmpty && installed.isEmpty
-    }
-}
-
-/// Pure filtering and section-grouping helper for searchable application pickers.
-public enum AppPickerCatalog {
-    /// Filters `apps` by `query` (case-insensitive substring match against app name or bundle ID)
-    /// and partitions results into `running` and `installed` sections preserving sort order.
-    public static func sections(from apps: [RunningAppInfo], query: String) -> AppPickerSections {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let filtered: [RunningAppInfo]
-        if trimmed.isEmpty {
-            filtered = apps
-        } else {
-            filtered = apps.filter { app in
-                app.name.localizedCaseInsensitiveContains(trimmed)
-                    || app.bundleID.localizedCaseInsensitiveContains(trimmed)
-            }
-        }
-
-        var running: [RunningAppInfo] = []
-        var installed: [RunningAppInfo] = []
-        for app in filtered {
-            if app.isRunning {
-                running.append(app)
-            } else {
-                installed.append(app)
-            }
-        }
-        return AppPickerSections(running: running, installed: installed)
-    }
-}
-
 /// Reusable searchable macOS application picker grouped into Running and Installed sections,
-/// with a "Choose Application…" file panel fallback for apps outside standard folders.
+/// reusing `RunningAppsStore`'s filtering and disk bundle metadata APIs with a "Choose App…"
+/// file panel fallback for apps outside standard folders.
 @MainActor
 public struct SearchableAppPickerView: View {
     @ObservedObject private var runningAppsStore: RunningAppsStore
@@ -75,35 +32,35 @@ public struct SearchableAppPickerView: View {
     }
 
     public var body: some View {
-        let grouped = AppPickerCatalog.sections(
-            from: runningAppsStore.installedApps(),
-            query: searchText
-        )
+        let filteredApps = RunningAppsStore.filterApps(runningAppsStore.installedApps(), query: searchText)
+        let runningApps = filteredApps.filter(\.isRunning)
+        let closedApps = filteredApps.filter { !$0.isRunning }
 
         VStack(alignment: .leading, spacing: metrics.compactSpacing) {
             searchField
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
-                    if grouped.isEmpty {
-                        let isSearching = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        Text(isSearching ? "No matching applications." : "No applications found.")
+                    if filteredApps.isEmpty {
+                        Text("No matching apps")
                             .font(KeylooTypography.footnote)
                             .foregroundColor(.secondary)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 8)
                     } else {
-                        if !grouped.running.isEmpty {
-                            sectionHeader("Running")
-                            ForEach(grouped.running, id: \.bundleID) { app in
+                        if !runningApps.isEmpty {
+                            if !closedApps.isEmpty {
+                                sectionHeader("Running")
+                            }
+                            ForEach(runningApps, id: \.bundleID) { app in
                                 appRow(app)
                             }
                         }
 
-                        if !grouped.installed.isEmpty {
+                        if !closedApps.isEmpty {
                             sectionHeader("Installed")
-                                .padding(.top, grouped.running.isEmpty ? 0 : 6)
-                            ForEach(grouped.installed, id: \.bundleID) { app in
+                                .padding(.top, runningApps.isEmpty ? 0 : 6)
+                            ForEach(closedApps, id: \.bundleID) { app in
                                 appRow(app)
                             }
                         }
@@ -115,7 +72,7 @@ public struct SearchableAppPickerView: View {
             Divider()
 
             Button {
-                chooseApplicationFromDisk()
+                chooseAppFromDisk()
             } label: {
                 HStack(spacing: metrics.controlSpacing) {
                     Image(systemName: "folder")
@@ -123,7 +80,7 @@ public struct SearchableAppPickerView: View {
                         .frame(width: metrics.appIconMedium)
                         .foregroundColor(.secondary)
                         .accessibilityHidden(true)
-                    Text("Choose Application…")
+                    Text("Choose App…")
                         .font(KeylooTypography.callout)
                     Spacer()
                 }
@@ -141,14 +98,14 @@ public struct SearchableAppPickerView: View {
                 .font(KeylooTypography.smallIcon)
                 .foregroundColor(.secondary)
                 .accessibilityHidden(true)
-            TextField("Search apps…", text: $searchText)
+            TextField("Search installed apps…", text: $searchText)
                 .textFieldStyle(.plain)
                 .font(KeylooTypography.callout)
                 .accessibilityLabel("Search applications")
             if !searchText.isEmpty {
                 AccessibleIconButton(
                     systemImage: "xmark.circle.fill",
-                    label: "Clear search",
+                    label: "Clear app search",
                     iconFont: KeylooTypography.smallIcon,
                     iconColor: .secondary
                 ) {
@@ -214,20 +171,20 @@ public struct SearchableAppPickerView: View {
         return selectedBundleID.caseInsensitiveCompare(bundleID) == .orderedSame
     }
 
-    private func chooseApplicationFromDisk() {
+    private func chooseAppFromDisk() {
         let panel = NSOpenPanel()
-        panel.title = "Choose Application"
-        panel.prompt = "Choose"
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [.application]
+        panel.allowedContentTypes = [.applicationBundle]
         panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        panel.prompt = "Choose"
+        panel.message = "Choose an application."
 
-        if panel.runModal() == .OK,
-            let url = panel.url,
-            let appInfo = RunningAppsStore.appInfo(fromBundleURL: url)
-        {
+        guard panel.runModal() == .OK, let url = panel.url else {
+            return
+        }
+        if let appInfo = RunningAppsStore.appInfo(fromAppBundleURL: url) {
             onSelect(appInfo)
         }
     }

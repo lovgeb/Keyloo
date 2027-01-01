@@ -23,48 +23,29 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
     public typealias HostFetcher = @Sendable (_ bundleID: String) -> String?
     public typealias AXHostFetcher = @Sendable (_ bundleID: String, _ pid: pid_t?) -> String?
 
-    public struct SupportedBrowser: Equatable, Hashable, Sendable {
-        public let bundleID: String
-        public let name: String
-
-        public init(bundleID: String, name: String) {
-            self.bundleID = bundleID
-            self.name = name
-        }
-    }
-
-    public static let supportedBrowsers: [SupportedBrowser] = [
-        SupportedBrowser(bundleID: "com.apple.safari", name: "Safari"),
-        SupportedBrowser(bundleID: "com.apple.safaritechnologypreview", name: "Safari Technology Preview"),
-        SupportedBrowser(bundleID: "com.google.chrome", name: "Chrome"),
-        SupportedBrowser(bundleID: "com.google.chrome.canary", name: "Chrome Canary"),
-        SupportedBrowser(bundleID: "com.google.chrome.beta", name: "Chrome Beta"),
-        SupportedBrowser(bundleID: "com.google.chrome.dev", name: "Chrome Dev"),
-        SupportedBrowser(bundleID: "company.thebrowser.browser", name: "Arc"),
-        SupportedBrowser(bundleID: "com.brave.browser", name: "Brave"),
-        SupportedBrowser(bundleID: "com.brave.browser.beta", name: "Brave Beta"),
-        SupportedBrowser(bundleID: "com.brave.browser.nightly", name: "Brave Nightly"),
-        SupportedBrowser(bundleID: "com.microsoft.edgemac", name: "Edge"),
-        SupportedBrowser(bundleID: "com.microsoft.edgemac.beta", name: "Edge Beta"),
-        SupportedBrowser(bundleID: "com.microsoft.edgemac.dev", name: "Edge Dev"),
-        SupportedBrowser(bundleID: "com.microsoft.edgemac.canary", name: "Edge Canary"),
-        SupportedBrowser(bundleID: "org.mozilla.firefox", name: "Firefox"),
-        SupportedBrowser(bundleID: "org.mozilla.firefoxdeveloperedition", name: "Firefox Developer Edition"),
-        SupportedBrowser(bundleID: "org.mozilla.nightly", name: "Firefox Nightly"),
-        SupportedBrowser(bundleID: "app.zen-browser.zen", name: "Zen"),
-        SupportedBrowser(bundleID: "io.github.zen-browser.zen", name: "Zen"),
-        SupportedBrowser(bundleID: "com.vivaldi.vivaldi", name: "Vivaldi"),
-        SupportedBrowser(bundleID: "com.kagi.kagimacos", name: "Orion")
+    public static let supportedBrowserBundleIDs: Set<String> = [
+        "com.apple.safari",
+        "com.apple.safaritechnologypreview",
+        "com.google.chrome",
+        "com.google.chrome.canary",
+        "com.google.chrome.beta",
+        "com.google.chrome.dev",
+        "company.thebrowser.browser",
+        "com.brave.browser",
+        "com.brave.browser.beta",
+        "com.brave.browser.nightly",
+        "com.microsoft.edgemac",
+        "com.microsoft.edgemac.beta",
+        "com.microsoft.edgemac.dev",
+        "com.microsoft.edgemac.canary",
+        "org.mozilla.firefox",
+        "org.mozilla.firefoxdeveloperedition",
+        "org.mozilla.nightly",
+        "app.zen-browser.zen",
+        "io.github.zen-browser.zen",
+        "com.vivaldi.vivaldi",
+        "com.kagi.kagimacos"
     ]
-
-    public static let supportedBrowserNames: [String] = {
-        var seen = Set<String>()
-        return supportedBrowsers.compactMap { browser in
-            seen.insert(browser.name).inserted ? browser.name : nil
-        }
-    }()
-
-    public static let supportedBrowserBundleIDs: Set<String> = Set(supportedBrowsers.map(\.bundleID))
 
     private static let skippedAXTraversalRoles: Set<String> = [
         "AXMenuBar",

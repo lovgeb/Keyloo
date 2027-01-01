@@ -533,24 +533,6 @@ final class ActiveBrowserHostCacheTests: XCTestCase {
         XCTAssertEqual(recordedDetaches, [false])
     }
 
-    func testSupportedBrowserNamesMatchSupportedBundleIdentifiers() {
-        XCTAssertEqual(
-            Set(ActiveBrowserHostCache.supportedBrowsers.map(\.bundleID)),
-            ActiveBrowserHostCache.supportedBrowserBundleIDs
-        )
-        XCTAssertEqual(ActiveBrowserHostCache.supportedBrowsers.count, 21)
-        XCTAssertEqual(
-            ActiveBrowserHostCache.supportedBrowserNames.count,
-            Set(ActiveBrowserHostCache.supportedBrowserNames).count
-        )
-        for expected in ["Safari", "Chrome", "Arc", "Brave", "Edge", "Firefox", "Zen", "Vivaldi", "Orion"] {
-            XCTAssertTrue(
-                ActiveBrowserHostCache.supportedBrowserNames.contains(expected),
-                "Expected supportedBrowserNames to include \(expected)"
-            )
-        }
-    }
-
     func testExtractHostURLParsingAndNormalization() {
         XCTAssertEqual(
             ActiveBrowserHostCache.extractHost(fromRawURLString: "https://www.github.com/lovgeb/Keyloo"),
