@@ -76,12 +76,7 @@ public struct DateFormatEditorPopover: View {
                         spacing: 6
                     ) {
                         ForEach(DateFormatSpec.presets, id: \.name) { preset in
-                            Button(preset.name) {
-                                spec = preset.spec
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .frame(maxWidth: .infinity)
+                            presetButton(for: preset)
                         }
                     }
                 }
@@ -106,7 +101,7 @@ public struct DateFormatEditorPopover: View {
                         .disabled(spec.parts.isEmpty)
                     }
 
-                    ScrollView(.horizontal, showsIndicators: false) {
+                    ScrollView(.horizontal, showsIndicators: true) {
                         HStack(spacing: 4) {
                             if spec.parts.isEmpty {
                                 Text("Click tokens below to build a format")
@@ -189,5 +184,33 @@ public struct DateFormatEditorPopover: View {
             idealHeight: KeylooLayoutBounds.datePopoverIdealHeight,
             maxHeight: KeylooLayoutBounds.datePopoverMaxHeight
         )
+    }
+
+    @ViewBuilder
+    private func presetButton(for preset: (name: String, spec: DateFormatSpec)) -> some View {
+        if spec == preset.spec {
+            Button {
+                spec = preset.spec
+            } label: {
+                HStack(spacing: 4) {
+                    Text(preset.name)
+                    Image(systemName: "checkmark")
+                        .font(KeylooTypography.smallIconSemibold)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .accessibilityAddTraits(.isSelected)
+        } else {
+            Button {
+                spec = preset.spec
+            } label: {
+                Text(preset.name)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
     }
 }

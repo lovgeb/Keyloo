@@ -1,3 +1,4 @@
+import AppKit
 import KeylooCore
 import KeylooEngine
 import SwiftUI
@@ -450,159 +451,172 @@ private struct ImportConfirmationSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     if !plan.securityWarnings.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            SectionHeading(
-                                "Actions to Review",
-                                font: KeylooTypography.calloutSemibold,
-                                color: KeylooTheme.warningText,
-                                level: .h2
-                            )
-                            ForEach(plan.securityWarnings) { warning in
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("\(warning.macroName) · \(warningTitle(warning.kind))")
-                                        .font(KeylooTypography.footnoteSemibold)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                    Text(warning.detail)
-                                        .font(KeylooTypography.footnoteMonospaced)
-                                        .foregroundColor(.secondary)
-                                        .fixedSize(horizontal: false, vertical: true)
+                        sectionCard {
+                            VStack(alignment: .leading, spacing: 6) {
+                                SectionHeading(
+                                    "Actions to Review",
+                                    font: KeylooTypography.calloutSemibold,
+                                    color: KeylooTheme.warningText,
+                                    level: .h2
+                                )
+                                ForEach(plan.securityWarnings) { warning in
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("\(warning.macroName) · \(warningTitle(warning.kind))")
+                                            .font(KeylooTypography.footnoteSemibold)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        Text(warning.detail)
+                                            .font(KeylooTypography.footnoteMonospaced)
+                                            .foregroundColor(.secondary)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    .padding(8)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(RoundedRectangle(cornerRadius: 6).fill(KeylooTheme.warningSubtleFill))
                                 }
-                                .padding(8)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(RoundedRectangle(cornerRadius: 6).fill(KeylooTheme.warningSubtleFill))
                             }
                         }
                     }
 
                     if !plan.unsupportedActionWarnings.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            SectionHeading(
-                                "Unsupported Keysmith Actions (\(plan.unsupportedActionWarnings.count))",
-                                font: KeylooTypography.calloutSemibold,
-                                color: KeylooTheme.warningText,
-                                level: .h2
-                            )
-                            ForEach(plan.unsupportedActionWarnings) { warning in
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("\(warning.macroName) · \(warning.actionType)")
-                                        .font(KeylooTypography.footnoteSemibold)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                    Text(warning.detail)
-                                        .font(KeylooTypography.footnote)
-                                        .foregroundColor(.secondary)
-                                        .fixedSize(horizontal: false, vertical: true)
+                        sectionCard {
+                            VStack(alignment: .leading, spacing: 6) {
+                                SectionHeading(
+                                    "Unsupported Keysmith Actions (\(plan.unsupportedActionWarnings.count))",
+                                    font: KeylooTypography.calloutSemibold,
+                                    color: KeylooTheme.warningText,
+                                    level: .h2
+                                )
+                                ForEach(plan.unsupportedActionWarnings) { warning in
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("\(warning.macroName) · \(warning.actionType)")
+                                            .font(KeylooTypography.footnoteSemibold)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        Text(warning.detail)
+                                            .font(KeylooTypography.footnote)
+                                            .foregroundColor(.secondary)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    .padding(8)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(RoundedRectangle(cornerRadius: 6).fill(KeylooTheme.warningSubtleFill))
                                 }
-                                .padding(8)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(RoundedRectangle(cornerRadius: 6).fill(KeylooTheme.warningSubtleFill))
                             }
                         }
                     }
 
                     if !plan.strippedHotkeys.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            SectionHeading(
-                                "Disabled Unsafe or Conflicting Hotkeys",
-                                font: KeylooTypography.calloutSemibold,
-                                level: .h2
-                            )
-                            ForEach(plan.strippedHotkeys) { stripped in
-                                Text("• \(stripped.macroName) (\(stripped.hotkeyDisplay)): \(stripped.reason)")
-                                    .font(KeylooTypography.footnote)
-                                    .foregroundColor(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
+                        sectionCard {
+                            VStack(alignment: .leading, spacing: 4) {
+                                SectionHeading(
+                                    "Disabled Unsafe or Conflicting Hotkeys",
+                                    font: KeylooTypography.calloutSemibold,
+                                    level: .h2
+                                )
+                                ForEach(plan.strippedHotkeys) { stripped in
+                                    Text("• \(stripped.macroName) (\(stripped.hotkeyDisplay)): \(stripped.reason)")
+                                        .font(KeylooTypography.footnote)
+                                        .foregroundColor(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
                             }
                         }
                     }
 
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(spacing: 8) {
-                            SectionHeading(
-                                "Macros to Import",
-                                font: KeylooTypography.calloutSemibold,
-                                level: .h2
-                            )
-                            if plan.duplicateCount > 0 {
-                                StatusBadge("\(plan.duplicateCount) duplicate(s)", tone: .warning)
+                    sectionCard {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 8) {
+                                SectionHeading(
+                                    "Macros to Import",
+                                    font: KeylooTypography.calloutSemibold,
+                                    level: .h2
+                                )
+                                if plan.duplicateCount > 0 {
+                                    StatusBadge("\(plan.duplicateCount) duplicate(s)", tone: .warning)
+                                }
                             }
-                        }
 
-                        if !plan.items.isEmpty {
-                            ForEach(plan.items) { item in
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack(spacing: 8) {
-                                        Text(item.macro.name)
-                                            .font(KeylooTypography.calloutMedium)
-                                            .foregroundColor(item.resolution == .skip ? .secondary : .primary)
-                                            .strikethrough(item.resolution == .skip)
-                                            .fixedSize(horizontal: false, vertical: true)
+                            if !plan.items.isEmpty {
+                                ForEach(plan.items) { item in
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        HStack(spacing: 8) {
+                                            Text(item.macro.name)
+                                                .font(KeylooTypography.calloutMedium)
+                                                .foregroundColor(item.resolution == .skip ? .secondary : .primary)
+                                                .strikethrough(item.resolution == .skip)
+                                                .fixedSize(horizontal: false, vertical: true)
 
-                                        if let match = item.duplicateMatch {
-                                            StatusBadge(match.reason.displayName, tone: .warning)
+                                            if let match = item.duplicateMatch {
+                                                StatusBadge(match.reason.displayName, tone: .warning)
+                                            }
+
+                                            Spacer()
+
+                                            if item.resolution != .skip,
+                                                let shortcut = item.macro.keyboardShortcut,
+                                                keepSafeHotkeys
+                                            {
+                                                Text(shortcut.displayString)
+                                                    .font(KeylooTypography.footnoteMonospaced)
+                                                    .foregroundColor(.secondary)
+                                            }
+                                            Text("\(item.macro.actions.count) step(s)")
+                                                .font(KeylooTypography.footnote)
+                                                .foregroundColor(.secondary)
                                         }
 
+                                        if let match = item.duplicateMatch {
+                                            HStack(spacing: 8) {
+                                                Text("Matches existing \"\(match.existingMacroName)\"")
+                                                    .font(KeylooTypography.caption)
+                                                    .foregroundColor(.secondary)
+                                                    .fixedSize(horizontal: false, vertical: true)
+                                                Spacer()
+                                                Picker(
+                                                    "Duplicate Resolution",
+                                                    selection: resolutionBinding(for: item)
+                                                ) {
+                                                    ForEach(MacroDuplicateResolution.allCases, id: \.self) { option in
+                                                        Text(option.displayName).tag(option)
+                                                    }
+                                                }
+                                                .labelsHidden()
+                                                .pickerStyle(.menu)
+                                                .controlSize(.small)
+                                                .frame(maxWidth: 150)
+                                            }
+                                        }
+                                    }
+                                    .padding(.vertical, 3)
+                                }
+                            } else {
+                                ForEach(plan.importedMacros) { macro in
+                                    HStack {
+                                        Text(macro.name)
+                                            .font(KeylooTypography.calloutMedium)
+                                            .fixedSize(horizontal: false, vertical: true)
                                         Spacer()
-
-                                        if item.resolution != .skip,
-                                            let shortcut = item.macro.keyboardShortcut,
-                                            keepSafeHotkeys
-                                        {
+                                        if let shortcut = macro.keyboardShortcut, keepSafeHotkeys {
                                             Text(shortcut.displayString)
                                                 .font(KeylooTypography.footnoteMonospaced)
                                                 .foregroundColor(.secondary)
                                         }
-                                        Text("\(item.macro.actions.count) step(s)")
+                                        Text("\(macro.actions.count) step(s)")
                                             .font(KeylooTypography.footnote)
                                             .foregroundColor(.secondary)
                                     }
-
-                                    if let match = item.duplicateMatch {
-                                        HStack(spacing: 8) {
-                                            Text("Matches existing \"\(match.existingMacroName)\"")
-                                                .font(KeylooTypography.caption)
-                                                .foregroundColor(.secondary)
-                                                .fixedSize(horizontal: false, vertical: true)
-                                            Spacer()
-                                            Picker("Duplicate Resolution", selection: resolutionBinding(for: item)) {
-                                                ForEach(MacroDuplicateResolution.allCases, id: \.self) { option in
-                                                    Text(option.displayName).tag(option)
-                                                }
-                                            }
-                                            .labelsHidden()
-                                            .pickerStyle(.menu)
-                                            .controlSize(.small)
-                                            .frame(maxWidth: 150)
-                                        }
-                                    }
+                                    .padding(.vertical, 2)
                                 }
-                                .padding(.vertical, 3)
-                            }
-                        } else {
-                            ForEach(plan.importedMacros) { macro in
-                                HStack {
-                                    Text(macro.name)
-                                        .font(KeylooTypography.calloutMedium)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                    Spacer()
-                                    if let shortcut = macro.keyboardShortcut, keepSafeHotkeys {
-                                        Text(shortcut.displayString)
-                                            .font(KeylooTypography.footnoteMonospaced)
-                                            .foregroundColor(.secondary)
-                                    }
-                                    Text("\(macro.actions.count) step(s)")
-                                        .font(KeylooTypography.footnote)
-                                        .foregroundColor(.secondary)
-                                }
-                                .padding(.vertical, 2)
                             }
                         }
                     }
 
                     if !plan.missingAppBundleIDs.isEmpty {
-                        Text("Apps not installed: \(plan.missingAppBundleIDs.joined(separator: ", "))")
-                            .font(KeylooTypography.footnote)
-                            .foregroundColor(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                        sectionCard {
+                            Text("Apps not installed: \(plan.missingAppBundleIDs.joined(separator: ", "))")
+                                .font(KeylooTypography.footnote)
+                                .foregroundColor(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
             }
@@ -610,6 +624,8 @@ private struct ImportConfirmationSheet: View {
                 minHeight: KeylooLayoutBounds.importSheetListMinHeight,
                 maxHeight: KeylooLayoutBounds.importSheetListMaxHeight
             )
+
+            Divider()
 
             VStack(alignment: .leading, spacing: 6) {
                 Toggle("Keep non-conflicting hotkeys from this bundle", isOn: $keepSafeHotkeys)
@@ -631,11 +647,7 @@ private struct ImportConfirmationSheet: View {
                 }
                 .keyboardShortcut(.cancelAction)
 
-                Button(primaryButtonTitle) {
-                    appState.confirmPendingImport(keepSafeHotkeys: keepSafeHotkeys)
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(plan.activeImportCount == 0)
+                importPrimaryButton
             }
         }
         .padding(20)
@@ -644,6 +656,32 @@ private struct ImportConfirmationSheet: View {
             idealWidth: KeylooLayoutBounds.importSheetIdealWidth,
             maxWidth: KeylooLayoutBounds.importSheetMaxWidth
         )
+    }
+
+    private func sectionCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        content()
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color(NSColor.controlBackgroundColor)))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(NSColor.separatorColor), lineWidth: 0.6))
+    }
+
+    @ViewBuilder
+    private var importPrimaryButton: some View {
+        if plan.hasHighRiskActions {
+            Button(primaryButtonTitle) {
+                appState.confirmPendingImport(keepSafeHotkeys: keepSafeHotkeys)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(plan.activeImportCount == 0)
+        } else {
+            Button(primaryButtonTitle) {
+                appState.confirmPendingImport(keepSafeHotkeys: keepSafeHotkeys)
+            }
+            .buttonStyle(.borderedProminent)
+            .keyboardShortcut(.defaultAction)
+            .disabled(plan.activeImportCount == 0)
+        }
     }
 
     private func warningTitle(_ kind: MacroImportSecurityWarning.Kind) -> String {
