@@ -104,8 +104,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         appState.onHideRepeatPanel = { [weak self] in self?.repeatMacroPanel?.hidePanel() }
         appState.onShowHUD = { [weak self] in self?.showHUDPanel() }
         appState.onHideHUD = { [weak self] in self?.hudPanel?.hidePanel() }
-        appState.onPresentAlert = { [weak self] title, message in
-            self?.presentAlert(title: title, message: message)
+        appState.onPresentAlert = { [weak self] presentation in
+            self?.presentAlert(presentation)
         }
         appState.onStatusIconStateChanged = { [weak self] in
             self?.syncStatusBarItem()
@@ -212,12 +212,42 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         repeatMacroPanel?.positionAndFocus(for: macro)
     }
 
-    private func presentAlert(title: String, message: String) {
+    private func presentAlert(_ presentation: AlertPresentation) {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = title
-        alert.informativeText = message
-        alert.addButton(withTitle: "OK")
+        alert.messageText = presentation.title
+        alert.informativeText = presentation.message
+
+        var responseHandlers: [NSApplication.ModalResponse: @MainActor () -> Void] = [:]
+        let responses: [NSApplication.ModalResponse] = [
+            .alertFirstButtonReturn,
+            .alertSecondButtonReturn,
+            .alertThirdButtonReturn
+        ]
+        var buttonIndex = 0
+
+        if let primary = presentation.primaryAction {
+            alert.addButton(withTitle: primary.title)
+            responseHandlers[responses[buttonIndex]] = primary.handler
+            buttonIndex += 1
+        }
+        if let secondary = presentation.secondaryAction {
+            alert.addButton(withTitle: secondary.title)
+            responseHandlers[responses[buttonIndex]] = secondary.handler
+            buttonIndex += 1
+        }
+
+        if buttonIndex == 0 {
+            alert.addButton(withTitle: "OK")
+        } else {
+            let cancelButton = alert.addButton(withTitle: "Cancel")
+            cancelButton.keyEquivalent = "\u{1b}"
+        }
+
+        let handleResponse: @MainActor (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            self?.appState.feedbackStore.clearAlert()
+            responseHandlers[response]?()
+        }
 
         let hostWindow: NSWindow?
         if let prefs = preferencesWindow, prefs.isVisible && prefs.isKeyWindow {
@@ -231,17 +261,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         }
 
         if let hostWindow = hostWindow {
-            alert.beginSheetModal(for: hostWindow) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.appState.alertTitle = nil
-                    self?.appState.alertMessage = nil
+            alert.beginSheetModal(for: hostWindow) { response in
+                Task { @MainActor in
+                    handleResponse(response)
                 }
             }
         } else {
             NSApp.activate(ignoringOtherApps: true)
-            _ = alert.runModal()
-            appState.alertTitle = nil
-            appState.alertMessage = nil
+            let response = alert.runModal()
+            handleResponse(response)
             syncActivationPolicy()
         }
     }

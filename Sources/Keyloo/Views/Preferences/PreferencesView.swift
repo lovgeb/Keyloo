@@ -290,6 +290,56 @@ public struct PreferencesView: View {
 
 @MainActor
 private struct PermissionsTabView: View {
+    private enum PermissionCardStatus {
+        case granted
+        case notGranted
+        case perApp
+
+        var iconName: String {
+            switch self {
+            case .granted:
+                return "checkmark.shield.fill"
+            case .notGranted:
+                return "exclamationmark.shield.fill"
+            case .perApp:
+                return "shield"
+            }
+        }
+
+        var iconColor: Color {
+            switch self {
+            case .granted:
+                return Color.keylooStatusSuccess
+            case .notGranted:
+                return Color.keylooStatusWarning
+            case .perApp:
+                return Color.keylooSelectedAccent
+            }
+        }
+
+        var badgeTitle: String {
+            switch self {
+            case .granted:
+                return "Granted"
+            case .notGranted:
+                return "Not Granted"
+            case .perApp:
+                return "Per-App"
+            }
+        }
+
+        var badgeTone: StatusBadgeTone {
+            switch self {
+            case .granted:
+                return .success
+            case .notGranted:
+                return .warning
+            case .perApp:
+                return .accent
+            }
+        }
+    }
+
     @ObservedObject var permissions: PermissionsManager
 
     var body: some View {
@@ -299,8 +349,9 @@ private struct PermissionsTabView: View {
                     title: "Accessibility",
                     description:
                         "Required to record keystrokes/clicks, detect global hotkeys, and inspect UI elements.",
-                    granted: permissions.isAccessibilityTrusted,
-                    primaryTitle: "Prompt",
+                    status: permissions.isAccessibilityTrusted ? .granted : .notGranted,
+                    primaryTitle: "Grant Access",
+                    prominentPrimary: true,
                     secondaryTitle: "Open Settings",
                     onPrimary: { permissions.requestAccessibilityPrompt() },
                     onSecondary: { permissions.openAccessibilitySettings() }
@@ -310,9 +361,10 @@ private struct PermissionsTabView: View {
                     title: "Automation (AppleEvents)",
                     description:
                         "Needed when running AppleScript steps or matching website scopes "
-                        + "in Safari, Chrome, Arc, Brave, or Edge.",
-                    granted: nil,
+                        + "in Safari, Chrome, Arc, Brave, or Edge. macOS prompts per app on first use.",
+                    status: .perApp,
                     primaryTitle: "Open Settings",
+                    prominentPrimary: false,
                     secondaryTitle: nil,
                     onPrimary: { permissions.openAutomationSettings() },
                     onSecondary: nil
@@ -322,25 +374,33 @@ private struct PermissionsTabView: View {
         }
     }
 
+    @ViewBuilder
+    private func primaryButton(title: String, prominent: Bool, action: @escaping () -> Void) -> some View {
+        if prominent {
+            Button(title, action: action)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+        } else {
+            Button(title, action: action)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+        }
+    }
+
     private func permissionCard(
         title: String,
         description: String,
-        granted: Bool?,
+        status: PermissionCardStatus,
         primaryTitle: String,
+        prominentPrimary: Bool,
         secondaryTitle: String?,
         onPrimary: @escaping () -> Void,
         onSecondary: (() -> Void)?
     ) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(
-                systemName: granted == true
-                    ? "checkmark.shield.fill" : (granted == false ? "exclamationmark.shield.fill" : "shield")
-            )
-            .font(KeylooTypography.cardIcon)
-            .foregroundColor(
-                granted == true
-                    ? Color.keylooStatusSuccess
-                    : (granted == false ? Color.keylooStatusWarning : Color.keylooSelectedAccent))
+            Image(systemName: status.iconName)
+                .font(KeylooTypography.cardIcon)
+                .foregroundColor(status.iconColor)
 
             VStack(alignment: .leading, spacing: 4) {
                 ViewThatFits(in: .horizontal) {
@@ -350,12 +410,7 @@ private struct PermissionsTabView: View {
                             font: KeylooTypography.sectionHeader,
                             level: .h2
                         )
-                        if let granted = granted {
-                            StatusBadge(
-                                granted ? "Granted" : "Not Granted",
-                                tone: granted ? .success : .warning
-                            )
-                        }
+                        StatusBadge(status.badgeTitle, tone: status.badgeTone)
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         SectionHeading(
@@ -364,12 +419,7 @@ private struct PermissionsTabView: View {
                             level: .h2
                         )
                         .fixedSize(horizontal: false, vertical: true)
-                        if let granted = granted {
-                            StatusBadge(
-                                granted ? "Granted" : "Not Granted",
-                                tone: granted ? .success : .warning
-                            )
-                        }
+                        StatusBadge(status.badgeTitle, tone: status.badgeTone)
                     }
                 }
                 Text(description)
@@ -378,9 +428,7 @@ private struct PermissionsTabView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) {
-                        Button(primaryTitle, action: onPrimary)
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
+                        primaryButton(title: primaryTitle, prominent: prominentPrimary, action: onPrimary)
                         if let sec = secondaryTitle, let onSec = onSecondary {
                             Button(sec, action: onSec)
                                 .buttonStyle(.bordered)
@@ -388,9 +436,7 @@ private struct PermissionsTabView: View {
                         }
                     }
                     VStack(alignment: .leading, spacing: 6) {
-                        Button(primaryTitle, action: onPrimary)
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
+                        primaryButton(title: primaryTitle, prominent: prominentPrimary, action: onPrimary)
                         if let sec = secondaryTitle, let onSec = onSecondary {
                             Button(sec, action: onSec)
                                 .buttonStyle(.bordered)

@@ -897,6 +897,7 @@ public final class MacroRunner: ObservableObject {
     public private(set) var lastRunWasAborted: Bool = false
 
     public var onRunLogAppended: ((UUID, MacroRunLog) -> Void)?
+    public var onRunCompleted: ((UUID, MacroRunLog, MacroRunnerError?) -> Void)?
 
     private let executor: MacroActionExecutor
     private var abortFlag: Bool = false
@@ -1024,7 +1025,9 @@ public final class MacroRunner: ObservableObject {
         isRunning = false
         isWaitingForCyborg = false
         cyborgPrompt = ""
+        let runnerError: MacroRunnerError? = wasAborted ? nil : (runError as? MacroRunnerError)
         onRunLogAppended?(macro.id, log)
+        onRunCompleted?(macro.id, log, runnerError)
         return log
     }
 

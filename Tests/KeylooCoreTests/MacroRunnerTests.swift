@@ -1,10 +1,25 @@
 import AppKit
 import Combine
+import CoreGraphics
 import Keyloo
 import KeylooCore
 import XCTest
 
 @testable import KeylooEngine
+
+private final class FailingTapBackend: EventTapBackend {
+    func isAccessibilityTrusted() -> Bool {
+        true
+    }
+
+    func createTap(
+        options: CGEventTapOptions,
+        eventsOfInterest: CGEventMask,
+        callback: @escaping (_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>?
+    ) -> EventTapHandle? {
+        nil
+    }
+}
 
 private final class MockExecutor: MacroActionExecutor, @unchecked Sendable {
     private let lock = NSLock()
@@ -1262,5 +1277,193 @@ final class MacroRunnerTests: XCTestCase {
                 .typedText(text: "StepLast")
             ]
         )
+    }
+
+    @MainActor
+    func testOnRunCompletedReportsTypedErrorAndNilOnSuccessAndAbort() async {
+        let step = MacroAction(kind: .systemKeystroke(Keystroke(key: .a, modifiers: [.command])))
+        let macro = Macro(name: "Typed Callback Macro", actions: [step])
+
+        let mock = ConfigurableMockExecutor { _, _ in
+            throw MacroRunnerError.accessibilityPermissionMissing
+        }
+        let runner = MacroRunner(executor: mock)
+
+        var receivedErrors: [MacroRunnerError?] = []
+        var receivedSucceeded: [Bool] = []
+        runner.onRunCompleted = { _, log, error in
+            receivedSucceeded.append(log.succeeded)
+            receivedErrors.append(error)
+        }
+
+        _ = await runner.run(macro: macro, allMacros: [macro])
+        XCTAssertEqual(receivedSucceeded, [false])
+        XCTAssertEqual(receivedErrors, [.accessibilityPermissionMissing])
+
+        mock.setHandler { _, _ in }
+        _ = await runner.run(macro: macro, allMacros: [macro])
+        XCTAssertEqual(receivedSucceeded, [false, true])
+        XCTAssertEqual(receivedErrors, [.accessibilityPermissionMissing, nil])
+
+        mock.setHandler { _, _ in
+            throw MacroRunnerError.aborted
+        }
+        _ = await runner.run(macro: macro, allMacros: [macro])
+        XCTAssertEqual(receivedSucceeded, [false, true, false])
+        XCTAssertEqual(receivedErrors, [.accessibilityPermissionMissing, nil, nil])
+    }
+
+    @MainActor
+    func testStartRecordingAndRepickReturnEarlyWithRecoveryAlertWhenEventTapFails() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("keyloo-tap-guard-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let persistence = MacroStorePersistence(fileURL: tempDir.appendingPathComponent("macros.json"))
+        let clickAction = MacroAction(
+            kind: .systemClick(
+                button: .left,
+                clickCount: 1,
+                modifiers: [],
+                strategy: .element,
+                elementTarget: AXElementTarget(role: "AXButton", title: "Save"),
+                windowRelative: nil,
+                screenPoint: nil,
+                originalWindowSize: nil
+            )
+        )
+        let macro = Macro(name: "Tap Guard Macro", actions: [clickAction])
+        try persistence.save([macro])
+
+        var refreshCount = 0
+        var openSettingsCount = 0
+        var promptCount = 0
+        let permissions = PermissionsManager(
+            trustProvider: {
+                refreshCount += 1
+                return true
+            },
+            promptTrustProvider: {
+                promptCount += 1
+                return false
+            },
+            openAccessibilitySettingsHandler: {
+                openSettingsCount += 1
+            },
+            notificationCenter: NotificationCenter()
+        )
+        let eventMonitor = SystemEventMonitor(backend: FailingTapBackend())
+        let appState = AppState(
+            persistence: persistence,
+            persistenceDebounceInterval: 60.0,
+            permissions: permissions,
+            eventMonitor: eventMonitor
+        )
+        let writer = appState.persistenceWriter
+        defer {
+            permissions.stopMonitoring()
+        }
+        addTeardownBlock {
+            writer.cancelPendingSave()
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        var presentedAlerts: [AlertPresentation] = []
+        appState.onPresentAlert = { presentation in
+            presentedAlerts.append(presentation)
+        }
+
+        let refreshesBeforeRecord = refreshCount
+        appState.startRecording(into: macro.id)
+        XCTAssertFalse(appState.recorder.isRecording)
+        XCTAssertNil(appState.statusMessage)
+        XCTAssertGreaterThan(refreshCount, refreshesBeforeRecord)
+        XCTAssertEqual(presentedAlerts.count, 1)
+        XCTAssertEqual(presentedAlerts[0].title, "Accessibility Permission Required")
+        XCTAssertEqual(presentedAlerts[0].primaryAction?.title, "Open Settings")
+        XCTAssertEqual(presentedAlerts[0].secondaryAction?.title, "Grant Access")
+
+        let refreshesBeforeRepick = refreshCount
+        appState.repickClickElement(actionID: clickAction.id, in: macro.id)
+        XCTAssertFalse(appState.recorder.isPickingElement)
+        XCTAssertNil(appState.statusMessage)
+        XCTAssertGreaterThan(refreshCount, refreshesBeforeRepick)
+        XCTAssertEqual(presentedAlerts.count, 2)
+        XCTAssertEqual(presentedAlerts[1].title, "Accessibility Permission Required")
+        XCTAssertEqual(presentedAlerts[1].primaryAction?.title, "Open Settings")
+        XCTAssertEqual(presentedAlerts[1].secondaryAction?.title, "Grant Access")
+
+        presentedAlerts[0].primaryAction?.handler()
+        XCTAssertEqual(openSettingsCount, 1)
+        presentedAlerts[0].secondaryAction?.handler()
+        XCTAssertEqual(promptCount, 1)
+    }
+
+    @MainActor
+    func testAppStateShowsRecoveryAlertForAccessibilityRunErrorAndAllowsNonInputMacros() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("keyloo-run-recovery-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let persistence = MacroStorePersistence(fileURL: tempDir.appendingPathComponent("macros.json"))
+
+        let inputMacro = Macro(
+            name: "Type Greeting",
+            actions: [MacroAction(kind: .typedText(text: "Hello"))]
+        )
+        let nonInputMacro = Macro(
+            name: "Run Script",
+            actions: [MacroAction(kind: .executeAppleScript(script: "return 1"))]
+        )
+        try persistence.save([inputMacro, nonInputMacro])
+
+        let mock = ConfigurableMockExecutor { action, _ in
+            switch action.kind {
+            case .typedText, .systemKeystroke, .systemClick, .pasteText:
+                throw MacroRunnerError.accessibilityPermissionMissing
+            default:
+                break
+            }
+        }
+        let runner = MacroRunner(executor: mock)
+        let permissions = PermissionsManager(
+            trustProvider: { false },
+            promptTrustProvider: { false },
+            openAccessibilitySettingsHandler: {},
+            notificationCenter: NotificationCenter()
+        )
+        let appState = AppState(
+            persistence: persistence,
+            persistenceDebounceInterval: 60.0,
+            runner: runner,
+            permissions: permissions,
+            eventMonitor: SystemEventMonitor(backend: FailingTapBackend())
+        )
+        let writer = appState.persistenceWriter
+        defer {
+            permissions.stopMonitoring()
+        }
+        addTeardownBlock {
+            writer.cancelPendingSave()
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        var showMainWindowCount = 0
+        var presentedAlerts: [AlertPresentation] = []
+        appState.onShowMainWindow = { showMainWindowCount += 1 }
+        appState.onPresentAlert = { presentedAlerts.append($0) }
+
+        // Non-input macro runs cleanly without Accessibility alert.
+        let scriptLog = await runner.run(macro: nonInputMacro, allMacros: appState.macros)
+        XCTAssertTrue(scriptLog.succeeded)
+        XCTAssertEqual(showMainWindowCount, 0)
+        XCTAssertTrue(presentedAlerts.isEmpty)
+
+        // Input macro triggers main window focus and Accessibility recovery alert.
+        let inputLog = await runner.run(macro: inputMacro, allMacros: appState.macros)
+        XCTAssertFalse(inputLog.succeeded)
+        XCTAssertEqual(showMainWindowCount, 1)
+        XCTAssertEqual(presentedAlerts.count, 1)
+        XCTAssertEqual(presentedAlerts[0].title, "Accessibility Permission Required")
+        XCTAssertEqual(presentedAlerts[0].primaryAction?.title, "Open Settings")
+        XCTAssertEqual(presentedAlerts[0].secondaryAction?.title, "Grant Access")
     }
 }

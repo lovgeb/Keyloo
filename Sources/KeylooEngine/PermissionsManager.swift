@@ -9,12 +9,17 @@ public final class PermissionsManager: ObservableObject {
 
     private let trustProvider: () -> Bool
     private let promptTrustProvider: () -> Bool
+    private let openAccessibilitySettingsHandler: () -> Void
     private let notificationCenter: NotificationCenter
 
     private var timer: Timer?
     private var didBecomeActiveObserver: NSObjectProtocol?
     private var isMonitoring: Bool = false
     private var pollingInterval: TimeInterval = 1.5
+    private var hasPromptedWhileUntrusted: Bool = false
+
+    private static let accessibilitySettingsURL =
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
 
     var isPollingTimerActive: Bool {
         timer?.isValid == true
@@ -32,6 +37,11 @@ public final class PermissionsManager: ObservableObject {
                 let options: NSDictionary = [key: true]
                 return AXIsProcessTrustedWithOptions(options)
             },
+            openAccessibilitySettingsHandler: {
+                if let url = URL(string: Self.accessibilitySettingsURL) {
+                    NSWorkspace.shared.open(url)
+                }
+            },
             notificationCenter: .default
         )
     }
@@ -39,10 +49,12 @@ public final class PermissionsManager: ObservableObject {
     init(
         trustProvider: @escaping () -> Bool,
         promptTrustProvider: @escaping () -> Bool = { false },
+        openAccessibilitySettingsHandler: @escaping () -> Void = {},
         notificationCenter: NotificationCenter = .default
     ) {
         self.trustProvider = trustProvider
         self.promptTrustProvider = promptTrustProvider
+        self.openAccessibilitySettingsHandler = openAccessibilitySettingsHandler
         self.notificationCenter = notificationCenter
         refresh()
     }
@@ -76,10 +88,24 @@ public final class PermissionsManager: ObservableObject {
     }
 
     public func requestAccessibilityPrompt() {
-        updateTrustStatus(promptTrustProvider())
+        if hasPromptedWhileUntrusted {
+            refresh()
+            if !isAccessibilityTrusted {
+                openAccessibilitySettings()
+            }
+            return
+        }
+        let trusted = promptTrustProvider()
+        updateTrustStatus(trusted)
+        if !trusted {
+            hasPromptedWhileUntrusted = true
+        }
     }
 
     private func updateTrustStatus(_ trusted: Bool) {
+        if trusted {
+            hasPromptedWhileUntrusted = false
+        }
         if isAccessibilityTrusted != trusted {
             isAccessibilityTrusted = trusted
         }
@@ -132,9 +158,7 @@ public final class PermissionsManager: ObservableObject {
     }
 
     public func openAccessibilitySettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(url)
-        }
+        openAccessibilitySettingsHandler()
     }
 
     public func openAutomationSettings() {

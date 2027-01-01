@@ -106,6 +106,16 @@ public final class AppState {
         set { feedbackStore.alertMessage = newValue }
     }
 
+    public var alertPrimaryAction: AlertRecoveryAction? {
+        get { feedbackStore.alertPrimaryAction }
+        set { feedbackStore.alertPrimaryAction = newValue }
+    }
+
+    public var alertSecondaryAction: AlertRecoveryAction? {
+        get { feedbackStore.alertSecondaryAction }
+        set { feedbackStore.alertSecondaryAction = newValue }
+    }
+
     public var pendingImportPlan: MacroImportPlan? {
         get { libraryStore.pendingImportPlan }
         set { libraryStore.pendingImportPlan = newValue }
@@ -148,7 +158,7 @@ public final class AppState {
     public let permissions: PermissionsManager
     public let enhancedAX = EnhancedAXModeManager()
     public let browserHostCache: ActiveBrowserHostCache
-    public let eventMonitor = SystemEventMonitor()
+    public let eventMonitor: SystemEventMonitor
     public let shortcutRecognizer: GlobalShortcutRecognizer
     public let wiggleDetector = MouseWiggleDetector()
     public let recorder = MacroRecorder()
@@ -167,7 +177,7 @@ public final class AppState {
     public var onHideRepeatPanel: (() -> Void)?
     public var onShowHUD: (() -> Void)?
     public var onHideHUD: (() -> Void)?
-    public var onPresentAlert: ((String, String) -> Void)?
+    public var onPresentAlert: ((AlertPresentation) -> Void)?
     public var onStatusIconStateChanged: (() -> Void)?
     public var isMainWindowKey: (() -> Bool)?
 
@@ -211,9 +221,11 @@ public final class AppState {
         urlTriggerSecretStore: any URLTriggerSecretStore = KeychainURLTriggerSecretStore(),
         pasteboard: NSPasteboard = .general,
         runner: MacroRunner? = nil,
-        permissions: PermissionsManager? = nil
+        permissions: PermissionsManager? = nil,
+        eventMonitor: SystemEventMonitor? = nil
     ) {
         self.permissions = permissions ?? PermissionsManager()
+        self.eventMonitor = eventMonitor ?? SystemEventMonitor()
         self.persistence = persistence
         self.persistenceWriter = DebouncedMacroPersistence(
             persistence: persistence,
@@ -343,6 +355,11 @@ public final class AppState {
             }
             .store(in: &cancellables)
         _ = AppIconCache.shared.installedWebBrowsers()
+
+        runner.onRunCompleted = { [weak self] _, _, error in
+            guard let self = self, let error = error else { return }
+            self.handleMacroRunError(error)
+        }
 
         // React to permission changes to start event tap automatically
         permissions.$isAccessibilityTrusted
@@ -1055,11 +1072,21 @@ public final class AppState {
     public func repickClickElement(actionID: UUID, in macroID: UUID) {
         guard permissions.isAccessibilityTrusted else {
             permissions.requestAccessibilityPrompt()
-            showToast("Grant Accessibility permission first")
+            showAccessibilityPermissionAlert(
+                message:
+                    "Enable Keyloo in System Settings → Privacy & Security → Accessibility "
+                    + "to inspect and pick UI elements."
+            )
             return
         }
-        if !eventMonitor.start() {
+        guard eventMonitor.start() else {
             permissions.refresh()
+            showAccessibilityPermissionAlert(
+                message:
+                    "Could not start the input monitor. Enable Keyloo in System Settings "
+                    + "→ Privacy & Security → Accessibility to pick UI elements."
+            )
+            return
         }
         showToast("Click the new target UI element (Esc × 2 to cancel)")
         recorder.startElementPicking { [weak self] newKind in
@@ -1077,16 +1104,21 @@ public final class AppState {
         guard !recorder.isRecording else { return }
         guard permissions.isAccessibilityTrusted else {
             permissions.requestAccessibilityPrompt()
-            showAlert(
-                title: "Accessibility Permission Required",
+            showAccessibilityPermissionAlert(
                 message:
                     "Enable Keyloo in System Settings → Privacy & Security → Accessibility "
                     + "to record keyboard and mouse actions."
             )
             return
         }
-        if !eventMonitor.start() {
+        guard eventMonitor.start() else {
             permissions.refresh()
+            showAccessibilityPermissionAlert(
+                message:
+                    "Could not start the input monitor. Enable Keyloo in System Settings "
+                    + "→ Privacy & Security → Accessibility to record keyboard and mouse actions."
+            )
+            return
         }
         recordingStore.activeTarget = macroID.map { .appendToMacro($0) } ?? .newMacro
         recorder.startRecording()
@@ -1649,17 +1681,53 @@ public final class AppState {
             }
         }
     }
-
-    public func showAlert(title: String, message: String) {
-        alertTitle = title
-        alertMessage = message
-        AccessibilityAnnouncer.shared.announce("\(title). \(message)", priority: .high)
-        onPresentAlert?(title, message)
-    }
 }
 
 @MainActor
 extension AppState {
+    public func showAlert(
+        title: String,
+        message: String,
+        primaryAction: AlertRecoveryAction? = nil,
+        secondaryAction: AlertRecoveryAction? = nil
+    ) {
+        alertTitle = title
+        alertMessage = message
+        alertPrimaryAction = primaryAction
+        alertSecondaryAction = secondaryAction
+        AccessibilityAnnouncer.shared.announce("\(title). \(message)", priority: .high)
+        onPresentAlert?(
+            AlertPresentation(
+                title: title,
+                message: message,
+                primaryAction: primaryAction,
+                secondaryAction: secondaryAction
+            )
+        )
+    }
+
+    public func showAccessibilityPermissionAlert(
+        message: String = "Enable Keyloo in System Settings to record actions or run input macros."
+    ) {
+        showAlert(
+            title: "Accessibility Permission Required",
+            message: message,
+            primaryAction: AlertRecoveryAction(title: "Open Settings") { [weak self] in
+                self?.permissions.openAccessibilitySettings()
+            },
+            secondaryAction: AlertRecoveryAction(title: "Grant Access") { [weak self] in
+                self?.permissions.requestAccessibilityPrompt()
+            }
+        )
+    }
+
+    private func handleMacroRunError(_ error: MacroRunnerError) {
+        guard error == .accessibilityPermissionMissing else { return }
+        permissions.refresh()
+        onShowMainWindow?()
+        showAccessibilityPermissionAlert()
+    }
+
     public func dismissRunFailure() {
         errorHUDDismissTask?.cancel()
         errorHUDDismissTask = nil

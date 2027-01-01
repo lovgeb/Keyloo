@@ -228,4 +228,59 @@ final class PermissionsManagerTests: XCTestCase {
         XCTAssertEqual(
             pollCount, countAfterDeinit, "Expected deinit to invalidate timer and remove notification observer")
     }
+
+    @MainActor
+    func testRequestAccessibilityPromptFallsBackToSystemSettingsOnRepeatClick() {
+        var trusted = false
+        var promptCallCount = 0
+        var openSettingsCount = 0
+        let notificationCenter = NotificationCenter()
+
+        let manager = PermissionsManager(
+            trustProvider: { trusted },
+            promptTrustProvider: {
+                promptCallCount += 1
+                return trusted
+            },
+            openAccessibilitySettingsHandler: {
+                openSettingsCount += 1
+            },
+            notificationCenter: notificationCenter
+        )
+
+        // First click attempts the system prompt and does not open System Settings.
+        manager.requestAccessibilityPrompt()
+        XCTAssertEqual(promptCallCount, 1)
+        XCTAssertEqual(openSettingsCount, 0)
+        XCTAssertFalse(manager.isAccessibilityTrusted)
+
+        // Repeat clicks while still untrusted fall back to opening Accessibility Settings.
+        manager.requestAccessibilityPrompt()
+        XCTAssertEqual(promptCallCount, 1)
+        XCTAssertEqual(openSettingsCount, 1)
+        XCTAssertFalse(manager.isAccessibilityTrusted)
+
+        manager.requestAccessibilityPrompt()
+        XCTAssertEqual(promptCallCount, 1)
+        XCTAssertEqual(openSettingsCount, 2)
+
+        // Once trust is granted, clicking detects the trusted state without opening Settings.
+        trusted = true
+        manager.requestAccessibilityPrompt()
+        XCTAssertTrue(manager.isAccessibilityTrusted)
+        XCTAssertEqual(openSettingsCount, 2)
+
+        // If trust is later revoked, prompt once before falling back to Settings again.
+        trusted = false
+        manager.refresh()
+        XCTAssertFalse(manager.isAccessibilityTrusted)
+
+        manager.requestAccessibilityPrompt()
+        XCTAssertEqual(promptCallCount, 2)
+        XCTAssertEqual(openSettingsCount, 2)
+
+        manager.requestAccessibilityPrompt()
+        XCTAssertEqual(promptCallCount, 2)
+        XCTAssertEqual(openSettingsCount, 3)
+    }
 }
