@@ -147,11 +147,6 @@ public enum KeyCode: String, Codable, CaseIterable, Hashable, Sendable {
         self = matched
     }
 
-    /// Returns true if pressing this key normally inserts printable text (e.g. letters, digits, punctuation, space).
-    public var isPrintable: Bool {
-        character(withShift: false) != nil
-    }
-
     public func character(withShift shifted: Bool) -> String? {
         switch self {
         case .a: return shifted ? "A" : "a"

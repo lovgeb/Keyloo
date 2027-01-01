@@ -1,8 +1,9 @@
+import ApplicationServices
 import Combine
 import CoreGraphics
 import Foundation
 import KeylooCore
-import KeylooEngine
+@testable import KeylooEngine
 import XCTest
 
 private final class LockedFlag: @unchecked Sendable {
@@ -420,5 +421,262 @@ final class MacroRecorderTests: XCTestCase {
 
         // Published values should reflect only genuine count transitions with no duplicate consecutive values.
         XCTAssertEqual(publishedCounts, [0, 1, 0, 1, 0])
+    }
+
+    @MainActor
+    func testSecureFieldCheckerBlocksKeystrokesAndReturnsUnder1msDuringSlowInspection() async {
+        let isSecure = LockedFlag()
+        isSecure.set(true)
+        let inspectionCount = LockedCounter()
+        let monitor = SystemEventMonitor()
+        let recorder = MacroRecorder(
+            elementInspector: { _ in AXInspectResult() },
+            secureFieldChecker: {
+                Thread.sleep(forTimeInterval: 0.15)
+                inspectionCount.increment()
+                return isSecure.value
+            }
+        )
+        recorder.ignoreBundleID = keylooApp.bundleID
+        recorder.attach(to: monitor)
+        recorder.startRecording()
+
+        let start = DispatchTime.now().uptimeNanoseconds
+        monitor.keyObserver?(Keystroke(key: .p), "p", 700.0)
+        let elapsedSeconds = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000_000.0
+
+        XCTAssertLessThan(
+            elapsedSeconds,
+            0.001,
+            "keyObserver should return in under 1 ms when secureFieldChecker sleeps for 150 ms (took \(elapsedSeconds * 1000) ms)"
+        )
+
+        let secureChecked = await waitUntil { inspectionCount.value == 1 }
+        XCTAssertTrue(secureChecked)
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        XCTAssertTrue(recorder.liveActions.isEmpty, "Keystrokes in a secure text field must not be recorded")
+
+        // Once focus leaves the secure field, normal keystrokes are recorded
+        isSecure.set(false)
+        monitor.keyObserver?(Keystroke(key: .o), "o", 700.5)
+        monitor.keyObserver?(Keystroke(key: .k), "k", 700.6)
+
+        let recordedNormal = await waitUntil { recorder.liveActionCount == 1 && inspectionCount.value == 3 }
+        XCTAssertTrue(recordedNormal)
+
+        let result = recorder.stopRecording()
+        XCTAssertEqual(result.actions.count, 1)
+        XCTAssertEqual(result.actions[0].kind, .typedText(text: "ok"))
+    }
+
+    func testSecureTextFieldGuardWithMockAXAttributeProvider() {
+        final class MockElement {
+            let attributes: [String: AnyObject]
+            let focused: MockElement?
+
+            init(attributes: [String: AnyObject] = [:], focused: MockElement? = nil) {
+                self.attributes = attributes
+                self.focused = focused
+            }
+        }
+
+        struct MockProvider: AXAttributeProvider {
+            typealias Element = MockElement
+
+            func isSameElement(_ lhs: MockElement, _ rhs: MockElement) -> Bool { lhs === rhs }
+            func copyAttribute(_ element: MockElement, _ attribute: String) -> AnyObject? { element.attributes[attribute] }
+            func copyMultipleAttributes(_ element: MockElement, _ attributes: [String]) -> [String: AnyObject]? { nil }
+            func copyElement(_ element: MockElement, _ attribute: String) -> MockElement? {
+                attribute == kAXFocusedUIElementAttribute ? element.focused : nil
+            }
+            func copyElementArray(_ element: MockElement, _ attribute: String) -> [MockElement]? { nil }
+        }
+
+        let provider = MockProvider()
+
+        // 1. Focused element with AXSecureTextField subrole -> true
+        let secureSubroleNode = MockElement(attributes: [
+            kAXRoleAttribute: kAXTextFieldRole as NSString,
+            kAXSubroleAttribute: kAXSecureTextFieldSubrole as NSString
+        ])
+        XCTAssertTrue(
+            SecureTextFieldGuard.isFocusedElementSecureTextField(
+                systemWide: MockElement(focused: secureSubroleNode),
+                provider: provider,
+                isSecureEventInputEnabled: { false }
+            )
+        )
+
+        // 2. Focused element with AXSecureTextField role -> true
+        let secureRoleNode = MockElement(attributes: [
+            kAXRoleAttribute: kAXSecureTextFieldSubrole as NSString
+        ])
+        XCTAssertTrue(
+            SecureTextFieldGuard.isFocusedElementSecureTextField(
+                systemWide: MockElement(focused: secureRoleNode),
+                provider: provider,
+                isSecureEventInputEnabled: { false }
+            )
+        )
+
+        // 3. Normal text field -> false
+        let normalTextField = MockElement(attributes: [
+            kAXRoleAttribute: kAXTextFieldRole as NSString
+        ])
+        XCTAssertFalse(
+            SecureTextFieldGuard.isFocusedElementSecureTextField(
+                systemWide: MockElement(focused: normalTextField),
+                provider: provider,
+                isSecureEventInputEnabled: { false }
+            )
+        )
+
+        // 4. Nil focused element (AX IPC failure) -> fails open (false)
+        XCTAssertFalse(
+            SecureTextFieldGuard.isFocusedElementSecureTextField(
+                systemWide: MockElement(focused: nil),
+                provider: provider,
+                isSecureEventInputEnabled: { false }
+            )
+        )
+
+        // 5. IsSecureEventInputEnabled() == true always blocks even if AX IPC returns nil
+        XCTAssertTrue(
+            SecureTextFieldGuard.isFocusedElementSecureTextField(
+                systemWide: MockElement(focused: nil),
+                provider: provider,
+                isSecureEventInputEnabled: { true }
+            )
+        )
+    }
+
+    @MainActor
+    func testStopRecordingTrimsTrailingDoubleEscapeAndPreservesSingleEscape() async {
+        let monitor = SystemEventMonitor()
+        let recorder = MacroRecorder(
+            elementInspector: { _ in AXInspectResult() },
+            secureFieldChecker: { false }
+        )
+        recorder.ignoreBundleID = keylooApp.bundleID
+        recorder.attach(to: monitor)
+
+        // Case 1: discardTrailingEscape = true trims 1 trailing plain Escape within 0.45s
+        recorder.startRecording()
+        monitor.keyObserver?(Keystroke(key: .a), "a", 800.0)
+        monitor.keyObserver?(Keystroke(key: .escape), "\u{1B}", 800.5)
+        let ready1 = await waitUntil { recorder.liveActionCount == 2 }
+        XCTAssertTrue(ready1)
+
+        let res1 = recorder.stopRecording(discardTrailingEscape: true, referenceTimestamp: 800.7)
+        XCTAssertEqual(res1.actions.count, 1)
+        XCTAssertEqual(res1.actions[0].kind, .typedText(text: "a"))
+
+        // Case 2: Trailing double-Escape pair within 0.45s is trimmed even when discardTrailingEscape == false
+        recorder.startRecording()
+        monitor.keyObserver?(Keystroke(key: .b), "b", 810.0)
+        monitor.keyObserver?(Keystroke(key: .escape), "\u{1B}", 810.4)
+        monitor.keyObserver?(Keystroke(key: .escape), "\u{1B}", 810.6)
+        let ready2 = await waitUntil { recorder.liveActionCount == 3 }
+        XCTAssertTrue(ready2)
+
+        let res2 = recorder.stopRecording(discardTrailingEscape: false, referenceTimestamp: 810.7)
+        XCTAssertEqual(res2.actions.count, 1)
+        XCTAssertEqual(res2.actions[0].kind, .typedText(text: "b"))
+
+        // Case 3: Single intentional Escape with discardTrailingEscape == false is preserved
+        recorder.startRecording()
+        monitor.keyObserver?(Keystroke(key: .c), "c", 820.0)
+        monitor.keyObserver?(Keystroke(key: .escape), "\u{1B}", 820.5)
+        let ready3 = await waitUntil { recorder.liveActionCount == 2 }
+        XCTAssertTrue(ready3)
+
+        let res3 = recorder.stopRecording(discardTrailingEscape: false, referenceTimestamp: 820.7)
+        XCTAssertEqual(res3.actions.count, 2)
+        XCTAssertEqual(res3.actions[0].kind, .typedText(text: "c"))
+        XCTAssertEqual(res3.actions[1].kind, .systemKeystroke(Keystroke(key: .escape)))
+    }
+
+    @MainActor
+    func testCheckpointedOutOfOrderDelayedClicksMatchBatchReduce() async {
+        let notesApp = self.notesApp
+        let clickInspected = LockedCounter()
+        let monitor = SystemEventMonitor()
+        let recorder = MacroRecorder(
+            elementInspector: { _ in
+                clickInspected.increment()
+                return AXInspectResult(
+                    app: notesApp,
+                    windowFrame: CGRect(x: 0, y: 0, width: 800, height: 600),
+                    elementTarget: AXElementTarget(role: "AXButton", title: "Step")
+                )
+            },
+            secureFieldChecker: { false }
+        )
+        recorder.ignoreBundleID = keylooApp.bundleID
+        recorder.attach(to: monitor)
+        recorder.startRecording()
+
+        let totalBlocks = 15 // 15 * 100 = 1,500 keystrokes + 15 delayed clicks across multiple 64-event checkpoints
+        var expectedEvents: [RecordedRawEvent] = []
+        let keys: [(KeyCode, String)] = [(.a, "a"), (.b, "b"), (.c, "c"), (.d, "d")]
+
+        let start = DispatchTime.now().uptimeNanoseconds
+        for block in 0..<totalBlocks {
+            let baseTime = 1_000.0 + Double(block) * 10.0
+            let clickTime = baseTime + 0.01
+
+            // Emit 100 keystrokes AFTER the click timestamp first
+            for i in 0..<100 {
+                let (key, char) = keys[i % keys.count]
+                let ts = baseTime + 0.05 + Double(i) * 0.01
+                monitor.keyObserver?(Keystroke(key: key), char, ts)
+                expectedEvents.append(
+                    RecordedRawEvent(
+                        timestamp: ts,
+                        app: notesApp,
+                        payload: .keyDown(keystroke: Keystroke(key: key), characters: char, clipboardText: nil)
+                    )
+                )
+            }
+
+            // Now emit the delayed click with an earlier timestamp so it triggers checkpoint rollback
+            let clickPoint = CGPoint(x: 100 + CGFloat(block * 10), y: 150)
+            monitor.mouseClickObserver?(.left, [], clickPoint, clickTime)
+            expectedEvents.append(
+                RecordedRawEvent(
+                    timestamp: clickTime,
+                    app: notesApp,
+                    payload: .mouseClick(
+                        button: .left,
+                        modifiers: [],
+                        screenPoint: CodablePoint(clickPoint),
+                        windowFrame: CodableRect(x: 0, y: 0, width: 800, height: 600),
+                        elementTarget: AXElementTarget(role: "AXButton", title: "Step"),
+                        menuPath: nil,
+                        menuBarItemTitle: nil,
+                        dockItemName: nil,
+                        dockTargetBundleID: nil
+                    )
+                )
+            )
+        }
+
+        let allClicksArrived = await waitUntil(timeoutSeconds: 5.0) {
+            clickInspected.value == totalBlocks && recorder.liveActionCount == totalBlocks * 2
+        }
+        XCTAssertTrue(allClicksArrived, "Expected all delayed clicks and keystrokes to be recorded")
+
+        let result = recorder.stopRecording()
+        let elapsedSeconds = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000_000.0
+
+        expectedEvents.sort { $0.timestamp < $1.timestamp }
+        let expectedActions = EventReducer.reduce(expectedEvents, options: ReducerOptions(ignoreBundleID: keylooApp.bundleID))
+
+        XCTAssertEqual(result.actions.map(\.kind), expectedActions.map(\.kind))
+        XCTAssertLessThan(
+            elapsedSeconds,
+            3.0,
+            "Checkpointed out-of-order replay should complete quickly (took \(elapsedSeconds)s)"
+        )
     }
 }

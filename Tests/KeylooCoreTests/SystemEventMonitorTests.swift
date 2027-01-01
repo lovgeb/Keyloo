@@ -286,4 +286,147 @@ final class SystemEventMonitorTests: XCTestCase {
 
         XCTAssertTrue(aborted)
     }
+
+    func testEventTapRunLoopExecutesCallbacksWhileMainThreadIsBlocked() {
+        let tapLoop = EventTapRunLoop(name: "test.event-tap.background")
+        XCTAssertTrue(tapLoop.isRunning)
+
+        let mainBlocked = DispatchSemaphore(value: 0)
+        let callbackFinished = DispatchSemaphore(value: 0)
+        var executedOnMainThread = true
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = mainBlocked.wait(timeout: .now() + 2.0)
+            tapLoop.performSync {
+                executedOnMainThread = Thread.isMainThread
+                callbackFinished.signal()
+            }
+        }
+
+        // Signal that the main thread is now blocked and wait for the background run loop to complete.
+        mainBlocked.signal()
+        let result = callbackFinished.wait(timeout: .now() + 1.0)
+        XCTAssertEqual(result, .success, "Background EventTapRunLoop must execute even while the main thread is blocked")
+        XCTAssertFalse(executedOnMainThread, "EventTapRunLoop callback must not execute on the main thread")
+
+        tapLoop.stop()
+        XCTAssertFalse(tapLoop.isRunning)
+    }
+
+    func testPointerGestureTapActivatesOnDemandAndDeliversDragUpAndScroll() throws {
+        let backend = MockEventTapBackend()
+        let monitor = SystemEventMonitor(backend: backend)
+
+        var draggedPoints: [CGPoint] = []
+        var upPoints: [CGPoint] = []
+        var scrollDeltas: [(Double, Double)] = []
+
+        monitor.mouseDragObserver = { _, _, location, _ in
+            draggedPoints.append(location)
+        }
+        monitor.mouseUpObserver = { _, _, location, _ in
+            upPoints.append(location)
+        }
+        monitor.scrollWheelObserver = { dx, dy, _, _, _ in
+            scrollDeltas.append((dx, dy))
+        }
+
+        XCTAssertTrue(monitor.start())
+        XCTAssertFalse(monitor.isPointerGestureTapActive)
+
+        monitor.trackPointerGestures = true
+        XCTAssertTrue(monitor.isPointerGestureTapActive)
+
+        let gestureTap = try XCTUnwrap(
+            backend.createdTaps.first { $0.eventsOfInterest == SystemEventMonitor.pointerGestureEventMask }
+        )
+        XCTAssertEqual(gestureTap.options, .listenOnly)
+
+        let dragEvent = try XCTUnwrap(
+            CGEvent(
+                mouseEventSource: nil,
+                mouseType: .leftMouseDragged,
+                mouseCursorPosition: CGPoint(x: 120, y: 240),
+                mouseButton: .left
+            )
+        )
+        XCTAssertNotNil(gestureTap.deliver(type: .leftMouseDragged, event: dragEvent))
+
+        let upEvent = try XCTUnwrap(
+            CGEvent(
+                mouseEventSource: nil,
+                mouseType: .leftMouseUp,
+                mouseCursorPosition: CGPoint(x: 180, y: 260),
+                mouseButton: .left
+            )
+        )
+        XCTAssertNotNil(gestureTap.deliver(type: .leftMouseUp, event: upEvent))
+
+        let scrollEvent = try XCTUnwrap(
+            CGEvent(
+                scrollWheelEvent2Source: nil,
+                units: .pixel,
+                wheelCount: 2,
+                wheel1: -12,
+                wheel2: 4,
+                wheel3: 0
+            )
+        )
+        XCTAssertNotNil(gestureTap.deliver(type: .scrollWheel, event: scrollEvent))
+
+        XCTAssertEqual(draggedPoints.count, 1)
+        XCTAssertEqual(draggedPoints[0].x, 120, accuracy: 0.5)
+        XCTAssertEqual(upPoints.count, 1)
+        XCTAssertEqual(upPoints[0].x, 180, accuracy: 0.5)
+        XCTAssertEqual(scrollDeltas.count, 1)
+        XCTAssertEqual(scrollDeltas[0].1, -12, accuracy: 0.5)
+
+        monitor.trackPointerGestures = false
+        XCTAssertFalse(monitor.isPointerGestureTapActive)
+        XCTAssertTrue(gestureTap.isInvalidated)
+    }
+
+    func testRepeatedStartToggleAndStopLifecycleCleansUpHandles() {
+        let backend = MockEventTapBackend()
+        let monitor = SystemEventMonitor(backend: backend)
+
+        for _ in 0..<10 {
+            XCTAssertTrue(monitor.start())
+            monitor.trackMouseMoves = true
+            monitor.trackPointerGestures = true
+            XCTAssertTrue(monitor.isTapActive)
+            XCTAssertTrue(monitor.isMouseMoveTapActive)
+            XCTAssertTrue(monitor.isPointerGestureTapActive)
+
+            monitor.trackMouseMoves = false
+            monitor.trackPointerGestures = false
+            XCTAssertFalse(monitor.isMouseMoveTapActive)
+            XCTAssertFalse(monitor.isPointerGestureTapActive)
+
+            monitor.stop()
+            XCTAssertFalse(monitor.isTapActive)
+        }
+
+        XCTAssertTrue(backend.createdTaps.allSatisfy(\.isInvalidated), "All tap handles must be invalidated after stop()")
+    }
+
+    func testMouseWiggleDetectorConcurrentAccess() {
+        let detector = MouseWiggleDetector()
+        let group = DispatchGroup()
+        let queue = DispatchQueue(label: "test.wiggle.concurrent", attributes: .concurrent)
+
+        for i in 0..<200 {
+            group.enter()
+            queue.async {
+                let x: CGFloat = (i % 2 == 0) ? 100 : 180
+                _ = detector.recordMousePoint(CGPoint(x: x, y: 200), timestamp: 100.0 + Double(i) * 0.01)
+                if i % 25 == 0 {
+                    detector.reset()
+                }
+                group.leave()
+            }
+        }
+
+        XCTAssertEqual(group.wait(timeout: .now() + 5.0), .success)
+    }
 }

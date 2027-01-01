@@ -499,4 +499,75 @@ final class HotkeyAndScopeTests: XCTestCase {
             "Expected O(1) indexed dispatch (\(indexedElapsed)s) to beat 500-macro linear scan (\(linearElapsed)s)"
         )
     }
+
+    func testDoubleEscapeConsumesSecondPressOnlyWhenAbortableModeIsActive() {
+        let recognizer = GlobalShortcutRecognizer(activeAppBundleIDProvider: { nil })
+        var abortCount = 0
+        var isAbortable = false
+
+        recognizer.onDoubleEscapeAbort = { abortCount += 1 }
+        recognizer.shouldConsumeDoubleEscapeAbort = { isAbortable }
+
+        // When idle (not abortable), both Escape presses pass through
+        XCTAssertFalse(recognizer.handleKeystroke(Keystroke(key: .escape), now: 1.0))
+        XCTAssertFalse(recognizer.handleKeystroke(Keystroke(key: .escape), now: 1.2))
+        XCTAssertEqual(abortCount, 1)
+
+        // When abortable mode is active, first Escape passes through, second Escape is consumed
+        isAbortable = true
+        XCTAssertFalse(recognizer.handleKeystroke(Keystroke(key: .escape), now: 5.0))
+        XCTAssertEqual(abortCount, 1)
+        XCTAssertTrue(recognizer.handleKeystroke(Keystroke(key: .escape), now: 5.2))
+        XCTAssertEqual(abortCount, 2)
+
+        // Outside the 0.45s window, second Escape resets timer and is not consumed
+        XCTAssertFalse(recognizer.handleKeystroke(Keystroke(key: .escape), now: 10.0))
+        XCTAssertFalse(recognizer.handleKeystroke(Keystroke(key: .escape), now: 10.6))
+        XCTAssertEqual(abortCount, 2)
+    }
+
+    func testConcurrentGlobalShortcutRecognizerUpdatesAndLookups() {
+        let shortcutA = Keystroke(key: .k, modifiers: [.command, .option])
+        let shortcutB = Keystroke(key: .l, modifiers: [.command, .option])
+        let recognizer = GlobalShortcutRecognizer()
+        recognizer.updateCachedFrontmostBundleID("com.apple.Notes")
+
+        let macroA = Macro(name: "A", keyboardShortcut: shortcutA, keyboardShortcutScope: .global)
+        let macroB = Macro(
+            name: "B",
+            keyboardShortcut: shortcutB,
+            keyboardShortcutScope: .app(bundleID: "com.apple.Notes", appName: "Notes")
+        )
+        recognizer.macros = [macroA, macroB]
+
+        let group = DispatchGroup()
+        let writerQueue = DispatchQueue(label: "test.shortcut.writer", attributes: .concurrent)
+        let readerQueue = DispatchQueue(label: "test.shortcut.reader", attributes: .concurrent)
+
+        for iteration in 0..<200 {
+            group.enter()
+            writerQueue.async {
+                if iteration % 2 == 0 {
+                    recognizer.macros = [macroA, macroB]
+                    recognizer.suppressMacroTriggers = false
+                    recognizer.updateCachedFrontmostBundleID("com.apple.Notes")
+                } else {
+                    recognizer.macros = [macroA]
+                    recognizer.suppressMacroTriggers = true
+                    recognizer.updateCachedFrontmostBundleID("com.apple.Safari")
+                }
+                group.leave()
+            }
+
+            group.enter()
+            readerQueue.async {
+                _ = recognizer.handleKeystroke(shortcutA, now: Double(iteration))
+                _ = recognizer.handleKeystroke(shortcutB, now: Double(iteration) + 0.01)
+                _ = recognizer.handleKeystroke(Keystroke(key: .a), now: Double(iteration) + 0.02)
+                group.leave()
+            }
+        }
+
+        XCTAssertEqual(group.wait(timeout: .now() + 5.0), .success)
+    }
 }
