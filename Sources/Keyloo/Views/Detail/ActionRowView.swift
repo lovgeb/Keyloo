@@ -370,6 +370,7 @@ public struct ActionRowView: View, Equatable {
             Button("Split into Keystrokes") {
                 onConvertTypedTextToKeystrokes()
             }
+            .disabled(!action.canConvertTypedTextToKeystrokes)
             Divider()
         }
         if case .systemClick = action.kind {
@@ -379,6 +380,7 @@ public struct ActionRowView: View, Equatable {
             Button("Convert to Coordinates") {
                 onConvertClickToCoordinate()
             }
+            .disabled(!action.canConvertClickToCoordinate)
             Divider()
         }
         Button("Delete Step", role: .destructive) {
@@ -561,20 +563,13 @@ public struct ActionRowView: View, Equatable {
                 labelColor: .secondary,
                 spacing: metrics.compactSpacing
             ) {
-                TextField(
-                    "File > Save As...",
-                    text: Binding(
-                        get: { MacroActionKind.formatMenuPath(path) },
-                        set: { raw in
-                            updateKind(
-                                .menuItemClick(menuPath: MacroActionKind.parseMenuPath(raw)),
-                                coalescingField: "menuItemPath"
-                            )
-                        }
-                    )
-                )
-                .textFieldStyle(.roundedBorder)
-                .font(KeylooTypography.callout)
+                BufferedMenuPathField(
+                    placeholder: "File > Save As...",
+                    path: path,
+                    accessibilityLabel: "Menu path"
+                ) { updatedPath in
+                    updateKind(.menuItemClick(menuPath: updatedPath), coalescingField: "menuItemPath")
+                }
             }
 
         case .menuBarItemSelect(let itemTitle, let path):
@@ -607,23 +602,16 @@ public struct ActionRowView: View, Equatable {
                     labelColor: .secondary,
                     spacing: metrics.compactSpacing
                 ) {
-                    TextField(
-                        "Item > Subitem",
-                        text: Binding(
-                            get: { MacroActionKind.formatMenuPath(path) },
-                            set: { raw in
-                                updateKind(
-                                    .menuBarItemSelect(
-                                        itemTitle: itemTitle,
-                                        menuPath: MacroActionKind.parseMenuPath(raw)
-                                    ),
-                                    coalescingField: "menuBarMenuPath"
-                                )
-                            }
-                        )
+                    BufferedMenuPathField(
+                        placeholder: "Item > Subitem",
+                        path: path,
+                        accessibilityLabel: "Menu bar submenu path"
+                    ) { updatedPath in
+                        updateKind(
+                        .menuBarItemSelect(itemTitle: itemTitle, menuPath: updatedPath),
+                        coalescingField: "menuBarMenuPath"
                     )
-                    .textFieldStyle(.roundedBorder)
-                    .font(KeylooTypography.callout)
+                    }
                 }
             }
 
@@ -856,20 +844,43 @@ public struct ActionRowView: View, Equatable {
             }
 
         case .executeMacro(let targetID):
-            Picker(
-                "Macro",
-                selection: Binding(
-                    get: { targetID },
-                    set: { updateKind(.executeMacro(macroID: $0)) }
-                )
-            ) {
-                ForEach(otherMacros) { m in
-                    Text(m.name).tag(m.id)
+            let targetExists = otherMacros.contains(where: { $0.id == targetID })
+            VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+                Picker(
+                    "Macro",
+                    selection: Binding(
+                        get: { targetID },
+                        set: { updateKind(.executeMacro(macroID: $0)) }
+                    )
+                ) {
+                    if !targetExists {
+                        Text("Missing Macro (\(targetID.uuidString.prefix(8)))").tag(targetID)
+                    }
+                    ForEach(otherMacros) { m in
+                        Text(m.name).tag(m.id)
+                    }
+                }
+                .labelsHidden()
+                .font(KeylooTypography.callout)
+                .frame(maxWidth: metrics.macroPickerMaxWidth)
+
+                if !targetExists {
+                    HStack(alignment: .top, spacing: 4) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(KeylooTypography.smallIcon)
+                            .foregroundColor(Color.keylooStatusWarning)
+                            .accessibilityHidden(true)
+                        Text(
+                            otherMacros.isEmpty
+                                ? "Referenced macro was deleted. Create another macro to select a valid target."
+                                : "Referenced macro was deleted. Choose another macro above."
+                        )
+                        .font(KeylooTypography.footnote)
+                        .foregroundColor(KeylooTheme.warningText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
-            .labelsHidden()
-            .font(KeylooTypography.callout)
-            .frame(maxWidth: metrics.macroPickerMaxWidth)
 
         case .openURL(let urlString, let browserBundleID):
             VStack(alignment: .leading, spacing: metrics.compactSpacing) {
@@ -1051,6 +1062,26 @@ public struct ActionRowView: View, Equatable {
                 originalWindowSize: originalWindowSize
             )
 
+            if elementTarget == nil {
+                if strategy == .element {
+                    HStack(alignment: .top, spacing: 4) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(KeylooTypography.smallIcon)
+                            .foregroundColor(Color.keylooStatusWarning)
+                            .accessibilityHidden(true)
+                        Text("No UI element captured. Use Re-pick or switch to Window or Screen coordinates.")
+                            .font(KeylooTypography.caption)
+                            .foregroundColor(KeylooTheme.warningText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } else {
+                    Text("Use Re-pick to target a UI element.")
+                        .font(KeylooTypography.caption)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
             if strategy == .windowRelative {
                 windowRelativeCoordinatesRow(
                     wp: windowRelative ?? ClickCoordinateDefaults.windowRelative,
@@ -1126,23 +1157,14 @@ public struct ActionRowView: View, Equatable {
         screenPoint: CodablePoint?,
         originalWindowSize: CodableSize?
     ) -> some View {
-        let strategyPicker = Picker(
-            "Strategy",
-            selection: Binding<ClickTargetStrategy>(
-                get: { strategy },
-                set: { newStrategy in
-                    updateKind(action.kind.updatingClickStrategy(newStrategy))
-                }
-            )
-        ) {
-            ForEach(ClickTargetStrategy.allCases, id: \.self) { st in
-                Text(st.displayName).tag(st)
+        let strategyPicker = ClickStrategySelector(
+            selected: strategy,
+            canSelect: { candidate in
+                action.canSelectClickStrategy(candidate)
             }
+        ) { newStrategy in
+            updateKind(action.kind.updatingClickStrategy(newStrategy))
         }
-        .labelsHidden()
-        .pickerStyle(.segmented)
-        .font(KeylooTypography.callout)
-        .frame(maxWidth: metrics.wideControlMaxWidth)
 
         let buttonPicker = Picker(
             "Mouse button",
