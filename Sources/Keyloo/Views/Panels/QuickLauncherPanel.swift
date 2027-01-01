@@ -2,51 +2,35 @@ import AppKit
 import KeylooCore
 import SwiftUI
 
-public final class QuickLauncherPanel: NSPanel {
+public final class QuickLauncherPanel: FloatingHostingPanel {
     private let appState: AppState
-    private let hostingController: NSHostingController<AnyView>
-    private var isContentMounted: Bool = false
 
     public init(appState: AppState) {
         self.appState = appState
-        self.hostingController = NSHostingController(
-            rootView: AnyView(EmptyView().frame(width: 580, height: 380))
-        )
         super.init(
-            contentRect: NSRect(x: 0, y: 0, width: 580, height: 380),
-            styleMask: [.titled, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
+            contentSize: NSSize(width: 580, height: 380),
+            styleMask: [.titled, .fullSizeContentView]
         )
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
         standardWindowButton(.closeButton)?.isHidden = true
         standardWindowButton(.miniaturizeButton)?.isHidden = true
         standardWindowButton(.zoomButton)?.isHidden = true
-
-        level = .floating
-        isOpaque = false
-        backgroundColor = .clear
-        hasShadow = true
-        isMovableByWindowBackground = true
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
-
-        contentViewController = hostingController
     }
 
     public override var canBecomeKey: Bool { true }
     public override var canBecomeMain: Bool { false }
 
     public func positionAndFocus() {
-        if !isContentMounted {
-            hostingController.rootView = AnyView(
+        let appState = self.appState
+        mountContentIfNeeded {
+            AnyView(
                 QuickLauncherView(
                     appState: appState,
                     libraryStore: appState.libraryStore,
                     launcherStore: appState.launcherStore
                 )
             )
-            isContentMounted = true
         }
         if let screen = NSScreen.main {
             let visible = screen.visibleFrame
@@ -58,18 +42,10 @@ public final class QuickLauncherPanel: NSPanel {
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    public func hidePanel() {
-        orderOut(nil)
-        if isContentMounted {
-            hostingController.rootView = AnyView(EmptyView().frame(width: 580, height: 380))
-            isContentMounted = false
-        }
-    }
-
     public override func resignKey() {
         super.resignKey()
         if appState.isQuickLauncherVisible {
-            appState.hideQuickLauncher()
+            appState.hideQuickLauncher(restorePreviousApp: false)
         }
     }
 }
@@ -88,6 +64,9 @@ private struct QuickLauncherView: View {
     @State private var query: String = ""
     @State private var selectedIndex: Int = 0
     @State private var cachedResults: [QuickLauncherResult] = []
+    @State private var inlineStatusMessage: String?
+    @State private var inlineStatusIsError: Bool = false
+    @State private var inlineStatusTask: Task<Void, Never>?
     @FocusState private var focusedField: FocusTarget?
 
     var body: some View {
@@ -113,7 +92,7 @@ private struct QuickLauncherView: View {
                     }
 
                 Button {
-                    appState.hideQuickLauncher()
+                    appState.hideQuickLauncher(restorePreviousApp: true)
                 } label: {
                     Text("ESC")
                         .font(.system(size: 10, weight: .semibold, design: .rounded))
@@ -139,13 +118,34 @@ private struct QuickLauncherView: View {
             Divider()
 
             if cachedResults.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
+                VStack(spacing: 10) {
+                    Image(systemName: libraryStore.macros.isEmpty ? "bolt.slash" : "magnifyingglass")
                         .font(.system(size: 28))
                         .foregroundColor(.secondary.opacity(0.5))
-                    Text("No matching macros")
-                        .font(.system(size: 13))
-                        .foregroundColor(.secondary)
+                        .accessibilityHidden(true)
+
+                    if libraryStore.macros.isEmpty {
+                        Text("No macros yet")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundColor(.secondary)
+                        Button("Create Macro") {
+                            appState.hideQuickLauncher(restorePreviousApp: false)
+                            appState.createMacro()
+                            appState.onShowMainWindow?()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    } else {
+                        Text("No matching macros")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundColor(.secondary)
+                        Button("Clear Search") {
+                            query = ""
+                            focusedField = .search
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -167,6 +167,21 @@ private struct QuickLauncherView: View {
                                 .id(item.id)
                                 .accessibilityElement(children: .combine)
                                 .accessibilityAddTraits(isSelected ? .isSelected : [])
+                                .contextMenu {
+                                    Button("Run") {
+                                        appState.runMacroFromLauncher(item.macro)
+                                    }
+                                    Button("Repeat…") {
+                                        appState.repeatMacroFromLauncher(item.macro)
+                                    }
+                                    Button("Edit in Keyloo") {
+                                        appState.editMacroFromLauncher(item.macro)
+                                    }
+                                    Divider()
+                                    Button("Copy Run URL") {
+                                        copyRunURL(for: item.macro)
+                                    }
+                                }
                             }
                         }
                         .padding(8)
@@ -182,19 +197,35 @@ private struct QuickLauncherView: View {
 
             Divider()
 
-            HStack(spacing: 14) {
-                if let app = launcherStore.activeAppWhenLauncherOpened {
+            HStack(spacing: 10) {
+                if let status = inlineStatusMessage {
+                    HStack(spacing: 5) {
+                        Image(systemName: inlineStatusIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundColor(inlineStatusIsError ? KeylooTheme.warningText : KeylooTheme.successText)
+                            .accessibilityHidden(true)
+                        Text(status)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundColor(inlineStatusIsError ? KeylooTheme.warningText : .primary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                } else if let app = launcherStore.activeAppWhenLauncherOpened {
                     HStack(spacing: 4) {
                         AppIconView(bundleID: app.bundleID, size: 13)
-                        Text("Active: \(app.name)")
+                        Text(activeContextText(app: app, websiteHost: launcherStore.activeWebsiteWhenLauncherOpened))
                             .font(.system(size: 11))
                             .foregroundColor(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                     }
                 }
-                Spacer()
-                Text("↑↓ Navigate   ↩ Run   ⎋ Close")
-                    .font(.system(size: 11))
+                Spacer(minLength: 8)
+                Text("↑↓  ↩ Run  ⇧↩ Repeat  ⌘E Edit  ⌘⇧C URL  ⎋")
+                    .font(.system(size: 10.5))
                     .foregroundColor(.secondary)
+                    .lineLimit(1)
+                    .layoutPriority(1)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
@@ -211,6 +242,10 @@ private struct QuickLauncherView: View {
         )
         .onAppear {
             resetLauncherSession()
+        }
+        .onDisappear {
+            inlineStatusTask?.cancel()
+            inlineStatusTask = nil
         }
         .onChange(of: launcherStore.isQuickLauncherVisible) { isVisible in
             if isVisible {
@@ -237,6 +272,8 @@ private struct QuickLauncherView: View {
         }
         .background(
             KeyHandlingBridge(isActive: launcherStore.isQuickLauncherVisible) { event in
+                let relevantModifiers: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
+                let mods = event.modifierFlags.intersection(relevantModifiers)
                 let blockedModifiers: NSEvent.ModifierFlags = [.command, .control]
                 let hasBlockedModifier = !event.modifierFlags.intersection(blockedModifiers).isEmpty
 
@@ -262,8 +299,26 @@ private struct QuickLauncherView: View {
                     }
                     return true
                 case KeyCode.escape.virtualKeyCode:
-                    appState.hideQuickLauncher()
+                    appState.hideQuickLauncher(restorePreviousApp: true)
                     return true
+                case KeyCode.return.virtualKeyCode, KeyCode.keypadEnter.virtualKeyCode:
+                    if mods == .shift {
+                        repeatSelected()
+                        return true
+                    }
+                    return false
+                case KeyCode.e.virtualKeyCode:
+                    if mods == .command {
+                        editSelected()
+                        return true
+                    }
+                    return false
+                case KeyCode.c.virtualKeyCode:
+                    if mods == [.command, .shift] {
+                        copyRunURLSelected()
+                        return true
+                    }
+                    return false
                 default:
                     return false
                 }
@@ -293,9 +348,9 @@ private struct QuickLauncherView: View {
                     Text(item.macro.name)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundColor(isSelected ? KeylooTheme.onAccentText : .primary)
-                    if item.matchesCurrentContext {
+                    if let badgeTitle = item.contextMatchKind.badgeTitle {
                         StatusBadge(
-                            "CURRENT APP",
+                            badgeTitle,
                             tone: isSelected ? .onAccent : .accent,
                             font: .system(size: 9, weight: .bold),
                             horizontalPadding: 5,
@@ -335,10 +390,21 @@ private struct QuickLauncherView: View {
     }
 
     private func resetLauncherSession() {
+        inlineStatusTask?.cancel()
+        inlineStatusTask = nil
+        inlineStatusMessage = nil
+        inlineStatusIsError = false
         query = ""
         selectedIndex = 0
         focusedField = .search
         refreshResults(query: "")
+    }
+
+    private func activeContextText(app: AppReference, websiteHost: String?) -> String {
+        if let websiteHost = websiteHost, !websiteHost.isEmpty {
+            return "Active: \(app.name) · \(websiteHost)"
+        }
+        return "Active: \(app.name)"
     }
 
     private func announceSelection(at index: Int) {
@@ -374,8 +440,46 @@ private struct QuickLauncherView: View {
     }
 
     private func runSelected() {
-        guard selectedIndex >= 0 && selectedIndex < cachedResults.count else { return }
-        appState.runMacroFromLauncher(cachedResults[selectedIndex].macro)
+        guard let macro = selectedMacro else { return }
+        appState.runMacroFromLauncher(macro)
+    }
+
+    private func repeatSelected() {
+        guard let macro = selectedMacro else { return }
+        appState.repeatMacroFromLauncher(macro)
+    }
+
+    private func editSelected() {
+        guard let macro = selectedMacro else { return }
+        appState.editMacroFromLauncher(macro)
+    }
+
+    private func copyRunURLSelected() {
+        guard let macro = selectedMacro else { return }
+        copyRunURL(for: macro)
+    }
+
+    private func copyRunURL(for macro: Macro) {
+        let outcome = appState.copyRunURLFromLauncher(macro)
+        showInlineStatus(outcome.message, isError: !outcome.success)
+    }
+
+    private func showInlineStatus(_ message: String, isError: Bool) {
+        inlineStatusTask?.cancel()
+        inlineStatusMessage = message
+        inlineStatusIsError = isError
+        inlineStatusTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            if !Task.isCancelled {
+                inlineStatusMessage = nil
+                inlineStatusIsError = false
+            }
+        }
+    }
+
+    private var selectedMacro: Macro? {
+        guard selectedIndex >= 0 && selectedIndex < cachedResults.count else { return nil }
+        return cachedResults[selectedIndex].macro
     }
 }
 

@@ -1,15 +1,86 @@
 import Foundation
 
+public enum QuickLauncherContextMatchKind: Equatable, Sendable {
+    case none
+    case app
+    case website
+
+    public var badgeTitle: String? {
+        switch self {
+        case .none:
+            return nil
+        case .app:
+            return "CURRENT APP"
+        case .website:
+            return "CURRENT SITE"
+        }
+    }
+}
+
+public struct QuickLauncherContext: Equatable, Sendable {
+    public var activeApp: AppReference?
+    public var activeWebsiteHost: String?
+
+    public init(activeApp: AppReference? = nil, activeWebsiteHost: String? = nil) {
+        self.activeApp = activeApp
+        self.activeWebsiteHost = activeWebsiteHost
+    }
+
+    public static let empty = QuickLauncherContext(activeApp: nil, activeWebsiteHost: nil)
+
+    /// Resolves external app and website context when a floating panel opens.
+    /// Clears context to `.empty` whenever `frontmostApp` is `nil` or matches `selfBundleID`.
+    public static func resolve(
+        frontmostApp: AppReference?,
+        selfBundleID: String?,
+        cachedWebsiteHost: String?
+    ) -> QuickLauncherContext {
+        guard let frontmostApp = frontmostApp else {
+            return .empty
+        }
+        if let selfBundleID = selfBundleID,
+           !selfBundleID.isEmpty,
+           frontmostApp.bundleID.caseInsensitiveCompare(selfBundleID) == .orderedSame {
+            return .empty
+        }
+        return QuickLauncherContext(
+            activeApp: frontmostApp,
+            activeWebsiteHost: cachedWebsiteHost
+        )
+    }
+}
+
 public struct QuickLauncherResult: Identifiable, Equatable, Sendable {
     public var id: UUID { macro.id }
     public var macro: Macro
     public var score: Int
-    public var matchesCurrentContext: Bool
+    public var contextMatchKind: QuickLauncherContextMatchKind
+
+    public var matchesCurrentContext: Bool {
+        contextMatchKind != .none
+    }
+
+    public init(macro: Macro, score: Int, contextMatchKind: QuickLauncherContextMatchKind) {
+        self.macro = macro
+        self.score = score
+        self.contextMatchKind = contextMatchKind
+    }
 
     public init(macro: Macro, score: Int, matchesCurrentContext: Bool) {
         self.macro = macro
         self.score = score
-        self.matchesCurrentContext = matchesCurrentContext
+        if matchesCurrentContext {
+            switch macro.keyboardShortcutScope {
+            case .app:
+                self.contextMatchKind = .app
+            case .website:
+                self.contextMatchKind = .website
+            case .global:
+                self.contextMatchKind = .none
+            }
+        } else {
+            self.contextMatchKind = .none
+        }
     }
 }
 
@@ -24,18 +95,30 @@ public enum QuickLauncherMatcher {
         let queryChars: [Character] = trimmed.isEmpty ? [] : Array(trimmed)
 
         let results: [QuickLauncherResult] = macros.compactMap { macro in
-            let contextMatch = !macro.keyboardShortcutScope.isGlobal
+            let contextMatchKind: QuickLauncherContextMatchKind
+            if !macro.keyboardShortcutScope.isGlobal
                 && macro.keyboardShortcutScope.matchesContext(
                     activeAppBundleID: activeAppBundleID,
                     activeWebsiteHost: activeWebsiteHost
-                )
-            let contextBonus = contextMatch ? 40 : 0
+                ) {
+                switch macro.keyboardShortcutScope {
+                case .app:
+                    contextMatchKind = .app
+                case .website:
+                    contextMatchKind = .website
+                case .global:
+                    contextMatchKind = .none
+                }
+            } else {
+                contextMatchKind = .none
+            }
+            let contextBonus = contextMatchKind != .none ? 40 : 0
 
             if trimmed.isEmpty {
                 return QuickLauncherResult(
                     macro: macro,
                     score: contextBonus + (macro.keyboardShortcut != nil ? 10 : 0),
-                    matchesCurrentContext: contextMatch
+                    contextMatchKind: contextMatchKind
                 )
             }
 
@@ -51,7 +134,7 @@ public enum QuickLauncherMatcher {
             return QuickLauncherResult(
                 macro: macro,
                 score: bestTextScore + contextBonus,
-                matchesCurrentContext: contextMatch
+                contextMatchKind: contextMatchKind
             )
         }
 

@@ -3,9 +3,11 @@ import Combine
 import Foundation
 import KeylooCore
 import KeylooEngine
+import ServiceManagement
 import UniformTypeIdentifiers
 
 public struct KeylooPreferences: Codable, Equatable {
+    public var launchAtLogin: Bool = false
     public var showMenuBarIcon: Bool = true
     public var hideMainWindowOnClose: Bool = true
     public var enableMouseWiggleAbort: Bool = true
@@ -25,6 +27,7 @@ public struct KeylooPreferences: Codable, Equatable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
+        case launchAtLogin
         case showMenuBarIcon
         case hideMainWindowOnClose
         case enableMouseWiggleAbort
@@ -42,6 +45,7 @@ public struct KeylooPreferences: Codable, Equatable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.launchAtLogin = try container.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
         self.showMenuBarIcon = try container.decodeIfPresent(Bool.self, forKey: .showMenuBarIcon) ?? true
         self.hideMainWindowOnClose = try container.decodeIfPresent(Bool.self, forKey: .hideMainWindowOnClose) ?? true
         self.enableMouseWiggleAbort = try container.decodeIfPresent(Bool.self, forKey: .enableMouseWiggleAbort) ?? true
@@ -199,9 +203,15 @@ public final class AppState {
     public var onShowPreferences: (() -> Void)?
     public var onShowQuickLauncher: (() -> Void)?
     public var onHideQuickLauncher: (() -> Void)?
+    public var onShowRepeatPanel: ((Macro) -> Void)?
+    public var onHideRepeatPanel: (() -> Void)?
     public var onShowHUD: (() -> Void)?
     public var onHideHUD: (() -> Void)?
+    public var onPresentAlert: ((String, String) -> Void)?
     public var onStatusIconStateChanged: (() -> Void)?
+    public var isMainWindowKey: (() -> Bool)?
+
+    public private(set) var activeAppWhenRepeatOpened: AppReference?
 
     private var recordingTargetMacroID: UUID?
     private var cancellables = Set<AnyCancellable>()
@@ -345,11 +355,7 @@ public final class AppState {
                 self.eventMonitor.trackMouseMoves = isRun && self.preferences.enableMouseWiggleAbort
                 self.shortcutRecognizer.isWaitingForCyborg = isWait
                 self.shortcutRecognizer.isWaitingForCyborgEnter = isWait && self.runner.cyborgContinueOnEnter
-                if isRec || isRun || isWait {
-                    self.onShowHUD?()
-                } else {
-                    self.onHideHUD?()
-                }
+                self.updateHUDVisibility()
                 self.onStatusIconStateChanged?()
 
                 if !prevRec && isRec {
@@ -385,6 +391,10 @@ public final class AppState {
             .dropFirst()
             .sink { [weak self] prefs in
                 guard let self = self else { return }
+                if !prefs.showMenuBarIcon && prefs.hideMainWindowOnClose {
+                    self.preferences.hideMainWindowOnClose = false
+                    return
+                }
                 if prefs.enableURLTriggers && prefs.urlTriggerSecret.isEmpty {
                     self.preferences.urlTriggerSecret = MacroURLParser.generateSecretToken()
                     return
@@ -491,6 +501,7 @@ public final class AppState {
 
     public func persistMacros() {
         syncHotkeys()
+        onStatusIconStateChanged?()
         guard !isPersistenceBlocked else {
             return
         }
@@ -499,6 +510,7 @@ public final class AppState {
 
     public func persistMacrosImmediately() {
         syncHotkeys()
+        onStatusIconStateChanged?()
         guard !isPersistenceBlocked else {
             return
         }
@@ -521,6 +533,7 @@ public final class AppState {
     public func retryLoadMacros() {
         loadMacros()
         syncHotkeys()
+        onStatusIconStateChanged?()
         if !isPersistenceBlocked {
             showToast("Reloaded macro library successfully")
         }
@@ -588,6 +601,77 @@ public final class AppState {
         if let data = try? JSONEncoder().encode(prefs) {
             UserDefaults.standard.set(data, forKey: preferencesKey)
         }
+    }
+
+    // MARK: - Launch at Login (SMAppService)
+
+    private var isRunningFromAppBundle: Bool {
+        Bundle.main.bundleURL.pathExtension.lowercased() == "app"
+    }
+
+    public func refreshLoginItemStatus() {
+        guard isRunningFromAppBundle else {
+            preferencesStore.loginItemState = .unavailable(
+                "Launch at Login requires running the packaged Keyloo.app bundle."
+            )
+            if preferences.launchAtLogin {
+                preferences.launchAtLogin = false
+            }
+            return
+        }
+
+        let state: LoginItemState
+        switch SMAppService.mainApp.status {
+        case .enabled:
+            state = .enabled
+        case .requiresApproval:
+            state = .requiresApproval
+        case .notRegistered:
+            state = .disabled
+        case .notFound:
+            state = .unavailable("Keyloo could not be registered as a login item.")
+        @unknown default:
+            state = .disabled
+        }
+
+        preferencesStore.loginItemState = state
+        let syncedFlag = state.isEnabledOrPending
+        if preferences.launchAtLogin != syncedFlag {
+            preferences.launchAtLogin = syncedFlag
+        }
+    }
+
+    public func setLaunchAtLogin(_ enabled: Bool) {
+        guard isRunningFromAppBundle else {
+            preferencesStore.loginItemState = .unavailable(
+                "Launch at Login requires running the packaged Keyloo.app bundle."
+            )
+            preferences.launchAtLogin = false
+            showToast("Launch at Login requires running the packaged Keyloo.app bundle")
+            return
+        }
+
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+            refreshLoginItemStatus()
+            if enabled && preferencesStore.loginItemState == .requiresApproval {
+                showToast("Approve Keyloo in System Settings → Login Items to enable Launch at Login")
+            }
+        } catch {
+            preferencesStore.loginItemState = .unavailable(error.localizedDescription)
+            if preferences.launchAtLogin != false {
+                preferences.launchAtLogin = false
+            }
+            showToast("Could not update Launch at Login: \(error.localizedDescription)")
+        }
+    }
+
+    public func openLoginItemsSettings() {
+        SMAppService.openSystemSettingsLoginItems()
     }
 
     // MARK: - Macro CRUD
@@ -811,10 +895,46 @@ public final class AppState {
         runMacro(macro)
     }
 
-    public func promptRepeatMacro(_ macro: Macro) {
+    public func promptRepeatMacro(_ macro: Macro, targetApp: AppReference? = nil) {
+        if let targetApp = targetApp {
+            activeAppWhenRepeatOpened = targetApp
+        } else {
+            let frontRef = NSWorkspace.shared.frontmostApplication.map { AXElementInspector.appReference(from: $0) }
+            let resolved = QuickLauncherContext.resolve(
+                frontmostApp: frontRef,
+                selfBundleID: Bundle.main.bundleIdentifier,
+                cachedWebsiteHost: nil
+            )
+            activeAppWhenRepeatOpened = resolved.activeApp
+        }
         repeatTargetMacroID = macro.id
         isRepeatSheetVisible = true
-        onShowMainWindow?()
+        onShowRepeatPanel?(macro)
+    }
+
+    public func hideRepeatPanel(restorePreviousApp: Bool = false) {
+        let previousApp = activeAppWhenRepeatOpened
+        isRepeatSheetVisible = false
+        repeatTargetMacroID = nil
+        activeAppWhenRepeatOpened = nil
+        onHideRepeatPanel?()
+        if restorePreviousApp {
+            reactivateApp(previousApp)
+        }
+    }
+
+    public func runRepeatedMacroFromPanel(_ macro: Macro, count: Int) {
+        let targetCount = max(1, min(count, 500))
+        let previousApp = activeAppWhenRepeatOpened
+        hideRepeatPanel(restorePreviousApp: false)
+        if reactivateApp(previousApp) {
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                self.runMacro(macro, repeatCount: targetCount)
+            }
+        } else {
+            runMacro(macro, repeatCount: targetCount)
+        }
     }
 
     public func promptRepeatLastRecordedMacro() {
@@ -830,7 +950,7 @@ public final class AppState {
 
     public func toggleQuickLauncher() {
         if isQuickLauncherVisible {
-            hideQuickLauncher()
+            hideQuickLauncher(restorePreviousApp: true)
         } else {
             showQuickLauncher()
         }
@@ -838,15 +958,22 @@ public final class AppState {
 
     public func showQuickLauncher() {
         let front = NSWorkspace.shared.frontmostApplication
+        let frontRef = front.map { AXElementInspector.appReference(from: $0) }
+        let cachedHost = front.flatMap { browserHostCache.cachedHost(for: $0.bundleIdentifier) }
+        let context = QuickLauncherContext.resolve(
+            frontmostApp: frontRef,
+            selfBundleID: Bundle.main.bundleIdentifier,
+            cachedWebsiteHost: cachedHost
+        )
+        activeAppWhenLauncherOpened = context.activeApp
+        activeWebsiteWhenLauncherOpened = context.activeWebsiteHost
+
         var refreshBundleID: String?
-        if let front = front, front.bundleIdentifier != Bundle.main.bundleIdentifier {
-            activeAppWhenLauncherOpened = AXElementInspector.appReference(from: front)
-            let bundleID = front.bundleIdentifier
-            activeWebsiteWhenLauncherOpened = browserHostCache.cachedHost(for: bundleID)
-            if ActiveBrowserHostCache.isSupportedBrowser(bundleID: bundleID) {
-                refreshBundleID = bundleID
-            }
+        if let activeBundleID = context.activeApp?.bundleID,
+           ActiveBrowserHostCache.isSupportedBrowser(bundleID: activeBundleID) {
+            refreshBundleID = activeBundleID
         }
+
         isQuickLauncherVisible = true
         onShowQuickLauncher?()
 
@@ -867,17 +994,21 @@ public final class AppState {
         }
     }
 
-    public func hideQuickLauncher() {
+    public func hideQuickLauncher(restorePreviousApp: Bool = false) {
+        let previousApp = activeAppWhenLauncherOpened
         isQuickLauncherVisible = false
+        activeAppWhenLauncherOpened = nil
+        activeWebsiteWhenLauncherOpened = nil
         onHideQuickLauncher?()
+        if restorePreviousApp {
+            reactivateApp(previousApp)
+        }
     }
 
     public func runMacroFromLauncher(_ macro: Macro) {
         let previousApp = activeAppWhenLauncherOpened
-        hideQuickLauncher()
-        if let bundleID = previousApp?.bundleID,
-           let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
-            running.activate(options: [.activateIgnoringOtherApps])
+        hideQuickLauncher(restorePreviousApp: false)
+        if reactivateApp(previousApp) {
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 100_000_000)
                 self.runMacro(macro)
@@ -885,6 +1016,39 @@ public final class AppState {
         } else {
             runMacro(macro)
         }
+    }
+
+    public func repeatMacroFromLauncher(_ macro: Macro) {
+        let previousApp = activeAppWhenLauncherOpened
+        hideQuickLauncher(restorePreviousApp: false)
+        promptRepeatMacro(macro, targetApp: previousApp)
+    }
+
+    public func editMacroFromLauncher(_ macro: Macro) {
+        hideQuickLauncher(restorePreviousApp: false)
+        selectedMacroID = macro.id
+        onShowMainWindow?()
+    }
+
+    @discardableResult
+    public func copyRunURLFromLauncher(_ macro: Macro) -> (success: Bool, message: String) {
+        guard preferences.enableURLTriggers else {
+            let message = "Enable URL triggers in Settings → General first"
+            AccessibilityAnnouncer.shared.announce(message, priority: .medium)
+            return (false, message)
+        }
+        copyRunURL(for: macro)
+        return (true, "Copied run URL for \"\(macro.name)\"")
+    }
+
+    @discardableResult
+    private func reactivateApp(_ appRef: AppReference?) -> Bool {
+        guard let bundleID = appRef?.bundleID,
+              let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+                  .first(where: { !$0.isTerminated }) else {
+            return false
+        }
+        return running.activate(options: [.activateIgnoringOtherApps])
     }
 
     // MARK: - URL Scheme & Import/Export
@@ -1057,16 +1221,33 @@ public final class AppState {
         }
     }
 
-    // MARK: - Alerts & Toasts
+    // MARK: - Alerts, Toasts & HUD
+
+    public func updateHUDVisibility() {
+        let shouldShow = BackgroundModePolicy.shouldShowFloatingHUD(
+            isRecording: recorder.isRecording,
+            isRunning: runner.isRunning,
+            isWaitingForCyborg: runner.isWaitingForCyborg,
+            hasStatusMessage: feedbackStore.statusMessage != nil,
+            isMainWindowKey: isMainWindowKey?() ?? false
+        )
+        if shouldShow {
+            onShowHUD?()
+        } else {
+            onHideHUD?()
+        }
+    }
 
     public func showToast(_ message: String, priority: NSAccessibilityPriorityLevel = .medium) {
         toastTask?.cancel()
         statusMessage = message
+        updateHUDVisibility()
         AccessibilityAnnouncer.shared.announce(message, priority: priority)
         toastTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 2_600_000_000)
             if !Task.isCancelled {
                 self.statusMessage = nil
+                self.updateHUDVisibility()
             }
         }
     }
@@ -1074,5 +1255,7 @@ public final class AppState {
     public func showAlert(title: String, message: String) {
         alertTitle = title
         alertMessage = message
+        AccessibilityAnnouncer.shared.announce("\(title). \(message)", priority: .high)
+        onPresentAlert?(title, message)
     }
 }

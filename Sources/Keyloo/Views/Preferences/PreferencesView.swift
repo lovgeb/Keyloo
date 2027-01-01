@@ -36,13 +36,36 @@ public struct PreferencesView: View {
         }
         .padding(16)
         .frame(width: 560, height: 420)
+        .onAppear {
+            appState.refreshLoginItemStatus()
+        }
     }
 
     private var generalTab: some View {
         Form {
+            Toggle("Launch Keyloo at login", isOn: Binding(
+                get: { preferencesStore.preferences.launchAtLogin },
+                set: { appState.setLaunchAtLogin($0) }
+            ))
+            loginItemStatusNotice
+
             Toggle("Show Keyloo icon in the menu bar", isOn: $preferencesStore.preferences.showMenuBarIcon)
+                .disabled(!BackgroundModePolicy.canDisableMenuBarIcon(
+                    hideMainWindowOnClose: preferencesStore.preferences.hideMainWindowOnClose
+                ))
             Toggle("Keep running in menu bar when editor window is closed", isOn: $preferencesStore.preferences.hideMainWindowOnClose)
                 .disabled(!preferencesStore.preferences.showMenuBarIcon)
+
+            if preferencesStore.preferences.hideMainWindowOnClose {
+                Text("Turn off \"Keep running in menu bar when editor window is closed\" before hiding the menu bar icon.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            } else if !preferencesStore.preferences.showMenuBarIcon {
+                Text("Closing the editor window will quit Keyloo and stop global hotkeys while the menu bar icon is hidden.")
+                    .font(.caption)
+                    .foregroundColor(KeylooTheme.warningText)
+            }
+
             Toggle("Abort running macro when wiggling the mouse rapidly", isOn: $preferencesStore.preferences.enableMouseWiggleAbort)
 
             Divider()
@@ -76,6 +99,45 @@ public struct PreferencesView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    @ViewBuilder
+    private var loginItemStatusNotice: some View {
+        switch preferencesStore.loginItemState {
+        case .requiresApproval:
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 11))
+                    .foregroundColor(KeylooTheme.warningText)
+                    .accessibilityHidden(true)
+                Text("Approval required in System Settings → Login Items.")
+                    .font(.caption)
+                    .foregroundColor(KeylooTheme.warningText)
+                Spacer()
+                Button("Open Login Items") {
+                    appState.openLoginItemsSettings()
+                }
+                .controlSize(.small)
+            }
+        case .unavailable(let reason):
+            HStack(spacing: 8) {
+                Image(systemName: "info.circle.fill")
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+                    .accessibilityHidden(true)
+                Text(reason)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button("Open Login Items") {
+                    appState.openLoginItemsSettings()
+                }
+                .controlSize(.small)
+            }
+        case .disabled, .enabled:
+            EmptyView()
+        }
     }
 
     private var hotkeysTab: some View {

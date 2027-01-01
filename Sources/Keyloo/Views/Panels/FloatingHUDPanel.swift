@@ -2,59 +2,36 @@ import AppKit
 import KeylooEngine
 import SwiftUI
 
-public final class FloatingHUDPanel: NSPanel {
+public final class FloatingHUDPanel: FloatingHostingPanel {
     private let appState: AppState
-    private let hostingController: NSHostingController<AnyView>
-    private var isContentMounted: Bool = false
 
     public init(appState: AppState) {
         self.appState = appState
-        self.hostingController = NSHostingController(
-            rootView: AnyView(EmptyView().frame(width: 340, height: 84))
-        )
         super.init(
-            contentRect: NSRect(x: 0, y: 0, width: 340, height: 84),
-            styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
+            contentSize: NSSize(width: 340, height: 84),
+            styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView]
         )
-        level = .floating
-        isOpaque = false
-        backgroundColor = .clear
-        hasShadow = true
-        isMovableByWindowBackground = true
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         hidesOnDeactivate = false
-
-        contentViewController = hostingController
     }
 
     public func showPanel() {
-        if !isContentMounted {
-            let appState = self.appState
-            hostingController.rootView = AnyView(
+        let appState = self.appState
+        mountContentIfNeeded {
+            AnyView(
                 FloatingHUDView(
                     recorder: appState.recorder,
                     runner: appState.runner,
                     preferencesStore: appState.preferencesStore,
+                    feedbackStore: appState.feedbackStore,
                     onStopRecording: { [weak appState] in
                         appState?.stopRecording()
                     }
                 )
             )
-            isContentMounted = true
         }
-        hostingController.view.layoutSubtreeIfNeeded()
+        layoutHostedViewIfNeeded()
         positionNearTopCenter()
         orderFrontRegardless()
-    }
-
-    public func hidePanel() {
-        orderOut(nil)
-        if isContentMounted {
-            hostingController.rootView = AnyView(EmptyView().frame(width: 340, height: 84))
-            isContentMounted = false
-        }
     }
 
     public func positionNearTopCenter() {
@@ -71,6 +48,7 @@ private struct FloatingHUDView: View {
     @ObservedObject var recorder: MacroRecorder
     @ObservedObject var runner: MacroRunner
     @ObservedObject var preferencesStore: PreferencesStore
+    @ObservedObject var feedbackStore: FeedbackStore
     let onStopRecording: @MainActor () -> Void
 
     var body: some View {
@@ -81,6 +59,8 @@ private struct FloatingHUDView: View {
                 cyborgWaitContent
             } else if runner.isRunning {
                 runningContent
+            } else if let toast = feedbackStore.statusMessage {
+                toastContent(toast)
             }
         }
         .padding(.horizontal, 16)
@@ -94,6 +74,20 @@ private struct FloatingHUDView: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(Color.white.opacity(0.22), lineWidth: 0.8)
         )
+    }
+
+    private func toastContent(_ message: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "info.circle.fill")
+                .font(.system(size: 14))
+                .foregroundColor(KeylooTheme.accentText)
+                .accessibilityHidden(true)
+            Text(message)
+                .font(.system(size: 12, weight: .medium))
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
     }
 
     private var recordingContent: some View {
