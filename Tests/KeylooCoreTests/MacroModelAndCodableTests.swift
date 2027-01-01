@@ -974,6 +974,7 @@ final class MacroModelAndCodableTests: XCTestCase {
         XCTAssertEqual(legacyDecoded.executedActionCount, 2)
         XCTAssertNil(legacyDecoded.failedActionID)
         XCTAssertNil(legacyDecoded.failedStepIndex)
+        XCTAssertNil(legacyDecoded.failedActionSummary)
         XCTAssertNil(legacyDecoded.errorKind)
 
         // 2. Round-trip with failure attribution fields populated
@@ -987,6 +988,7 @@ final class MacroModelAndCodableTests: XCTestCase {
             executedActionCount: 2,
             failedActionID: actionID,
             failedStepIndex: 3,
+            failedActionSummary: "Click \"Save\" button",
             errorKind: .elementNotFound
         )
         let encoder = JSONEncoder()
@@ -996,6 +998,7 @@ final class MacroModelAndCodableTests: XCTestCase {
         XCTAssertEqual(roundTripped, attributedLog)
         XCTAssertEqual(roundTripped.failedActionID, actionID)
         XCTAssertEqual(roundTripped.failedStepIndex, 3)
+        XCTAssertEqual(roundTripped.failedActionSummary, "Click \"Save\" button")
         XCTAssertEqual(roundTripped.errorKind, .elementNotFound)
 
         // 3. Unknown future errorKind string falls back to .unknown
