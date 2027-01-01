@@ -1,3 +1,9 @@
+import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import KeylooCore
 import XCTest
 
@@ -316,5 +322,257 @@ final class MacroModelAndCodableTests: XCTestCase {
                 return
             }
         }
+    }
+
+    func testBundleRoundTripFormattingAndUndoRedoStackTrimming() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("keyloo-roundtrip-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = MacroStorePersistence(fileURL: tempDir.appendingPathComponent("macros.json"))
+        let bundleURL = tempDir.appendingPathComponent("sample.keyloo")
+        let fixedDate = Date(timeIntervalSince1970: 1_700_000_000)
+        let originalBundle = MacroExportBundle(
+            exportedAt: fixedDate,
+            macros: [Macro(name: "Round Trip", actions: [MacroAction(kind: .typedText(text: "hello"))])]
+        )
+
+        try store.exportBundle(originalBundle, to: bundleURL)
+        let rawJSON = try String(contentsOf: bundleURL, encoding: .utf8)
+        // Verify pretty-printed & sorted-keys output from shared encoder
+        XCTAssertTrue(rawJSON.contains("\n"))
+        let exportedAtRange = rawJSON.range(of: "\"exportedAt\"")
+        let macrosRange = rawJSON.range(of: "\"macros\"")
+        let schemaRange = rawJSON.range(of: "\"schemaVersion\"")
+        XCTAssertNotNil(exportedAtRange)
+        XCTAssertNotNil(macrosRange)
+        XCTAssertNotNil(schemaRange)
+        if let e = exportedAtRange, let m = macrosRange, let s = schemaRange {
+            XCTAssertLessThan(e.lowerBound, m.lowerBound)
+            XCTAssertLessThan(m.lowerBound, s.lowerBound)
+        }
+
+        let loadedBundle = try store.loadBundle(from: bundleURL)
+        XCTAssertEqual(loadedBundle, originalBundle)
+
+        // Verify UndoRedoManager trims redoStack at maxHistory as well as undoStack
+        let history = UndoRedoManager<Int>(maxHistory: 2)
+        history.record(previousState: 0, newState: 1)
+        history.record(previousState: 1, newState: 2)
+        XCTAssertEqual(history.undo(currentState: 2), 1)
+        XCTAssertEqual(history.undo(currentState: 1), 0)
+        XCTAssertTrue(history.canRedo)
+        XCTAssertEqual(history.redo(currentState: 0), 1)
+        XCTAssertEqual(history.redo(currentState: 1), 2)
+        XCTAssertFalse(history.canRedo)
+    }
+
+    func testLoadBundleRejectsSymlinksFIFOsAndDirectories() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("keyloo-special-files-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = MacroStorePersistence(fileURL: tempDir.appendingPathComponent("macros.json"))
+
+        // 1. Symlink to a valid regular bundle must be rejected (O_NOFOLLOW)
+        let validURL = tempDir.appendingPathComponent("valid.keyloo")
+        try store.exportBundle(MacroExportBundle(macros: [Macro(name: "Valid")]), to: validURL)
+        let symlinkValidURL = tempDir.appendingPathComponent("link-valid.keyloo")
+        try FileManager.default.createSymbolicLink(at: symlinkValidURL, withDestinationURL: validURL)
+
+        XCTAssertThrowsError(try store.loadBundle(from: symlinkValidURL)) { error in
+            XCTAssertEqual(error as? MacroStoreError, .unsupportedBundleFileType)
+        }
+
+        // 2. Symlink to an oversized file (> 10 MiB) must be rejected without reading
+        let oversizedURL = tempDir.appendingPathComponent("oversized-target.keyloo")
+        try Data(repeating: 0x20, count: MacroLimits.maxBundleFileSizeBytes + 1).write(to: oversizedURL)
+        let symlinkOversizedURL = tempDir.appendingPathComponent("link-oversized.keyloo")
+        try FileManager.default.createSymbolicLink(at: symlinkOversizedURL, withDestinationURL: oversizedURL)
+
+        XCTAssertThrowsError(try store.loadBundle(from: symlinkOversizedURL)) { error in
+            XCTAssertEqual(error as? MacroStoreError, .unsupportedBundleFileType)
+        }
+
+        // 3. FIFO (named pipe) must be rejected without blocking
+        let fifoURL = tempDir.appendingPathComponent("pipe.keyloo")
+        let mkfifoResult = mkfifo(fifoURL.path, 0o600)
+        XCTAssertEqual(mkfifoResult, 0, "Expected mkfifo to succeed")
+
+        XCTAssertThrowsError(try store.loadBundle(from: fifoURL)) { error in
+            XCTAssertEqual(error as? MacroStoreError, .unsupportedBundleFileType)
+        }
+
+        // 4. Directory must be rejected
+        XCTAssertThrowsError(try store.loadBundle(from: tempDir)) { error in
+            XCTAssertEqual(error as? MacroStoreError, .unsupportedBundleFileType)
+        }
+    }
+
+    func testPersistenceEnforcesOwnerOnlyPOSIXPermissions() throws {
+        let rootDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("keyloo-perms-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+
+        let storeDir = rootDir.appendingPathComponent("store", isDirectory: true)
+        let storeURL = storeDir.appendingPathComponent("macros.json")
+        let store = MacroStorePersistence(fileURL: storeURL)
+
+        try store.save([Macro(name: "First")])
+        try store.save([Macro(name: "Second")])
+
+        let dirAttrs = try FileManager.default.attributesOfItem(atPath: storeDir.path)
+        let dirMode = (dirAttrs[.posixPermissions] as? NSNumber)?.intValue
+        XCTAssertEqual(dirMode.map { $0 & 0o777 }, 0o700)
+
+        let fileAttrs = try FileManager.default.attributesOfItem(atPath: storeURL.path)
+        let fileMode = (fileAttrs[.posixPermissions] as? NSNumber)?.intValue
+        XCTAssertEqual(fileMode.map { $0 & 0o777 }, 0o600)
+
+        let backupAttrs = try FileManager.default.attributesOfItem(atPath: store.rollingBackupURL.path)
+        let backupMode = (backupAttrs[.posixPermissions] as? NSNumber)?.intValue
+        XCTAssertEqual(backupMode.map { $0 & 0o777 }, 0o600)
+
+        // Quarantine backup created during loadWithRecovery must also be 0600
+        try Data("{ invalid json".utf8).write(to: storeURL)
+        let recovery = store.loadWithRecovery()
+        let quarantineURL = try XCTUnwrap(recovery.quarantineBackupURL)
+        let quarantineAttrs = try FileManager.default.attributesOfItem(atPath: quarantineURL.path)
+        let quarantineMode = (quarantineAttrs[.posixPermissions] as? NSNumber)?.intValue
+        XCTAssertEqual(quarantineMode.map { $0 & 0o777 }, 0o600)
+    }
+
+    func testImportPropagatesPrivilegedActionsTransitivelyAndHandlesCycles() {
+        // Single-hop and multi-hop chains to AppleScript and Apple Shortcuts
+        let scriptLeaf = Macro(
+            name: "Script Leaf",
+            actions: [MacroAction(kind: .executeAppleScript(script: "return 1"))],
+            keyboardShortcut: nil
+        )
+        let middle = Macro(
+            name: "Middle Caller",
+            actions: [MacroAction(kind: .executeMacro(macroID: scriptLeaf.id))],
+            keyboardShortcut: Keystroke(key: .m, modifiers: [.control, .option, .command])
+        )
+        let topWrapper = Macro(
+            name: "Top Wrapper",
+            actions: [MacroAction(kind: .executeMacro(macroID: middle.id))],
+            keyboardShortcut: Keystroke(key: .t, modifiers: [.control, .option, .command])
+        )
+
+        let shortcutLeaf = Macro(
+            name: "Shortcut Leaf",
+            actions: [MacroAction(kind: .executeAppleShortcut(shortcutName: "Deploy"))],
+            keyboardShortcut: nil
+        )
+        let shortcutWrapper = Macro(
+            name: "Shortcut Wrapper",
+            actions: [MacroAction(kind: .executeMacro(macroID: shortcutLeaf.id))],
+            keyboardShortcut: Keystroke(key: .s, modifiers: [.control, .option, .command])
+        )
+
+        // Safe cyclic graph (A -> B -> A) must terminate and keep safe non-conflicting hotkeys
+        let safeCycleAID = UUID()
+        let safeCycleBID = UUID()
+        let safeCycleA = Macro(
+            id: safeCycleAID,
+            name: "Safe Cycle A",
+            actions: [MacroAction(kind: .executeMacro(macroID: safeCycleBID))],
+            keyboardShortcut: Keystroke(key: .k, modifiers: [.control, .option, .command])
+        )
+        let safeCycleB = Macro(
+            id: safeCycleBID,
+            name: "Safe Cycle B",
+            actions: [MacroAction(kind: .executeMacro(macroID: safeCycleAID))],
+            keyboardShortcut: Keystroke(key: .l, modifiers: [.control, .option, .command])
+        )
+
+        // Privileged cyclic graph (C -> D -> C where D runs AppleScript) must terminate and strip both hotkeys
+        let privCycleCID = UUID()
+        let privCycleDID = UUID()
+        let privCycleC = Macro(
+            id: privCycleCID,
+            name: "Priv Cycle C",
+            actions: [MacroAction(kind: .executeMacro(macroID: privCycleDID))],
+            keyboardShortcut: Keystroke(key: .c, modifiers: [.control, .option, .command])
+        )
+        let privCycleD = Macro(
+            id: privCycleDID,
+            name: "Priv Cycle D",
+            actions: [
+                MacroAction(kind: .executeAppleScript(script: "beep")),
+                MacroAction(kind: .executeMacro(macroID: privCycleCID))
+            ],
+            keyboardShortcut: Keystroke(key: .d, modifiers: [.control, .option, .command])
+        )
+
+        let plan = MacroImporter.prepareImport(
+            bundle: MacroExportBundle(macros: [
+                topWrapper, middle, scriptLeaf,
+                shortcutWrapper, shortcutLeaf,
+                safeCycleA, safeCycleB,
+                privCycleC, privCycleD
+            ]),
+            existingMacros: [],
+            installedBundleIDs: []
+        )
+
+        XCTAssertTrue(plan.hasHighRiskActions)
+        // Transitive callers must have hotkeys stripped
+        XCTAssertNil(plan.importedMacros[0].keyboardShortcut) // Top Wrapper
+        XCTAssertNil(plan.importedMacros[1].keyboardShortcut) // Middle Caller
+        XCTAssertNil(plan.importedMacros[3].keyboardShortcut) // Shortcut Wrapper
+        // Safe cycle keeps its hotkeys
+        XCTAssertNotNil(plan.importedMacros[5].keyboardShortcut) // Safe Cycle A
+        XCTAssertNotNil(plan.importedMacros[6].keyboardShortcut) // Safe Cycle B
+        // Privileged cycle strips both hotkeys
+        XCTAssertNil(plan.importedMacros[7].keyboardShortcut) // Priv Cycle C
+        XCTAssertNil(plan.importedMacros[8].keyboardShortcut) // Priv Cycle D
+
+        let strippedNames = Set(plan.strippedHotkeys.map(\.macroName))
+        XCTAssertTrue(strippedNames.contains("Top Wrapper"))
+        XCTAssertTrue(strippedNames.contains("Middle Caller"))
+        XCTAssertTrue(strippedNames.contains("Shortcut Wrapper"))
+        XCTAssertTrue(strippedNames.contains("Priv Cycle C"))
+        XCTAssertTrue(strippedNames.contains("Priv Cycle D"))
+    }
+
+    func testImportHandlesExternalExecuteMacroTargetsConservatively() {
+        let existingPrivileged = Macro(
+            name: "Local AppleScript",
+            actions: [MacroAction(kind: .executeAppleScript(script: "do shell script \"id\""))]
+        )
+        let unknownExternalID = UUID()
+
+        let callsExistingPrivileged = Macro(
+            name: "External Priv Caller",
+            actions: [MacroAction(kind: .executeMacro(macroID: existingPrivileged.id))],
+            keyboardShortcut: Keystroke(key: .p, modifiers: [.control, .option, .command])
+        )
+        let callsUnknownExternal = Macro(
+            name: "Unknown External Caller",
+            actions: [MacroAction(kind: .executeMacro(macroID: unknownExternalID))],
+            keyboardShortcut: Keystroke(key: .u, modifiers: [.control, .option, .command])
+        )
+
+        let plan = MacroImporter.prepareImport(
+            bundle: MacroExportBundle(macros: [callsExistingPrivileged, callsUnknownExternal]),
+            existingMacros: [existingPrivileged],
+            installedBundleIDs: []
+        )
+
+        // Calling an existing privileged local macro must flag high-risk and strip hotkey
+        XCTAssertTrue(plan.hasHighRiskActions)
+        XCTAssertTrue(plan.securityWarnings.contains { $0.macroName == "External Priv Caller" && $0.kind == .appleScript })
+        XCTAssertNil(plan.importedMacros[0].keyboardShortcut)
+
+        // Calling an unknown external macro UUID must conservatively strip hotkey
+        XCTAssertNil(plan.importedMacros[1].keyboardShortcut)
+
+        let strippedNames = Set(plan.strippedHotkeys.map(\.macroName))
+        XCTAssertTrue(strippedNames.contains("External Priv Caller"))
+        XCTAssertTrue(strippedNames.contains("Unknown External Caller"))
     }
 }

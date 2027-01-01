@@ -251,9 +251,17 @@ public struct MacroImportPlan: Equatable, Sendable {
 }
 
 public enum MacroImporter {
+    private struct PrivilegeFlags {
+        var appleScript = false
+        var appleShortcut = false
+
+        var isPrivileged: Bool { appleScript || appleShortcut }
+    }
+
     /// Remaps all macro & action UUIDs (guaranteeing unique UUIDs even for malformed bundles with duplicate IDs,
     /// while preserving internal `executeMacro` references), clamps unbounded parameters, inspects high-risk actions
-    /// and `.openURL` targets, strips unsafe or conflicting hotkeys, and collects missing app bundle IDs.
+    /// and `.openURL` targets, propagates privileged flags transitively across `.executeMacro` chains, strips unsafe
+    /// or conflicting hotkeys, and collects missing app bundle IDs.
     public static func prepareImport(
         bundle: MacroExportBundle,
         existingMacros: [Macro],
@@ -279,13 +287,41 @@ public enum MacroImporter {
             }
         }
 
+        let importedIDSet = Set(assignedIDs)
+        var existingByID: [UUID: Macro] = [:]
+        var directPrivilegesByID: [UUID: PrivilegeFlags] = [:]
+        var edgesByID: [UUID: [UUID]] = [:]
+
+        for existing in existingMacros {
+            if existingByID[existing.id] == nil {
+                existingByID[existing.id] = existing
+                var flags = PrivilegeFlags()
+                var edges: [UUID] = []
+                for action in existing.actions {
+                    switch action.kind {
+                    case .executeAppleScript:
+                        flags.appleScript = true
+                    case .executeAppleShortcut:
+                        flags.appleShortcut = true
+                    case .executeMacro(let targetID):
+                        edges.append(targetID)
+                    default:
+                        break
+                    }
+                }
+                directPrivilegesByID[existing.id] = flags
+                edgesByID[existing.id] = edges
+            }
+        }
+
         var remapped: [Macro] = []
+        remapped.reserveCapacity(bundle.macros.count)
         var conflicts: [(macroName: String, conflict: HotkeyConflict)] = []
         var missingApps = Set<String>()
         var securityWarnings: [MacroImportSecurityWarning] = []
         var strippedHotkeys: [StrippedImportHotkey] = []
-        var combinedExisting = existingMacros
 
+        // Pass 1: remap IDs, sanitize actions, collect direct warnings and call-graph edges.
         for (index, original) in bundle.macros.enumerated() {
             var copy = original
             copy.id = assignedIDs[index]
@@ -293,7 +329,9 @@ public enum MacroImporter {
             copy.allowURLTrigger = false
             copy.runLogs = []
 
-            var containsPrivilegedAction = false
+            var directFlags = PrivilegeFlags()
+            var calledIDs: [UUID] = []
+
             copy.actions = original.actions.map { action in
                 var actionCopy = action
                 actionCopy.id = UUID()
@@ -304,11 +342,14 @@ public enum MacroImporter {
                 case .executeMacro(let targetID):
                     if let mappedTarget = idMap[targetID] {
                         actionCopy.kind = .executeMacro(macroID: mappedTarget)
+                        calledIDs.append(mappedTarget)
+                    } else {
+                        calledIDs.append(targetID)
                     }
                 case .pasteText(_, .currentClipboard):
                     actionCopy.kind = .pasteText(text: "", strategy: .currentClipboard)
                 case .executeAppleScript(let script):
-                    containsPrivilegedAction = true
+                    directFlags.appleScript = true
                     securityWarnings.append(
                         MacroImportSecurityWarning(
                             macroName: copy.name,
@@ -317,7 +358,7 @@ public enum MacroImporter {
                         )
                     )
                 case .executeAppleShortcut(let shortcutName):
-                    containsPrivilegedAction = true
+                    directFlags.appleShortcut = true
                     securityWarnings.append(
                         MacroImportSecurityWarning(
                             macroName: copy.name,
@@ -369,6 +410,77 @@ public enum MacroImporter {
                 return actionCopy
             }
 
+            directPrivilegesByID[copy.id] = directFlags
+            edgesByID[copy.id] = calledIDs
+            remapped.append(copy)
+        }
+
+        // Pass 2: compute transitive privilege & external-call reachability and validate/strip hotkeys.
+        var combinedExisting = existingMacros
+        for index in remapped.indices {
+            var copy = remapped[index]
+            let directFlags = directPrivilegesByID[copy.id] ?? PrivilegeFlags()
+
+            var visited = Set<UUID>([copy.id])
+            var queue: [UUID] = [copy.id]
+            var queueIndex = 0
+            var reachablePrivileges = directFlags
+            var reachesExternalMacro = false
+            var reachesUnknownExternalMacro = false
+            var externalAppleScriptTargetName: String?
+            var externalAppleShortcutTargetName: String?
+
+            while queueIndex < queue.count {
+                let currentID = queue[queueIndex]
+                queueIndex += 1
+
+                if let flags = directPrivilegesByID[currentID] {
+                    if flags.appleScript {
+                        reachablePrivileges.appleScript = true
+                        if externalAppleScriptTargetName == nil, let existing = existingByID[currentID] {
+                            externalAppleScriptTargetName = existing.name
+                        }
+                    }
+                    if flags.appleShortcut {
+                        reachablePrivileges.appleShortcut = true
+                        if externalAppleShortcutTargetName == nil, let existing = existingByID[currentID] {
+                            externalAppleShortcutTargetName = existing.name
+                        }
+                    }
+                }
+
+                for nextID in edgesByID[currentID] ?? [] {
+                    if !importedIDSet.contains(nextID) {
+                        reachesExternalMacro = true
+                        if existingByID[nextID] == nil {
+                            reachesUnknownExternalMacro = true
+                        }
+                    }
+                    if visited.insert(nextID).inserted {
+                        queue.append(nextID)
+                    }
+                }
+            }
+
+            if let targetName = externalAppleScriptTargetName {
+                securityWarnings.append(
+                    MacroImportSecurityWarning(
+                        macroName: copy.name,
+                        kind: .appleScript,
+                        detail: "Calls existing macro \"\(targetName)\" which runs AppleScript."
+                    )
+                )
+            }
+            if let targetName = externalAppleShortcutTargetName {
+                securityWarnings.append(
+                    MacroImportSecurityWarning(
+                        macroName: copy.name,
+                        kind: .appleShortcut,
+                        detail: "Calls existing macro \"\(targetName)\" which runs Apple Shortcuts."
+                    )
+                )
+            }
+
             if let shortcut = copy.keyboardShortcut {
                 let found = HotkeyValidator.validate(
                     shortcut,
@@ -390,12 +502,27 @@ public enum MacroImporter {
                         )
                     )
                     copy.keyboardShortcut = nil
-                } else if containsPrivilegedAction {
+                } else if reachablePrivileges.isPrivileged {
+                    let reason = directFlags.isPrivileged
+                        ? "Disabled automatically because this macro runs AppleScript or Apple Shortcuts."
+                        : "Disabled automatically because this macro transitively runs AppleScript or Apple Shortcuts."
                     strippedHotkeys.append(
                         StrippedImportHotkey(
                             macroName: copy.name,
                             hotkeyDisplay: shortcut.displayString,
-                            reason: "Disabled automatically because this macro runs AppleScript or Apple Shortcuts."
+                            reason: reason
+                        )
+                    )
+                    copy.keyboardShortcut = nil
+                } else if reachesExternalMacro {
+                    let reason = reachesUnknownExternalMacro
+                        ? "Disabled automatically because this macro references an unknown external macro outside this bundle."
+                        : "Disabled automatically because this macro references an external macro outside this bundle."
+                    strippedHotkeys.append(
+                        StrippedImportHotkey(
+                            macroName: copy.name,
+                            hotkeyDisplay: shortcut.displayString,
+                            reason: reason
                         )
                     )
                     copy.keyboardShortcut = nil
@@ -406,7 +533,7 @@ public enum MacroImporter {
                 missingApps.insert(bundleID)
             }
 
-            remapped.append(copy)
+            remapped[index] = copy
             combinedExisting.append(copy)
         }
 
