@@ -7,13 +7,25 @@ import SwiftUI
 public class FloatingHostingPanel: NSPanel {
     public let defaultSize: NSSize
     private let hostingController: NSHostingController<AnyView>
+    private let makePlaceholderContent: () -> AnyView
     public private(set) var isContentMounted: Bool = false
 
-    public init(contentSize: NSSize, styleMask: NSWindow.StyleMask) {
+    public init(
+        contentSize: NSSize,
+        styleMask: NSWindow.StyleMask,
+        sizingOptions: NSHostingSizingOptions = [],
+        makePlaceholderContent: (() -> AnyView)? = nil
+    ) {
         self.defaultSize = contentSize
-        self.hostingController = NSHostingController(
-            rootView: AnyView(EmptyView().frame(width: contentSize.width, height: contentSize.height))
-        )
+        let placeholderBuilder = makePlaceholderContent ?? {
+            AnyView(EmptyView().frame(width: contentSize.width, height: contentSize.height))
+        }
+        self.makePlaceholderContent = placeholderBuilder
+        let controller = NSHostingController(rootView: placeholderBuilder())
+        if !sizingOptions.isEmpty {
+            controller.sizingOptions = sizingOptions
+        }
+        self.hostingController = controller
         super.init(
             contentRect: NSRect(origin: .zero, size: contentSize),
             styleMask: styleMask,
@@ -42,16 +54,20 @@ public class FloatingHostingPanel: NSPanel {
         isContentMounted = true
     }
 
-    public func layoutHostedViewIfNeeded() {
+    public func layoutHostedViewIfNeeded(resizeToFittingSize: Bool = false) {
         hostingController.view.layoutSubtreeIfNeeded()
+        if resizeToFittingSize {
+            let fittingSize = hostingController.view.fittingSize
+            if fittingSize.width > 0 && fittingSize.height > 0 {
+                setContentSize(fittingSize)
+            }
+        }
     }
 
     public func hidePanel() {
         orderOut(nil)
         if isContentMounted {
-            hostingController.rootView = AnyView(
-                EmptyView().frame(width: defaultSize.width, height: defaultSize.height)
-            )
+            hostingController.rootView = makePlaceholderContent()
             isContentMounted = false
         }
     }

@@ -28,6 +28,7 @@ public final class MacroLibraryStore: ObservableObject {
 @MainActor
 public final class MacroSelectionStore: ObservableObject {
     @Published public var selectedMacroID: UUID?
+    @Published public var focusedActionID: UUID?
     @Published public var isRepeatSheetVisible: Bool = false
     @Published public var repeatTargetMacroID: UUID?
 

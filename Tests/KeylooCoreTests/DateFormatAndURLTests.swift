@@ -22,6 +22,20 @@ final class DateFormatAndURLTests: XCTestCase {
         XCTAssertEqual(DateFormatSpec.timestamp.format(date, timeZone: utc), "2026-12-30 14:05")
     }
 
+    func testDateFormatPartAccessibleTokenNames() {
+        XCTAssertEqual(DateFormatPart.yearFull.accessibleTokenName, "YYYY")
+        XCTAssertEqual(DateFormatPart.monthPadded.accessibleTokenName, "MM")
+        XCTAssertEqual(DateFormatPart.dayPadded.accessibleTokenName, "DD")
+        XCTAssertEqual(DateFormatPart.literal(" ").accessibleTokenName, "space")
+        XCTAssertEqual(DateFormatPart.literal("").accessibleTokenName, "space")
+        XCTAssertEqual(DateFormatPart.literal("  ").accessibleTokenName, "2 spaces")
+        XCTAssertEqual(DateFormatPart.literal(", ").accessibleTokenName, "comma space")
+        XCTAssertEqual(DateFormatPart.literal("-").accessibleTokenName, "hyphen")
+        XCTAssertEqual(DateFormatPart.literal("/").accessibleTokenName, "slash")
+        XCTAssertEqual(DateFormatPart.literal(":").accessibleTokenName, "colon")
+        XCTAssertEqual(DateFormatPart.literal("T").accessibleTokenName, "T")
+    }
+
     func testMacroURLParserValidAndInvalidURLs() {
         let id = UUID()
         let token = MacroURLParser.generateSecretToken()

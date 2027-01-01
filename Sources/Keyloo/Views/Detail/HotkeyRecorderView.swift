@@ -14,6 +14,7 @@ public struct HotkeyRecorderView: View {
     @State private var isCapturing = false
     @State private var eventMonitor: Any?
     @FocusState private var focusedControl: FocusTarget?
+    private var metrics = KeylooScaledMetrics()
 
     public init(keystroke: Binding<Keystroke?>, onRecordingStateChanged: ((Bool) -> Void)? = nil) {
         self._keystroke = keystroke
@@ -35,21 +36,21 @@ public struct HotkeyRecorderView: View {
                             HStack(spacing: 5) {
                                 Circle()
                                     .fill(Color.red)
-                                    .frame(width: 6, height: 6)
+                                    .frame(width: metrics.smallDotSize, height: metrics.smallDotSize)
                                 Text("Type shortcut…")
-                                    .font(.system(size: 12, weight: .medium))
+                                    .font(KeylooTypography.calloutMedium)
                             }
                             Text("Esc to cancel, Delete to clear")
-                                .font(.system(size: 10))
+                                .font(KeylooTypography.caption)
                                 .foregroundColor(.secondary)
                         }
-                        .fixedSize()
+                        .fixedSize(horizontal: false, vertical: true)
                     } else if let keystroke = keystroke {
                         Text(keystroke.displayString)
-                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .font(KeylooTypography.calloutRoundedSemibold)
                     } else {
                         Text("Add hotkey")
-                            .font(.system(size: 12, weight: .medium))
+                            .font(KeylooTypography.calloutMedium)
                             .foregroundColor(.secondary)
                     }
                 }
@@ -72,40 +73,26 @@ public struct HotkeyRecorderView: View {
                             lineWidth: isCapturing ? 1.5 : 0.8
                         )
                 )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 9)
-                        .stroke(Color.accentColor, lineWidth: 2.5)
-                        .padding(-3)
-                        .opacity(focusedControl == .recorder ? 1 : 0)
-                        .allowsHitTesting(false)
-                )
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.accessibleIcon(cornerRadius: 7, isFocused: focusedControl == .recorder))
             .focused($focusedControl, equals: .recorder)
             .accessibilityLabel("Hotkey recorder")
             .accessibilityValue(accessibilityValueText)
             .accessibilityHint(accessibilityHintText)
 
             if keystroke != nil && !isCapturing {
-                Button {
+                AccessibleIconButton(
+                    systemImage: "xmark.circle.fill",
+                    label: "Clear hotkey",
+                    help: "Clear hotkey",
+                    iconFont: KeylooTypography.controlIcon,
+                    iconColor: .secondary,
+                    iconPadding: 2
+                ) {
                     clearHotkey()
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundColor(.secondary)
-                        .padding(2)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.accessibleIcon(cornerRadius: 12, isFocused: focusedControl == .clear))
                 .focused($focusedControl, equals: .clear)
-                .overlay(
-                    Circle()
-                        .stroke(Color.accentColor, lineWidth: 2)
-                        .padding(-2)
-                        .opacity(focusedControl == .clear ? 1 : 0)
-                        .allowsHitTesting(false)
-                )
-                .help("Clear hotkey")
-                .accessibilityLabel("Clear hotkey")
             }
         }
         .onChange(of: focusedControl) { newFocus in

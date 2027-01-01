@@ -1,5 +1,6 @@
+import AppKit
 import KeylooCore
-import KeylooEngine
+@testable import KeylooEngine
 import XCTest
 
 private final class MockExecutor: MacroActionExecutor, @unchecked Sendable {
@@ -216,5 +217,572 @@ final class MacroRunnerTests: XCTestCase {
         XCTAssertFalse(log.succeeded)
         XCTAssertFalse(log.aborted)
         XCTAssertTrue(log.errorMessage?.contains("maximum nested macro depth") == true)
+    }
+
+    // MARK: - LiveMacroActionExecutor Readiness Polling Tests
+
+    private final class VirtualClock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var currentTime: TimeInterval = 0
+        private(set) var sleepCalls: [TimeInterval] = []
+
+        func now() -> TimeInterval {
+            lock.withLock { currentTime }
+        }
+
+        func sleep(_ seconds: TimeInterval) {
+            lock.withLock {
+                sleepCalls.append(seconds)
+                currentTime += max(0, seconds)
+            }
+        }
+    }
+
+    private final class AtomicBox<Value>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var storage: Value
+
+        init(_ initial: Value) {
+            self.storage = initial
+        }
+
+        var value: Value {
+            get { lock.withLock { storage } }
+            set { lock.withLock { storage = newValue } }
+        }
+
+        @discardableResult
+        func modify<R>(_ transform: (inout Value) -> R) -> R {
+            lock.withLock { transform(&storage) }
+        }
+    }
+
+    private func makeTestDependencies(clock: VirtualClock) -> LiveMacroActionExecutor.Dependencies {
+        LiveMacroActionExecutor.Dependencies(
+            isAccessibilityTrusted: { true },
+            now: { clock.now() },
+            sleep: { seconds in
+                clock.sleep(seconds)
+            },
+            targetPID: { _ in 4242 },
+            menuBarTargetPID: { _ in 4242 },
+            frontWindowFrame: { _ in CGRect(x: 100, y: 100, width: 800, height: 600) },
+            resizeFrontWindow: { _, _ in },
+            resolveElementClick: { _, _, _, _, _, _ in .notFound },
+            postMouseClick: { _, _, _, _ in },
+            postKeystroke: { _ in },
+            clickMenuItem: { _, _ in false },
+            clickMenuBarStatusItem: { _, _ in false },
+            clickDockItem: { _ in false },
+            activateOrLaunchApp: { _ in
+                LiveMacroActionExecutor.AppActivationHandle(pid: 4242, isColdLaunch: false)
+            },
+            isAppFrontmost: { _ in true },
+            enableEnhancedAX: { _ in }
+        )
+    }
+
+    func testElementClickPollsUntilElementAppearsWithoutCoordinateFallback() async throws {
+        let clock = VirtualClock()
+        let attempts = AtomicBox(0)
+        let mouseClicks = AtomicBox<[CGPoint]>([])
+
+        var deps = makeTestDependencies(clock: clock)
+        deps.resolveElementClick = { _, _, _, _, _, _ in
+            let current = attempts.modify { count -> Int in
+                count += 1
+                return count
+            }
+            return current >= 3 ? .pressed : .notFound
+        }
+        deps.postMouseClick = { point, _, _, _ in
+            mouseClicks.modify { $0.append(point) }
+        }
+
+        let executor = LiveMacroActionExecutor(
+            readinessConfig: LiveMacroActionExecutor.ReadinessConfig(
+                elementTimeout: 1.0,
+                initialPollInterval: 0.02,
+                maxPollInterval: 0.10,
+                backoffMultiplier: 1.5
+            ),
+            dependencies: deps
+        )
+
+        let action = MacroAction(
+            kind: .systemClick(
+                button: .left,
+                clickCount: 1,
+                modifiers: [],
+                strategy: .element,
+                elementTarget: AXElementTarget(role: "AXButton", title: "Save"),
+                windowRelative: RelativePoint(x: 200, y: 100),
+                screenPoint: CodablePoint(x: 10, y: 10),
+                originalWindowSize: nil
+            )
+        )
+
+        try await executor.execute(action: action, in: Macro(name: "Test"), isAborted: { false })
+        XCTAssertEqual(attempts.value, 3)
+        XCTAssertTrue(mouseClicks.value.isEmpty, "Should press semantic element instead of falling back to coordinates")
+        XCTAssertFalse(clock.sleepCalls.isEmpty)
+    }
+
+    func testElementClickFallsBackToWindowRelativeAfterTimeout() async throws {
+        let clock = VirtualClock()
+        let attempts = AtomicBox(0)
+        let mouseClicks = AtomicBox<[CGPoint]>([])
+
+        var deps = makeTestDependencies(clock: clock)
+        deps.frontWindowFrame = { _ in CGRect(x: 100, y: 200, width: 400, height: 200) }
+        deps.resolveElementClick = { _, _, _, _, _, _ in
+            attempts.modify { $0 += 1 }
+            return .notFound
+        }
+        deps.postMouseClick = { point, _, _, _ in
+            mouseClicks.modify { $0.append(point) }
+        }
+
+        let executor = LiveMacroActionExecutor(
+            readinessConfig: LiveMacroActionExecutor.ReadinessConfig(
+                elementTimeout: 0.25,
+                initialPollInterval: 0.05,
+                maxPollInterval: 0.10,
+                backoffMultiplier: 1.5
+            ),
+            dependencies: deps
+        )
+
+        let action = MacroAction(
+            kind: .systemClick(
+                button: .left,
+                clickCount: 1,
+                modifiers: [],
+                strategy: .element,
+                elementTarget: AXElementTarget(role: "AXButton", title: "Missing"),
+                windowRelative: RelativePoint(x: 200, y: 100),
+                screenPoint: CodablePoint(x: 10, y: 10),
+                originalWindowSize: nil
+            )
+        )
+
+        try await executor.execute(action: action, in: Macro(name: "Fallback"), isAborted: { false })
+        XCTAssertGreaterThan(attempts.value, 1)
+        XCTAssertEqual(mouseClicks.value, [CGPoint(x: 300, y: 300)])
+    }
+
+    func testElementClickAbortsMidReadinessWaitWithoutClickingFallback() async {
+        let clock = VirtualClock()
+        let aborted = AtomicBox(false)
+        let attempts = AtomicBox(0)
+        let mouseClicks = AtomicBox<[CGPoint]>([])
+
+        var deps = makeTestDependencies(clock: clock)
+        deps.resolveElementClick = { _, _, _, _, _, _ in
+            let count = attempts.modify { value -> Int in
+                value += 1
+                return value
+            }
+            if count == 2 {
+                aborted.value = true
+            }
+            return .notFound
+        }
+        deps.postMouseClick = { point, _, _, _ in
+            mouseClicks.modify { $0.append(point) }
+        }
+
+        let executor = LiveMacroActionExecutor(
+            readinessConfig: LiveMacroActionExecutor.ReadinessConfig(
+                elementTimeout: 2.0,
+                initialPollInterval: 0.02,
+                maxPollInterval: 0.05,
+                backoffMultiplier: 1.5
+            ),
+            dependencies: deps
+        )
+
+        let action = MacroAction(
+            kind: .systemClick(
+                button: .left,
+                clickCount: 1,
+                modifiers: [],
+                strategy: .element,
+                elementTarget: AXElementTarget(role: "AXButton", title: "Delayed"),
+                windowRelative: RelativePoint(x: 200, y: 100),
+                screenPoint: CodablePoint(x: 10, y: 10),
+                originalWindowSize: nil
+            )
+        )
+
+        do {
+            try await executor.execute(action: action, in: Macro(name: "Abort"), isAborted: { aborted.value })
+            XCTFail("Expected MacroRunnerError.aborted")
+        } catch let error as MacroRunnerError {
+            XCTAssertEqual(error, .aborted)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        XCTAssertEqual(attempts.value, 2)
+        XCTAssertTrue(mouseClicks.value.isEmpty, "Aborted wait must never click fallback coordinates")
+    }
+
+    func testMenuAndDockClicksRetryUntilReady() async throws {
+        let clock = VirtualClock()
+        let menuAttempts = AtomicBox(0)
+        let statusAttempts = AtomicBox(0)
+        let dockAttempts = AtomicBox(0)
+
+        var deps = makeTestDependencies(clock: clock)
+        deps.clickMenuItem = { _, _ in
+            menuAttempts.modify { $0 += 1; return $0 >= 3 }
+        }
+        deps.clickMenuBarStatusItem = { _, _ in
+            statusAttempts.modify { $0 += 1; return $0 >= 2 }
+        }
+        deps.clickDockItem = { _ in
+            dockAttempts.modify { $0 += 1; return $0 >= 3 }
+        }
+
+        let executor = LiveMacroActionExecutor(
+            readinessConfig: LiveMacroActionExecutor.ReadinessConfig(
+                menuTimeout: 1.0,
+                dockTimeout: 1.0,
+                initialPollInterval: 0.02,
+                maxPollInterval: 0.08,
+                backoffMultiplier: 1.5
+            ),
+            dependencies: deps
+        )
+
+        let macro = Macro(name: "Menus")
+        try await executor.execute(
+            action: MacroAction(kind: .menuItemClick(menuPath: ["File", "Export"])),
+            in: macro,
+            isAborted: { false }
+        )
+        try await executor.execute(
+            action: MacroAction(kind: .menuBarItemSelect(itemTitle: "Wi-Fi", menuPath: [])),
+            in: macro,
+            isAborted: { false }
+        )
+        try await executor.execute(
+            action: MacroAction(kind: .dockItemClick(itemName: "Safari", targetBundleID: nil)),
+            in: macro,
+            isAborted: { false }
+        )
+
+        XCTAssertEqual(menuAttempts.value, 3)
+        XCTAssertEqual(statusAttempts.value, 2)
+        XCTAssertEqual(dockAttempts.value, 3)
+    }
+
+    func testActivateAppPollsFrontmostWindowAndEnablesEnhancedAX() async throws {
+        let clock = VirtualClock()
+        let frontmostChecks = AtomicBox(0)
+        let windowChecks = AtomicBox(0)
+        let enhancedAXCalls = AtomicBox<[String]>([])
+
+        var deps = makeTestDependencies(clock: clock)
+        deps.isAppFrontmost = { _ in
+            frontmostChecks.modify { $0 += 1; return $0 >= 2 }
+        }
+        deps.frontWindowFrame = { _ in
+            let attempt = windowChecks.modify { $0 += 1; return $0 }
+            return attempt >= 2 ? CGRect(x: 0, y: 0, width: 1200, height: 800) : nil
+        }
+        deps.enableEnhancedAX = { app in
+            enhancedAXCalls.modify { $0.append(app.bundleID) }
+        }
+
+        let executor = LiveMacroActionExecutor(
+            readinessConfig: LiveMacroActionExecutor.ReadinessConfig(
+                appActivationTimeout: 1.0,
+                initialPollInterval: 0.02,
+                maxPollInterval: 0.08,
+                backoffMultiplier: 1.5
+            ),
+            dependencies: deps
+        )
+
+        let electronApp = AppReference(bundleID: "com.microsoft.VSCode", name: "Visual Studio Code")
+        try await executor.execute(
+            action: MacroAction(kind: .activateApp(app: electronApp, windowTitle: nil)),
+            in: Macro(name: "Activate"),
+            isAborted: { false }
+        )
+
+        XCTAssertEqual(frontmostChecks.value, 3)
+        XCTAssertEqual(windowChecks.value, 2)
+        XCTAssertEqual(enhancedAXCalls.value, ["com.microsoft.VSCode"])
+    }
+
+    func testActivateAppDegradesGracefullyWithoutAccessibilityPermission() async throws {
+        let clock = VirtualClock()
+        let windowChecks = AtomicBox(0)
+
+        var deps = makeTestDependencies(clock: clock)
+        deps.isAccessibilityTrusted = { false }
+        deps.isAppFrontmost = { _ in true }
+        deps.frontWindowFrame = { _ in
+            windowChecks.modify { $0 += 1 }
+            return nil
+        }
+
+        let executor = LiveMacroActionExecutor(
+            readinessConfig: LiveMacroActionExecutor.ReadinessConfig(
+                appActivationTimeout: 2.0,
+                initialPollInterval: 0.05,
+                maxPollInterval: 0.10,
+                backoffMultiplier: 1.5
+            ),
+            dependencies: deps
+        )
+
+        let app = AppReference(bundleID: "com.apple.TextEdit", name: "TextEdit")
+        try await executor.execute(
+            action: MacroAction(kind: .activateApp(app: app, windowTitle: nil)),
+            in: Macro(name: "Activate No AX"),
+            isAborted: { false }
+        )
+
+        XCTAssertEqual(windowChecks.value, 0, "Should not poll AX window frame when AX permission is missing")
+        XCTAssertTrue(clock.sleepCalls.isEmpty)
+    }
+
+    func testWindowResizeWaitsForFrameConvergenceBeforeWindowRelativeClick() async throws {
+        let clock = VirtualClock()
+        let resizedTo = AtomicBox<CGSize?>(nil)
+        let frameReadCount = AtomicBox(0)
+        let mouseClicks = AtomicBox<[CGPoint]>([])
+
+        var deps = makeTestDependencies(clock: clock)
+        deps.resizeFrontWindow = { _, size in
+            resizedTo.value = size
+        }
+        deps.frontWindowFrame = { _ in
+            let count = frameReadCount.modify { $0 += 1; return $0 }
+            if count < 3 {
+                return CGRect(x: 0, y: 0, width: 500, height: 400)
+            }
+            return CGRect(x: 50, y: 100, width: 1000, height: 800)
+        }
+        deps.postMouseClick = { point, _, _, _ in
+            mouseClicks.modify { $0.append(point) }
+        }
+
+        let executor = LiveMacroActionExecutor(
+            readinessConfig: LiveMacroActionExecutor.ReadinessConfig(
+                windowResizeSettleTimeout: 0.6,
+                windowResizeTolerance: 2.0,
+                initialPollInterval: 0.02,
+                maxPollInterval: 0.08,
+                backoffMultiplier: 1.5
+            ),
+            dependencies: deps
+        )
+
+        let macro = Macro(name: "Resize Click", shouldResizeWindowsBeforeActions: true)
+        let action = MacroAction(
+            kind: .systemClick(
+                button: .left,
+                clickCount: 1,
+                modifiers: [],
+                strategy: .windowRelative,
+                elementTarget: nil,
+                windowRelative: RelativePoint(x: 100, y: 50, baseCorner: .bottomRight),
+                screenPoint: nil,
+                originalWindowSize: CodableSize(width: 1000, height: 800)
+            )
+        )
+
+        try await executor.execute(action: action, in: macro, isAborted: { false })
+        XCTAssertEqual(resizedTo.value, CGSize(width: 1000, height: 800))
+        XCTAssertGreaterThanOrEqual(frameReadCount.value, 4)
+        XCTAssertEqual(mouseClicks.value, [CGPoint(x: 950, y: 850)])
+    }
+
+    // MARK: - LiveMacroActionExecutor Pasteboard Preservation Tests
+
+    func testCustomTextPastePreservesRichClipboardAndTagsTransientDuringPaste() async throws {
+        let clock = VirtualClock()
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+
+        let rtfData = Data("{\\rtf1\\ansi Rich \\b Text\\b0}".utf8)
+        let pngData = Data([0x89, 0x50, 0x4E, 0x47])
+        let originalItem = NSPasteboardItem()
+        originalItem.setData(rtfData, forType: .rtf)
+        originalItem.setData(pngData, forType: .png)
+        pasteboard.clearContents()
+        XCTAssertTrue(pasteboard.writeObjects([originalItem]))
+
+        let sawTransientAtKeystroke = AtomicBox(false)
+        let pastedTextAtKeystroke = AtomicBox<String?>(nil)
+        let postedKeystrokes = AtomicBox<[Keystroke]>([])
+
+        var deps = makeTestDependencies(clock: clock)
+        deps.postKeystroke = { keystroke in
+            postedKeystrokes.modify { $0.append(keystroke) }
+            pastedTextAtKeystroke.value = pasteboard.string(forType: .string)
+            let types = Set(pasteboard.types ?? [])
+            sawTransientAtKeystroke.value =
+                types.contains(PasteboardSnapshot.transientType) &&
+                types.contains(PasteboardSnapshot.autoGeneratedType)
+        }
+
+        let executor = LiveMacroActionExecutor(
+            pasteboard: pasteboard,
+            pastePreDelaySeconds: 0.04,
+            pastePostDelaySeconds: 0.16,
+            dependencies: deps
+        )
+
+        try await executor.execute(
+            action: MacroAction(kind: .pasteText(text: "Injected Snippet", strategy: .customText)),
+            in: Macro(name: "Paste"),
+            isAborted: { false }
+        )
+
+        XCTAssertEqual(postedKeystrokes.value, [Keystroke(key: .v, modifiers: [.command])])
+        XCTAssertEqual(pastedTextAtKeystroke.value, "Injected Snippet")
+        XCTAssertTrue(sawTransientAtKeystroke.value)
+
+        let restoredItem = try XCTUnwrap(pasteboard.pasteboardItems?.first)
+        XCTAssertEqual(restoredItem.data(forType: .rtf), rtfData)
+        XCTAssertEqual(restoredItem.data(forType: .png), pngData)
+    }
+
+    func testCustomTextPasteRestoresEmptyClipboard() async throws {
+        let clock = VirtualClock()
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+
+        pasteboard.clearContents()
+        let deps = makeTestDependencies(clock: clock)
+        let executor = LiveMacroActionExecutor(
+            pasteboard: pasteboard,
+            pastePreDelaySeconds: 0.02,
+            pastePostDelaySeconds: 0.02,
+            dependencies: deps
+        )
+
+        try await executor.execute(
+            action: MacroAction(kind: .pasteText(text: "Temporary", strategy: .customText)),
+            in: Macro(name: "Empty Paste"),
+            isAborted: { false }
+        )
+
+        XCTAssertNil(pasteboard.string(forType: .string))
+        XCTAssertTrue(pasteboard.pasteboardItems?.isEmpty ?? true)
+    }
+
+    func testCustomTextPasteSkipsRestoreWhenClipboardChangesExternally() async throws {
+        let clock = VirtualClock()
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+
+        pasteboard.clearContents()
+        pasteboard.setString("Initial", forType: .string)
+
+        var deps = makeTestDependencies(clock: clock)
+        deps.postKeystroke = { _ in
+            // Simulate an external clipboard update occurring right after Command-V.
+            pasteboard.clearContents()
+            pasteboard.setString("External Copy", forType: .string)
+        }
+
+        let executor = LiveMacroActionExecutor(
+            pasteboard: pasteboard,
+            pastePreDelaySeconds: 0.02,
+            pastePostDelaySeconds: 0.04,
+            dependencies: deps
+        )
+
+        try await executor.execute(
+            action: MacroAction(kind: .pasteText(text: "Macro Text", strategy: .customText)),
+            in: Macro(name: "External Change"),
+            isAborted: { false }
+        )
+
+        XCTAssertEqual(pasteboard.string(forType: .string), "External Copy")
+    }
+
+    func testCurrentClipboardPastePassesThroughWithoutTouchingPasteboard() async throws {
+        let clock = VirtualClock()
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+
+        pasteboard.clearContents()
+        pasteboard.setString("Keep Me Untouched", forType: .string)
+        let initialChangeCount = pasteboard.changeCount
+
+        let postedKeystrokes = AtomicBox<[Keystroke]>([])
+        var deps = makeTestDependencies(clock: clock)
+        deps.postKeystroke = { keystroke in
+            postedKeystrokes.modify { $0.append(keystroke) }
+        }
+
+        let executor = LiveMacroActionExecutor(
+            pasteboard: pasteboard,
+            dependencies: deps
+        )
+
+        try await executor.execute(
+            action: MacroAction(kind: .pasteText(text: "Ignored", strategy: .currentClipboard)),
+            in: Macro(name: "Current Clipboard"),
+            isAborted: { false }
+        )
+
+        XCTAssertEqual(postedKeystrokes.value, [Keystroke(key: .v, modifiers: [.command])])
+        XCTAssertEqual(pasteboard.changeCount, initialChangeCount)
+        XCTAssertEqual(pasteboard.string(forType: .string), "Keep Me Untouched")
+    }
+
+    func testCustomTextPasteRestoresClipboardWhenAbortedMidPaste() async throws {
+        let clock = VirtualClock()
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+
+        let rtfData = Data("{\\rtf1\\ansi Preserved On Abort}".utf8)
+        let item = NSPasteboardItem()
+        item.setData(rtfData, forType: .rtf)
+        pasteboard.clearContents()
+        XCTAssertTrue(pasteboard.writeObjects([item]))
+        let originalItemTypes = pasteboard.pasteboardItems?.first?.types
+        let originalPlainText = pasteboard.string(forType: .string)
+
+        let aborted = AtomicBox(false)
+        var deps = makeTestDependencies(clock: clock)
+        deps.postKeystroke = { _ in
+            aborted.value = true
+        }
+
+        let executor = LiveMacroActionExecutor(
+            pasteboard: pasteboard,
+            pastePreDelaySeconds: 0.02,
+            pastePostDelaySeconds: 0.10,
+            dependencies: deps
+        )
+
+        do {
+            try await executor.execute(
+                action: MacroAction(kind: .pasteText(text: "Aborted Text", strategy: .customText)),
+                in: Macro(name: "Abort Paste"),
+                isAborted: { aborted.value }
+            )
+            XCTFail("Expected MacroRunnerError.aborted")
+        } catch let error as MacroRunnerError {
+            XCTAssertEqual(error, .aborted)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+
+        let restoredItem = try XCTUnwrap(pasteboard.pasteboardItems?.first)
+        XCTAssertEqual(restoredItem.data(forType: .rtf), rtfData)
+        XCTAssertEqual(restoredItem.types, originalItemTypes)
+        XCTAssertEqual(pasteboard.string(forType: .string), originalPlainText)
+        XCTAssertNotEqual(pasteboard.string(forType: .string), "Aborted Text")
     }
 }

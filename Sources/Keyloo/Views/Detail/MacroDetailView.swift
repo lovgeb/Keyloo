@@ -8,15 +8,19 @@ public struct MacroDetailView: View {
     private let appState: AppState
     @ObservedObject private var libraryStore: MacroLibraryStore
     @ObservedObject private var preferencesStore: PreferencesStore
+    @ObservedObject private var searchStore: MacroSearchStore
     public let macroID: UUID
 
     @State private var showScopePicker = false
     @State private var showRunHistory = false
+    @FocusState private var focusedActionID: UUID?
+    private var metrics = KeylooScaledMetrics()
 
     public init(appState: AppState, macroID: UUID) {
         self.appState = appState
         self._libraryStore = ObservedObject(wrappedValue: appState.libraryStore)
         self._preferencesStore = ObservedObject(wrappedValue: appState.preferencesStore)
+        self._searchStore = ObservedObject(wrappedValue: appState.searchStore)
         self.macroID = macroID
     }
 
@@ -57,6 +61,16 @@ public struct MacroDetailView: View {
                     priority: hasSevere ? .high : .medium
                 )
             }
+            .onChange(of: focusedActionID) { newValue in
+                appState.focusedActionID = newValue
+            }
+            .onChange(of: macroID) { _ in
+                focusedActionID = nil
+                appState.focusedActionID = nil
+            }
+            .onDisappear {
+                appState.focusedActionID = nil
+            }
         } else {
             Text("Macro not found")
                 .foregroundColor(.secondary)
@@ -69,7 +83,7 @@ public struct MacroDetailView: View {
             HStack(alignment: .center, spacing: 12) {
                 TextField("Macro Name", text: binding.name)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 22, weight: .bold))
+                    .font(KeylooTypography.macroTitle)
 
                 Spacer()
 
@@ -77,7 +91,7 @@ public struct MacroDetailView: View {
                     appState.runMacro(macro)
                 } label: {
                     Label("Run", systemImage: "play.fill")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(KeylooTypography.calloutSemibold)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(KeylooTheme.accentFill)
@@ -91,7 +105,11 @@ public struct MacroDetailView: View {
                     }
                 }
 
-                Menu {
+                AccessibleIconMenu(
+                    systemImage: "ellipsis.circle",
+                    label: "Macro actions",
+                    iconFont: KeylooTypography.bannerIcon
+                ) {
                     Button("Repeat Macro…") {
                         appState.promptRepeatMacro(macro)
                     }
@@ -109,6 +127,19 @@ public struct MacroDetailView: View {
                         appState.duplicateMacro(macro)
                     }
                     Divider()
+                    Button("Move Up") {
+                        if appState.moveMacro(id: macro.id, offset: -1) {
+                            AccessibilityAnnouncer.shared.announce("Moved \(macro.name) up", priority: .medium)
+                        }
+                    }
+                    .disabled(!appState.canMoveMacro(id: macro.id, offset: -1))
+                    Button("Move Down") {
+                        if appState.moveMacro(id: macro.id, offset: 1) {
+                            AccessibilityAnnouncer.shared.announce("Moved \(macro.name) down", priority: .medium)
+                        }
+                    }
+                    .disabled(!appState.canMoveMacro(id: macro.id, offset: 1))
+                    Divider()
                     Toggle(
                         "Resize Windows Before Coordinate Clicks",
                         isOn: binding.shouldResizeWindowsBeforeActions
@@ -121,18 +152,14 @@ public struct MacroDetailView: View {
                     Button("Delete Macro", role: .destructive) {
                         appState.deleteMacro(macro)
                     }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .font(.system(size: 16))
                 }
-                .menuStyle(.borderlessButton)
-                .frame(width: 28)
+                .frame(minWidth: max(28, metrics.menuButtonMinWidth), minHeight: 24)
             }
 
-            HStack(spacing: 10) {
+            let hotkeyControls = HStack(spacing: 10) {
                 HStack(spacing: 6) {
                     Text("Hotkey")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(KeylooTypography.footnoteMedium)
                         .foregroundColor(.secondary)
                     HotkeyRecorderView(keystroke: binding.keyboardShortcut) { isRec in
                         appState.isRecordingHotkey = isRec
@@ -140,7 +167,7 @@ public struct MacroDetailView: View {
                 }
 
                 Text("in")
-                    .font(.system(size: 11))
+                    .font(KeylooTypography.footnote)
                     .foregroundColor(.secondary)
 
                 Button {
@@ -149,9 +176,9 @@ public struct MacroDetailView: View {
                     HStack(spacing: 5) {
                         scopeIcon(macro.keyboardShortcutScope)
                         Text(macro.keyboardShortcutScope.displayName)
-                            .font(.system(size: 12, weight: .medium))
+                            .font(KeylooTypography.calloutMedium)
                         Image(systemName: "chevron.down")
-                            .font(.system(size: 9, weight: .semibold))
+                            .font(KeylooTypography.caption2Semibold)
                             .foregroundColor(.secondary)
                     }
                     .padding(.horizontal, 9)
@@ -159,27 +186,24 @@ public struct MacroDetailView: View {
                     .background(RoundedRectangle(cornerRadius: 7).fill(Color(NSColor.controlBackgroundColor)))
                     .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color(NSColor.separatorColor), lineWidth: 0.8))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.accessibleIcon(cornerRadius: 7))
                 .popover(isPresented: $showScopePicker, arrowEdge: .bottom) {
                     ScopePickerPopover(scope: binding.keyboardShortcutScope)
                 }
+            }
 
-                Spacer()
-
-                if !macro.runLogs.isEmpty {
-                    Button {
-                        showRunHistory.toggle()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "clock.arrow.circlepath")
-                            Text("History (\(macro.runLogs.count))")
-                        }
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(.secondary)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    hotkeyControls
+                    Spacer()
+                    if !macro.runLogs.isEmpty {
+                        runHistoryButton(logs: macro.runLogs)
                     }
-                    .buttonStyle(.plain)
-                    .popover(isPresented: $showRunHistory, arrowEdge: .bottom) {
-                        runHistoryPopover(logs: macro.runLogs)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    hotkeyControls
+                    if !macro.runLogs.isEmpty {
+                        runHistoryButton(logs: macro.runLogs)
                     }
                 }
             }
@@ -187,13 +211,14 @@ public struct MacroDetailView: View {
             if !conflicts.isEmpty {
                 VStack(alignment: .leading, spacing: 3) {
                     ForEach(Array(conflicts.enumerated()), id: \.offset) { _, conflict in
-                        HStack(spacing: 5) {
+                        HStack(alignment: .top, spacing: 5) {
                             Image(systemName: conflict.isSevere ? "exclamationmark.triangle.fill" : "info.circle.fill")
-                                .font(.system(size: 11))
+                                .font(KeylooTypography.smallIcon)
                                 .foregroundColor(conflict.isSevere ? KeylooTheme.recordText : KeylooTheme.warningText)
                             Text(conflict.message)
-                                .font(.system(size: 11, weight: .medium))
+                                .font(KeylooTypography.footnoteMedium)
                                 .foregroundColor(conflict.isSevere ? KeylooTheme.recordText : KeylooTheme.warningText)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
@@ -209,13 +234,14 @@ public struct MacroDetailView: View {
             if macro.actions.isEmpty {
                 VStack(spacing: 12) {
                     Image(systemName: "list.bullet.rectangle.portrait")
-                        .font(.system(size: 36))
+                        .font(KeylooTypography.emptyStateIcon)
                         .foregroundColor(.secondary.opacity(0.6))
                     Text("No steps yet")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(KeylooTypography.sectionHeader)
                     Text("Click Record to capture your actions automatically, or add a step below.")
-                        .font(.system(size: 12))
+                        .font(KeylooTypography.callout)
                         .foregroundColor(.secondary)
+                        .multilineTextAlignment(.center)
                     HStack(spacing: 10) {
                         Button("Record Steps") {
                             appState.startRecording(into: macro.id)
@@ -253,6 +279,7 @@ public struct MacroDetailView: View {
 
                         ActionRowView(
                             index: index,
+                            totalCount: macro.actions.count,
                             action: action,
                             availableShortcuts: rowShortcuts,
                             otherMacros: rowOtherMacros,
@@ -261,6 +288,16 @@ public struct MacroDetailView: View {
                             },
                             onDelete: {
                                 appState.deleteAction(id: action.id, from: macro.id)
+                            },
+                            onMoveUp: {
+                                if appState.moveAction(id: action.id, in: macro.id, offset: -1) {
+                                    AccessibilityAnnouncer.shared.announce("Moved step \(index + 1) up", priority: .medium)
+                                }
+                            },
+                            onMoveDown: {
+                                if appState.moveAction(id: action.id, in: macro.id, offset: 1) {
+                                    AccessibilityAnnouncer.shared.announce("Moved step \(index + 1) down", priority: .medium)
+                                }
                             },
                             onConvertTypedTextToPaste: {
                                 appState.convertTypedTextToPaste(actionID: action.id, in: macro.id)
@@ -282,6 +319,7 @@ public struct MacroDetailView: View {
                             }
                         )
                         .equatable()
+                        .focused($focusedActionID, equals: action.id)
                         .listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
                         .listRowBackground(Color.clear)
@@ -298,55 +336,69 @@ public struct MacroDetailView: View {
     }
 
     private func footerBar(macro: Macro) -> some View {
-        HStack(spacing: 10) {
+        let controls = HStack(spacing: 10) {
             addStepMenu(macroID: macro.id)
 
             Divider().frame(height: 16)
 
-            Button {
+            AccessibleIconButton(
+                systemImage: "arrow.uturn.backward",
+                label: "Undo",
+                help: "Undo (⌘Z)"
+            ) {
                 appState.undo()
-            } label: {
-                Image(systemName: "arrow.uturn.backward")
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
             .disabled(!appState.canUndo)
-            .help("Undo (⌘Z)")
 
-            Button {
+            AccessibleIconButton(
+                systemImage: "arrow.uturn.forward",
+                label: "Redo",
+                help: "Redo (⇧⌘Z)"
+            ) {
                 appState.redo()
-            } label: {
-                Image(systemName: "arrow.uturn.forward")
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
             .disabled(!appState.canRedo)
-            .help("Redo (⇧⌘Z)")
 
             Button {
                 appState.showQuickLauncher()
             } label: {
                 Label("Launcher", systemImage: "magnifyingglass")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(KeylooTypography.footnoteMedium)
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
             .help("Open Quick Launcher (⌘K)")
 
-            Button {
+            AccessibleIconButton(
+                systemImage: "gearshape",
+                label: "Settings",
+                help: "Settings (⌘,)"
+            ) {
                 appState.onShowPreferences?()
-            } label: {
-                Image(systemName: "gearshape")
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
-            .help("Settings (⌘,)")
+        }
 
-            Spacer()
+        let abortHint = Text("Abort: Esc × 2\(preferencesStore.preferences.enableMouseWiggleAbort ? " or wiggle mouse" : "")")
+            .font(KeylooTypography.footnote)
+            .foregroundColor(.secondary)
 
-            Text("Abort: Esc × 2\(preferencesStore.preferences.enableMouseWiggleAbort ? " or wiggle mouse" : "")")
-                .font(.system(size: 11))
-                .foregroundColor(.secondary)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                controls
+                Spacer()
+                abortHint
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                controls
+                abortHint
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 10)
@@ -428,10 +480,28 @@ public struct MacroDetailView: View {
             }
         } label: {
             Label("Add Step", systemImage: "plus.circle.fill")
-                .font(.system(size: 12, weight: .medium))
+                .font(KeylooTypography.calloutMedium)
         }
         .menuStyle(.borderedButton)
         .fixedSize()
+    }
+
+    private func runHistoryButton(logs: [MacroRunLog]) -> some View {
+        Button {
+            showRunHistory.toggle()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "clock.arrow.circlepath")
+                Text("History (\(logs.count))")
+            }
+            .font(KeylooTypography.footnoteMedium)
+            .foregroundColor(.secondary)
+            .padding(.horizontal, 6)
+        }
+        .buttonStyle(.accessibleIcon(cornerRadius: 6))
+        .popover(isPresented: $showRunHistory, arrowEdge: .bottom) {
+            runHistoryPopover(logs: logs)
+        }
     }
 
     @ViewBuilder
@@ -439,13 +509,13 @@ public struct MacroDetailView: View {
         switch scope {
         case .global:
             Image(systemName: "globe")
-                .font(.system(size: 11))
+                .font(KeylooTypography.smallIcon)
                 .foregroundColor(.accentColor)
         case .app(let bundleID, _):
-            AppIconView(bundleID: bundleID, size: 14)
+            AppIconView(bundleID: bundleID, size: metrics.appIconSmall)
         case .website:
             Image(systemName: "link")
-                .font(.system(size: 11))
+                .font(KeylooTypography.smallIcon)
                 .foregroundColor(.accentColor)
         }
     }
@@ -453,33 +523,40 @@ public struct MacroDetailView: View {
     private func runHistoryPopover(logs: [MacroRunLog]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Recent Runs")
-                .font(.system(size: 13, weight: .semibold))
+                .font(KeylooTypography.popoverTitle)
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(logs) { log in
-                        HStack(spacing: 8) {
+                        HStack(alignment: .top, spacing: 8) {
                             Image(systemName: log.succeeded ? "checkmark.circle.fill" : (log.aborted ? "stop.circle.fill" : "xmark.circle.fill"))
                                 .foregroundColor(log.succeeded ? KeylooTheme.successText : (log.aborted ? KeylooTheme.warningText : KeylooTheme.recordText))
-                                .font(.system(size: 12))
+                                .font(KeylooTypography.controlIcon)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(log.startedAt, style: .time)
-                                    .font(.system(size: 11, weight: .medium))
+                                    .font(KeylooTypography.footnoteMedium)
                                 Text(log.errorMessage ?? "\(log.executedActionCount) steps · \(String(format: "%.2fs", log.durationSeconds))")
-                                    .font(.system(size: 10))
+                                    .font(KeylooTypography.caption)
                                     .foregroundColor(.secondary)
-                                    .lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
-                            Spacer()
+                            Spacer(minLength: 0)
                         }
                         .padding(6)
                         .background(RoundedRectangle(cornerRadius: 6).fill(Color(NSColor.controlBackgroundColor)))
                     }
                 }
             }
-            .frame(maxHeight: 240)
+            .frame(
+                minHeight: KeylooLayoutBounds.runHistoryPopoverListMinHeight,
+                maxHeight: KeylooLayoutBounds.runHistoryPopoverListMaxHeight
+            )
         }
         .padding(12)
-        .frame(width: 280)
+        .frame(
+            minWidth: KeylooLayoutBounds.runHistoryPopoverMinWidth,
+            idealWidth: KeylooLayoutBounds.runHistoryPopoverIdealWidth,
+            maxWidth: KeylooLayoutBounds.runHistoryPopoverMaxWidth
+        )
     }
 }
 
@@ -501,7 +578,7 @@ private struct DetailRecordButton: View {
                 isRecording ? "Stop" : "Record",
                 systemImage: isRecording ? "stop.fill" : "record.circle"
             )
-            .font(.system(size: 12, weight: .medium))
+            .font(KeylooTypography.calloutMedium)
             .foregroundColor(isRecording ? .white : KeylooTheme.recordText)
         }
         .buttonStyle(.bordered)

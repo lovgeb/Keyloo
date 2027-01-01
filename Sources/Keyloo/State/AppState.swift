@@ -84,7 +84,17 @@ public final class AppState {
 
     public var selectedMacroID: UUID? {
         get { selectionStore.selectedMacroID }
-        set { selectionStore.selectedMacroID = newValue }
+        set {
+            if selectionStore.selectedMacroID != newValue {
+                selectionStore.focusedActionID = nil
+            }
+            selectionStore.selectedMacroID = newValue
+        }
+    }
+
+    public var focusedActionID: UUID? {
+        get { selectionStore.focusedActionID }
+        set { selectionStore.focusedActionID = newValue }
     }
 
     public var searchQuery: String {
@@ -722,6 +732,31 @@ public final class AppState {
         }
     }
 
+    public func canMoveMacro(id macroID: UUID, offset: Int) -> Bool {
+        guard offset != 0,
+              searchQuery.isEmpty,
+              let currentIndex = macros.firstIndex(where: { $0.id == macroID }) else {
+            return false
+        }
+        let targetIndex = currentIndex + offset
+        return targetIndex >= 0 && targetIndex < macros.count
+    }
+
+    @discardableResult
+    public func moveMacro(id macroID: UUID, offset: Int) -> Bool {
+        guard offset != 0,
+              let currentIndex = macros.firstIndex(where: { $0.id == macroID }) else {
+            return false
+        }
+        let targetIndex = currentIndex + offset
+        guard targetIndex >= 0 && targetIndex < macros.count else {
+            return false
+        }
+        let destination = offset > 0 ? targetIndex + 1 : targetIndex
+        moveMacros(from: IndexSet(integer: currentIndex), to: destination)
+        return true
+    }
+
     public func updateMacro(_ macro: Macro) {
         mutateMacros { list in
             if let idx = list.firstIndex(where: { $0.id == macro.id }) {
@@ -752,6 +787,9 @@ public final class AppState {
             guard let idx = list.firstIndex(where: { $0.id == macroID }) else { return }
             list[idx].actions.removeAll { $0.id == actionID }
         }
+        if focusedActionID == actionID {
+            focusedActionID = nil
+        }
     }
 
     public func moveActions(in macroID: UUID, from source: IndexSet, to destination: Int) {
@@ -759,6 +797,71 @@ public final class AppState {
             guard let idx = list.firstIndex(where: { $0.id == macroID }) else { return }
             list[idx].actions.move(fromOffsets: source, toOffset: destination)
         }
+    }
+
+    public func canMoveAction(id actionID: UUID, in macroID: UUID, offset: Int) -> Bool {
+        guard offset != 0,
+              let macroIndex = macros.firstIndex(where: { $0.id == macroID }),
+              let currentIndex = macros[macroIndex].actions.firstIndex(where: { $0.id == actionID }) else {
+            return false
+        }
+        let targetIndex = currentIndex + offset
+        return targetIndex >= 0 && targetIndex < macros[macroIndex].actions.count
+    }
+
+    @discardableResult
+    public func moveAction(id actionID: UUID, in macroID: UUID, offset: Int) -> Bool {
+        guard offset != 0,
+              let macroIndex = macros.firstIndex(where: { $0.id == macroID }),
+              let currentIndex = macros[macroIndex].actions.firstIndex(where: { $0.id == actionID }) else {
+            return false
+        }
+        let targetIndex = currentIndex + offset
+        guard targetIndex >= 0 && targetIndex < macros[macroIndex].actions.count else {
+            return false
+        }
+        let destination = offset > 0 ? targetIndex + 1 : targetIndex
+        moveActions(in: macroID, from: IndexSet(integer: currentIndex), to: destination)
+        return true
+    }
+
+    public func canMoveSelectedItem(offset: Int) -> Bool {
+        guard !isRecordingHotkey, let macroID = selectedMacroID else {
+            return false
+        }
+        if let actionID = focusedActionID,
+           let macro = macros.first(where: { $0.id == macroID }),
+           macro.actions.contains(where: { $0.id == actionID }) {
+            return canMoveAction(id: actionID, in: macroID, offset: offset)
+        }
+        return canMoveMacro(id: macroID, offset: offset)
+    }
+
+    @discardableResult
+    public func moveSelectedItem(offset: Int) -> Bool {
+        guard !isRecordingHotkey, let macroID = selectedMacroID else {
+            return false
+        }
+        if let actionID = focusedActionID,
+           let macro = macros.first(where: { $0.id == macroID }),
+           macro.actions.contains(where: { $0.id == actionID }) {
+            let moved = moveAction(id: actionID, in: macroID, offset: offset)
+            if moved {
+                let direction = offset < 0 ? "up" : "down"
+                AccessibilityAnnouncer.shared.announce("Moved step \(direction)", priority: .medium)
+            }
+            return moved
+        }
+        guard searchQuery.isEmpty else {
+            return false
+        }
+        let macroName = macros.first(where: { $0.id == macroID })?.name ?? "Macro"
+        let moved = moveMacro(id: macroID, offset: offset)
+        if moved {
+            let direction = offset < 0 ? "up" : "down"
+            AccessibilityAnnouncer.shared.announce("Moved \(macroName) \(direction)", priority: .medium)
+        }
+        return moved
     }
 
     public func convertTypedTextToPaste(actionID: UUID, in macroID: UUID) {

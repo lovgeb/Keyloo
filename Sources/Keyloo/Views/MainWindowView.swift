@@ -42,18 +42,22 @@ private struct PermissionBannerContainer: View {
 
     var body: some View {
         if !permissions.isAccessibilityTrusted {
-            HStack(spacing: 12) {
+            let bannerMessage = HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "lock.shield.fill")
-                    .font(.system(size: 16))
+                    .font(KeylooTypography.bannerIcon)
                     .foregroundColor(KeylooTheme.accentText)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Accessibility permission is needed for recording & global hotkeys")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(KeylooTypography.calloutSemibold)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text("You can still create, edit, import, export, and run AppleScript/URL macros.")
-                        .font(.system(size: 11))
+                        .font(KeylooTypography.footnote)
                         .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer()
+            }
+
+            let bannerActions = HStack(spacing: 8) {
                 Button("Grant Access") {
                     permissions.requestAccessibilityPrompt()
                 }
@@ -64,6 +68,19 @@ private struct PermissionBannerContainer: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+            }
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    bannerMessage
+                    Spacer()
+                    bannerActions
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    bannerMessage
+                    bannerActions
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
@@ -80,24 +97,29 @@ private struct StoreStatusBannersContainer: View {
 
     var body: some View {
         if libraryStore.isPersistenceBlocked {
-            HStack(spacing: 12) {
+            let skippedText = libraryStore.storeSkippedEntryCount > 0
+                ? " Skipped \(libraryStore.storeSkippedEntryCount) unreadable macro(s)."
+                : ""
+            let backupText = libraryStore.storeCorruptionBackupURL != nil
+                ? " A backup copy was saved."
+                : ""
+
+            let blockedMessage = HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 16))
+                    .font(KeylooTypography.bannerIcon)
                     .foregroundColor(KeylooTheme.warningText)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Macro library could not be loaded cleanly — automatic saving is paused")
-                        .font(.system(size: 12, weight: .semibold))
-                    let skippedText = libraryStore.storeSkippedEntryCount > 0
-                        ? " Skipped \(libraryStore.storeSkippedEntryCount) unreadable macro(s)."
-                        : ""
-                    let backupText = libraryStore.storeCorruptionBackupURL != nil
-                        ? " A backup copy was saved."
-                        : ""
+                        .font(KeylooTypography.calloutSemibold)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text("Your original macros.json file is protected from being overwritten.\(skippedText)\(backupText)")
-                        .font(.system(size: 11))
+                        .font(KeylooTypography.footnote)
                         .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer()
+            }
+
+            let blockedActions = HStack(spacing: 8) {
                 if libraryStore.storeCorruptionBackupURL != nil {
                     Button("Reveal Backup") {
                         appState.revealCorruptedBackupInFinder()
@@ -121,6 +143,19 @@ private struct StoreStatusBannersContainer: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
             }
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    blockedMessage
+                    Spacer()
+                    blockedActions
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    blockedMessage
+                    blockedActions
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
             .background(KeylooTheme.warningSubtleFill)
@@ -128,14 +163,16 @@ private struct StoreStatusBannersContainer: View {
         }
 
         if let saveError = libraryStore.persistenceErrorMessage {
-            HStack(spacing: 12) {
+            let saveErrorMessage = HStack(alignment: .top, spacing: 12) {
                 Image(systemName: "externaldrive.badge.exclamationmark")
-                    .font(.system(size: 16))
+                    .font(KeylooTypography.bannerIcon)
                     .foregroundColor(KeylooTheme.recordText)
                 Text(saveError)
-                    .font(.system(size: 12, weight: .medium))
-                    .lineLimit(2)
-                Spacer()
+                    .font(KeylooTypography.calloutMedium)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            let saveErrorActions = HStack(spacing: 8) {
                 Button("Retry Save") {
                     appState.persistMacrosImmediately()
                 }
@@ -146,6 +183,19 @@ private struct StoreStatusBannersContainer: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+            }
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    saveErrorMessage
+                    Spacer()
+                    saveErrorActions
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    saveErrorMessage
+                    saveErrorActions
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
@@ -168,15 +218,15 @@ private struct DetailContentContainer: View {
         } else {
             VStack(spacing: 16) {
                 Image(systemName: "command.square.fill")
-                    .font(.system(size: 48))
+                    .font(KeylooTypography.emptyStateIcon)
                     .foregroundColor(KeylooTheme.accentFill)
                 Text("Create or record a macro")
-                    .font(.title2.weight(.semibold))
+                    .font(KeylooTypography.emptyStateTitle)
                 Text("Turn repetitive clicks, keystrokes, text snippets, menus, and scripts into instant global shortcuts.")
-                    .font(.body)
+                    .font(KeylooTypography.body)
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
-                    .frame(maxWidth: 380)
+                    .frame(maxWidth: 420)
                 HStack(spacing: 12) {
                     Button {
                         appState.createMacro()
@@ -208,7 +258,7 @@ private struct ToastOverlayView: View {
         Group {
             if let toast = feedbackStore.statusMessage {
                 Text(toast)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(KeylooTypography.calloutMedium)
                     .foregroundColor(.white)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
@@ -284,13 +334,13 @@ private struct ImportConfirmationSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
                 Image(systemName: plan.hasHighRiskActions ? "exclamationmark.shield.fill" : "square.and.arrow.down")
-                    .font(.system(size: 24))
+                    .font(KeylooTypography.cardIcon)
                     .foregroundColor(plan.hasHighRiskActions ? KeylooTheme.warningText : KeylooTheme.accentText)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Review Macro Bundle Import")
-                        .font(.headline)
+                        .font(KeylooTypography.sectionHeader)
                     Text("\(sourceName) — \(plan.importedMacros.count) macro(s)")
-                        .font(.caption)
+                        .font(KeylooTypography.caption)
                         .foregroundColor(.secondary)
                 }
             }
@@ -300,16 +350,17 @@ private struct ImportConfirmationSheet: View {
                     if !plan.securityWarnings.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Actions to Review")
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(KeylooTypography.calloutSemibold)
                                 .foregroundColor(KeylooTheme.warningText)
                             ForEach(plan.securityWarnings) { warning in
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("\(warning.macroName) · \(warningTitle(warning.kind))")
-                                        .font(.system(size: 11, weight: .semibold))
+                                        .font(KeylooTypography.footnoteSemibold)
+                                        .fixedSize(horizontal: false, vertical: true)
                                     Text(warning.detail)
-                                        .font(.system(size: 11, design: .monospaced))
+                                        .font(KeylooTypography.footnoteMonospaced)
                                         .foregroundColor(.secondary)
-                                        .lineLimit(4)
+                                        .fixedSize(horizontal: false, vertical: true)
                                 }
                                 .padding(8)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -321,30 +372,32 @@ private struct ImportConfirmationSheet: View {
                     if !plan.strippedHotkeys.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Disabled Unsafe or Conflicting Hotkeys")
-                                .font(.system(size: 12, weight: .semibold))
+                                .font(KeylooTypography.calloutSemibold)
                             ForEach(plan.strippedHotkeys) { stripped in
                                 Text("• \(stripped.macroName) (\(stripped.hotkeyDisplay)): \(stripped.reason)")
-                                    .font(.system(size: 11))
+                                    .font(KeylooTypography.footnote)
                                     .foregroundColor(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                     }
 
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Macros to Import")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(KeylooTypography.calloutSemibold)
                         ForEach(plan.importedMacros) { macro in
                             HStack {
                                 Text(macro.name)
-                                    .font(.system(size: 12, weight: .medium))
+                                    .font(KeylooTypography.calloutMedium)
+                                    .fixedSize(horizontal: false, vertical: true)
                                 Spacer()
                                 if let shortcut = macro.keyboardShortcut, keepSafeHotkeys {
                                     Text(shortcut.displayString)
-                                        .font(.system(size: 11, design: .monospaced))
+                                        .font(KeylooTypography.footnoteMonospaced)
                                         .foregroundColor(.secondary)
                                 }
                                 Text("\(macro.actions.count) step(s)")
-                                    .font(.system(size: 11))
+                                    .font(KeylooTypography.footnote)
                                     .foregroundColor(.secondary)
                             }
                             .padding(.vertical, 2)
@@ -353,15 +406,19 @@ private struct ImportConfirmationSheet: View {
 
                     if !plan.missingAppBundleIDs.isEmpty {
                         Text("Apps not installed: \(plan.missingAppBundleIDs.joined(separator: ", "))")
-                            .font(.system(size: 11))
+                            .font(KeylooTypography.footnote)
                             .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
-            .frame(maxHeight: 280)
+            .frame(
+                minHeight: KeylooLayoutBounds.importSheetListMinHeight,
+                maxHeight: KeylooLayoutBounds.importSheetListMaxHeight
+            )
 
             Toggle("Keep non-conflicting hotkeys from this bundle", isOn: $keepSafeHotkeys)
-                .font(.system(size: 12))
+                .font(KeylooTypography.callout)
 
             HStack {
                 Spacer()
@@ -377,7 +434,11 @@ private struct ImportConfirmationSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 520)
+        .frame(
+            minWidth: KeylooLayoutBounds.importSheetMinWidth,
+            idealWidth: KeylooLayoutBounds.importSheetIdealWidth,
+            maxWidth: KeylooLayoutBounds.importSheetMaxWidth
+        )
     }
 
     private func warningTitle(_ kind: MacroImportSecurityWarning.Kind) -> String {

@@ -6,6 +6,7 @@ import SwiftUI
 public struct PreferencesView: View {
     private let appState: AppState
     @ObservedObject private var preferencesStore: PreferencesStore
+    private var metrics = KeylooScaledMetrics()
 
     public init(appState: AppState) {
         self.appState = appState
@@ -35,7 +36,14 @@ public struct PreferencesView: View {
                 }
         }
         .padding(16)
-        .frame(width: 560, height: 420)
+        .frame(
+            minWidth: KeylooLayoutBounds.preferencesMinSize.width,
+            idealWidth: KeylooLayoutBounds.preferencesIdealSize.width,
+            maxWidth: .infinity,
+            minHeight: KeylooLayoutBounds.preferencesMinSize.height,
+            idealHeight: KeylooLayoutBounds.preferencesIdealSize.height,
+            maxHeight: .infinity
+        )
         .onAppear {
             appState.refreshLoginItemStatus()
         }
@@ -58,12 +66,14 @@ public struct PreferencesView: View {
 
             if preferencesStore.preferences.hideMainWindowOnClose {
                 Text("Turn off \"Keep running in menu bar when editor window is closed\" before hiding the menu bar icon.")
-                    .font(.caption)
+                    .font(KeylooTypography.caption)
                     .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             } else if !preferencesStore.preferences.showMenuBarIcon {
                 Text("Closing the editor window will quit Keyloo and stop global hotkeys while the menu bar icon is hidden.")
-                    .font(.caption)
+                    .font(KeylooTypography.caption)
                     .foregroundColor(KeylooTheme.warningText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Toggle("Abort running macro when wiggling the mouse rapidly", isOn: $preferencesStore.preferences.enableMouseWiggleAbort)
@@ -74,9 +84,16 @@ public struct PreferencesView: View {
             if preferencesStore.preferences.insertWaitThresholdEnabled {
                 HStack {
                     Text("Pause threshold")
-                    Slider(value: $preferencesStore.preferences.insertWaitThresholdSeconds, in: 0.5...10.0, step: 0.5)
+                    AccessibleLabeledSlider(
+                        label: "Pause threshold",
+                        value: $preferencesStore.preferences.insertWaitThresholdSeconds,
+                        in: 0.5...10.0,
+                        step: 0.5
+                    ) { seconds in
+                        String(format: "%.1f seconds", seconds)
+                    }
                     Text(String(format: "%.1fs", preferencesStore.preferences.insertWaitThresholdSeconds))
-                        .frame(width: 44, alignment: .trailing)
+                        .frame(minWidth: metrics.trailingValueWidth, alignment: .trailing)
                         .monospacedDigit()
                 }
             }
@@ -107,12 +124,13 @@ public struct PreferencesView: View {
         case .requiresApproval:
             HStack(spacing: 8) {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 11))
+                    .font(KeylooTypography.smallIcon)
                     .foregroundColor(KeylooTheme.warningText)
                     .accessibilityHidden(true)
                 Text("Approval required in System Settings → Login Items.")
-                    .font(.caption)
+                    .font(KeylooTypography.caption)
                     .foregroundColor(KeylooTheme.warningText)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button("Open Login Items") {
                     appState.openLoginItemsSettings()
@@ -122,11 +140,11 @@ public struct PreferencesView: View {
         case .unavailable(let reason):
             HStack(spacing: 8) {
                 Image(systemName: "info.circle.fill")
-                    .font(.system(size: 11))
+                    .font(KeylooTypography.smallIcon)
                     .foregroundColor(.secondary)
                     .accessibilityHidden(true)
                 Text(reason)
-                    .font(.caption)
+                    .font(KeylooTypography.caption)
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
@@ -175,11 +193,12 @@ public struct PreferencesView: View {
                     ForEach(Array(cyborgConflicts.enumerated()), id: \.offset) { _, conflict in
                         HStack(spacing: 5) {
                             Image(systemName: conflict.isSevere ? "exclamationmark.triangle.fill" : "info.circle.fill")
-                                .font(.system(size: 11))
+                                .font(KeylooTypography.smallIcon)
                                 .foregroundColor(conflict.isSevere ? .red : .orange)
                             Text(conflict.message)
-                                .font(.system(size: 11, weight: .medium))
+                                .font(KeylooTypography.footnoteMedium)
                                 .foregroundColor(conflict.isSevere ? .red : .orange)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
@@ -204,30 +223,30 @@ private struct PermissionsTabView: View {
     @ObservedObject var permissions: PermissionsManager
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            permissionCard(
-                title: "Accessibility",
-                description: "Required to record keystrokes/clicks, detect global hotkeys, and inspect UI elements.",
-                granted: permissions.isAccessibilityTrusted,
-                primaryTitle: "Prompt",
-                secondaryTitle: "Open Settings",
-                onPrimary: { permissions.requestAccessibilityPrompt() },
-                onSecondary: { permissions.openAccessibilitySettings() }
-            )
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                permissionCard(
+                    title: "Accessibility",
+                    description: "Required to record keystrokes/clicks, detect global hotkeys, and inspect UI elements.",
+                    granted: permissions.isAccessibilityTrusted,
+                    primaryTitle: "Prompt",
+                    secondaryTitle: "Open Settings",
+                    onPrimary: { permissions.requestAccessibilityPrompt() },
+                    onSecondary: { permissions.openAccessibilitySettings() }
+                )
 
-            permissionCard(
-                title: "Automation (AppleEvents)",
-                description: "Needed when running AppleScript steps or matching website scopes in Safari, Chrome, Arc, Brave, or Edge.",
-                granted: nil,
-                primaryTitle: "Open Settings",
-                secondaryTitle: nil,
-                onPrimary: { permissions.openAutomationSettings() },
-                onSecondary: nil
-            )
-
-            Spacer()
+                permissionCard(
+                    title: "Automation (AppleEvents)",
+                    description: "Needed when running AppleScript steps or matching website scopes in Safari, Chrome, Arc, Brave, or Edge.",
+                    granted: nil,
+                    primaryTitle: "Open Settings",
+                    secondaryTitle: nil,
+                    onPrimary: { permissions.openAutomationSettings() },
+                    onSecondary: nil
+                )
+            }
+            .padding(8)
         }
-        .padding(8)
     }
 
     private func permissionCard(
@@ -241,36 +260,62 @@ private struct PermissionsTabView: View {
     ) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: granted == true ? "checkmark.shield.fill" : (granted == false ? "exclamationmark.shield.fill" : "shield"))
-                .font(.system(size: 24))
+                .font(KeylooTypography.cardIcon)
                 .foregroundColor(granted == true ? KeylooTheme.successText : (granted == false ? KeylooTheme.warningText : KeylooTheme.accentText))
 
             VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(title).font(.system(size: 14, weight: .semibold))
-                    if let granted = granted {
-                        StatusBadge(
-                            granted ? "Granted" : "Not Granted",
-                            tone: granted ? .success : .warning
-                        )
+                ViewThatFits(in: .horizontal) {
+                    HStack {
+                        Text(title)
+                            .font(KeylooTypography.sectionHeader)
+                        if let granted = granted {
+                            StatusBadge(
+                                granted ? "Granted" : "Not Granted",
+                                tone: granted ? .success : .warning
+                            )
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(title)
+                            .font(KeylooTypography.sectionHeader)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let granted = granted {
+                            StatusBadge(
+                                granted ? "Granted" : "Not Granted",
+                                tone: granted ? .success : .warning
+                            )
+                        }
                     }
                 }
                 Text(description)
-                    .font(.system(size: 12))
+                    .font(KeylooTypography.callout)
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 8) {
-                    Button(primaryTitle, action: onPrimary)
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                    if let sec = secondaryTitle, let onSec = onSecondary {
-                        Button(sec, action: onSec)
-                            .buttonStyle(.bordered)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        Button(primaryTitle, action: onPrimary)
+                            .buttonStyle(.borderedProminent)
                             .controlSize(.small)
+                        if let sec = secondaryTitle, let onSec = onSecondary {
+                            Button(sec, action: onSec)
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Button(primaryTitle, action: onPrimary)
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                        if let sec = secondaryTitle, let onSec = onSecondary {
+                            Button(sec, action: onSec)
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                        }
                     }
                 }
                 .padding(.top, 4)
             }
-            Spacer()
+            Spacer(minLength: 0)
         }
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 10).fill(Color(NSColor.controlBackgroundColor)))
@@ -284,40 +329,59 @@ private struct BackupTabView: View {
     @ObservedObject var libraryStore: MacroLibraryStore
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Macro Library Backup")
-                    .font(.headline)
-                Text("Your macros are stored locally at:")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                Text(appState.persistence.fileURL.path)
-                    .font(.system(size: 11, design: .monospaced))
-                    .textSelection(.enabled)
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(Color(NSColor.controlBackgroundColor)))
-            }
-
-            HStack(spacing: 12) {
-                Button {
-                    appState.exportMacros(libraryStore.macros, suggestedName: "Keyloo-Macros")
-                } label: {
-                    Label("Export All Macros…", systemImage: "square.and.arrow.up")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Macro Library Backup")
+                        .font(KeylooTypography.sectionHeader)
+                    Text("Your macros are stored locally at:")
+                        .font(KeylooTypography.caption)
+                        .foregroundColor(.secondary)
+                    Text(appState.persistence.fileURL.path)
+                        .font(KeylooTypography.footnoteMonospaced)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 6).fill(Color(NSColor.controlBackgroundColor)))
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(libraryStore.macros.isEmpty)
 
-                Button {
-                    appState.promptImportBundle()
-                } label: {
-                    Label("Import .keyloo Bundle…", systemImage: "square.and.arrow.down")
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        Button {
+                            appState.exportMacros(libraryStore.macros, suggestedName: "Keyloo-Macros")
+                        } label: {
+                            Label("Export All Macros…", systemImage: "square.and.arrow.up")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(libraryStore.macros.isEmpty)
+
+                        Button {
+                            appState.promptImportBundle()
+                        } label: {
+                            Label("Import .keyloo Bundle…", systemImage: "square.and.arrow.down")
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Button {
+                            appState.exportMacros(libraryStore.macros, suggestedName: "Keyloo-Macros")
+                        } label: {
+                            Label("Export All Macros…", systemImage: "square.and.arrow.up")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(libraryStore.macros.isEmpty)
+
+                        Button {
+                            appState.promptImportBundle()
+                        } label: {
+                            Label("Import .keyloo Bundle…", systemImage: "square.and.arrow.down")
+                        }
+                        .buttonStyle(.bordered)
+                    }
                 }
-                .buttonStyle(.bordered)
             }
-
-            Spacer()
+            .padding(12)
         }
-        .padding(12)
     }
 }

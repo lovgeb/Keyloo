@@ -8,8 +8,21 @@ public final class FloatingHUDPanel: FloatingHostingPanel {
     public init(appState: AppState) {
         self.appState = appState
         super.init(
-            contentSize: NSSize(width: 340, height: 84),
-            styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView]
+            contentSize: NSSize(
+                width: KeylooLayoutBounds.hudIdealWidth,
+                height: KeylooLayoutBounds.hudMinHeight
+            ),
+            styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
+            sizingOptions: [.intrinsicContentSize],
+            makePlaceholderContent: {
+                AnyView(
+                    EmptyView().frame(
+                        minWidth: KeylooLayoutBounds.hudMinWidth,
+                        idealWidth: KeylooLayoutBounds.hudIdealWidth,
+                        minHeight: KeylooLayoutBounds.hudMinHeight
+                    )
+                )
+            }
         )
         hidesOnDeactivate = false
     }
@@ -29,7 +42,7 @@ public final class FloatingHUDPanel: FloatingHostingPanel {
                 )
             )
         }
-        layoutHostedViewIfNeeded()
+        layoutHostedViewIfNeeded(resizeToFittingSize: true)
         positionNearTopCenter()
         orderFrontRegardless()
     }
@@ -50,9 +63,10 @@ private struct FloatingHUDView: View {
     @ObservedObject var preferencesStore: PreferencesStore
     @ObservedObject var feedbackStore: FeedbackStore
     let onStopRecording: @MainActor () -> Void
+    private var metrics = KeylooScaledMetrics()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: metrics.controlSpacing) {
             if recorder.isRecording {
                 recordingContent
             } else if runner.isWaitingForCyborg {
@@ -65,7 +79,11 @@ private struct FloatingHUDView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-        .frame(width: 340)
+        .frame(
+            minWidth: KeylooLayoutBounds.hudMinWidth,
+            idealWidth: KeylooLayoutBounds.hudIdealWidth,
+            maxWidth: KeylooLayoutBounds.hudMaxWidth
+        )
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(.ultraThickMaterial)
@@ -79,11 +97,11 @@ private struct FloatingHUDView: View {
     private func toastContent(_ message: String) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "info.circle.fill")
-                .font(.system(size: 14))
+                .font(KeylooTypography.controlIcon)
                 .foregroundColor(KeylooTheme.accentText)
                 .accessibilityHidden(true)
             Text(message)
-                .font(.system(size: 12, weight: .medium))
+                .font(KeylooTypography.calloutMedium)
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
@@ -91,51 +109,86 @@ private struct FloatingHUDView: View {
     }
 
     private var recordingContent: some View {
-        HStack(spacing: 12) {
+        let header = HStack(spacing: metrics.sectionSpacing) {
             Circle()
                 .fill(Color.red)
-                .frame(width: 11, height: 11)
+                .frame(width: metrics.recordingDotSize, height: metrics.recordingDotSize)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Recording Macro")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(KeylooTypography.bodySemibold)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text("\(recorder.liveActionCount) step(s) captured")
-                    .font(.system(size: 11))
+                    .font(KeylooTypography.footnote)
                     .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer()
-            Button("Stop") {
-                onStopRecording()
+        }
+
+        let stopButton = Button("Stop") {
+            onStopRecording()
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(KeylooTheme.recordFill)
+        .controlSize(.small)
+        .accessibilityLabel("Stop recording macro")
+
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: metrics.sectionSpacing) {
+                header
+                Spacer(minLength: metrics.controlSpacing)
+                stopButton
             }
-            .buttonStyle(.borderedProminent)
-            .tint(KeylooTheme.recordFill)
-            .controlSize(.small)
-            .accessibilityLabel("Stop recording macro")
+            VStack(alignment: .leading, spacing: metrics.controlSpacing) {
+                header
+                HStack {
+                    Spacer()
+                    stopButton
+                }
+            }
         }
     }
 
     private var runningContent: some View {
-        HStack(spacing: 12) {
+        let iterText = runner.totalIterations > 1
+            ? " · Run \(runner.currentIteration)/\(runner.totalIterations)"
+            : ""
+
+        let header = HStack(spacing: metrics.sectionSpacing) {
             ProgressView()
                 .controlSize(.small)
             VStack(alignment: .leading, spacing: 2) {
                 Text(runner.runningMacroName)
-                    .font(.system(size: 13, weight: .semibold))
-                    .lineLimit(1)
-                let iterText = runner.totalIterations > 1
-                    ? " · Run \(runner.currentIteration)/\(runner.totalIterations)"
-                    : ""
+                    .font(KeylooTypography.bodySemibold)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text("Step \(runner.currentStepIndex) of \(max(1, runner.totalSteps))\(iterText)")
-                    .font(.system(size: 11))
+                    .font(KeylooTypography.footnote)
                     .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer()
-            Button("Abort") {
-                runner.abort()
+        }
+
+        let abortButton = Button("Abort") {
+            runner.abort()
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .accessibilityLabel("Abort running macro")
+
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: metrics.sectionSpacing) {
+                header
+                Spacer(minLength: metrics.controlSpacing)
+                abortButton
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .accessibilityLabel("Abort running macro")
+            VStack(alignment: .leading, spacing: metrics.controlSpacing) {
+                header
+                HStack {
+                    Spacer()
+                    abortButton
+                }
+            }
         }
     }
 
@@ -145,32 +198,49 @@ private struct FloatingHUDView: View {
             ? "Press Return or \(continueShortcut) to continue"
             : "Press \(continueShortcut) to continue"
 
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+        let actionButtons = HStack(spacing: metrics.controlSpacing) {
+            Button("Abort") {
+                runner.abort()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .accessibilityLabel("Abort running macro")
+            Button("Continue") {
+                runner.resumeCyborgWait()
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .accessibilityLabel("Continue macro (\(continueShortcut))")
+        }
+
+        return VStack(alignment: .leading, spacing: metrics.controlSpacing) {
+            HStack(alignment: .top, spacing: metrics.controlSpacing) {
                 Image(systemName: "hand.raised.fill")
+                    .font(KeylooTypography.controlIcon)
                     .foregroundColor(KeylooTheme.accentText)
                     .accessibilityHidden(true)
                 Text(runner.cyborgPrompt.isEmpty ? "Paused for your input" : runner.cyborgPrompt)
-                    .font(.system(size: 12, weight: .semibold))
-                    .lineLimit(3)
+                    .font(KeylooTypography.calloutSemibold)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            HStack {
-                Text(instructionText)
-                    .font(.system(size: 10))
-                    .foregroundColor(.secondary)
-                Spacer()
-                Button("Abort") {
-                    runner.abort()
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: metrics.controlSpacing) {
+                    Text(instructionText)
+                        .font(KeylooTypography.caption)
+                        .foregroundColor(.secondary)
+                    Spacer(minLength: metrics.controlSpacing)
+                    actionButtons
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .accessibilityLabel("Abort running macro")
-                Button("Continue") {
-                    runner.resumeCyborgWait()
+                VStack(alignment: .leading, spacing: metrics.controlSpacing) {
+                    Text(instructionText)
+                        .font(KeylooTypography.caption)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Spacer()
+                        actionButtons
+                    }
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .accessibilityLabel("Continue macro (\(continueShortcut))")
             }
         }
     }

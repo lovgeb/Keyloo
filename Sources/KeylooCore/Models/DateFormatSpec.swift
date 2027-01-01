@@ -61,6 +61,39 @@ public enum DateFormatPart: Codable, Hashable, Sendable {
         case .literal(let text): return text
         }
     }
+
+    public var accessibleTokenName: String {
+        switch self {
+        case .literal(let text):
+            switch text {
+            case "", " ":
+                return "space"
+            case ", ":
+                return "comma space"
+            case "-":
+                return "hyphen"
+            case "/":
+                return "slash"
+            case ":":
+                return "colon"
+            case ",":
+                return "comma"
+            case ".":
+                return "period"
+            case "_":
+                return "underscore"
+            case "\t":
+                return "tab"
+            default:
+                if text.allSatisfy({ $0 == " " }) {
+                    return "\(text.count) spaces"
+                }
+                return text
+            }
+        default:
+            return displayLabel
+        }
+    }
 }
 
 public struct DateFormatSpec: Codable, Hashable, Sendable {

@@ -11,7 +11,7 @@ on:
         required: true
         type: string
       macos_runner:
-        description: 'Optional macOS runner label override (e.g. macos-15, macos-14)'
+        description: 'Optional macOS runner label override (e.g. macos-15-intel, macos-15, macos-14)'
         required: false
         type: string
 
@@ -21,7 +21,7 @@ permissions:
 jobs:
   build-and-package:
     name: Build and package (macOS)
-    runs-on: ${{ inputs.macos_runner || vars.MACOS_RUNNER || 'macos-15' }}
+    runs-on: ${{ inputs.macos_runner || vars.MACOS_RUNNER || 'macos-15-intel' }}
     timeout-minutes: 30
     outputs:
       tag: ${{ steps.version.outputs.tag }}
@@ -74,8 +74,10 @@ jobs:
         run: make release-archive
       - name: Verify Hardened Runtime and entitlements
         run: |
-          codesign -dvv .build/Keyloo.app 2>&1 | grep -E 'flags=.*runtime'
-          codesign -d --entitlements :- .build/Keyloo.app 2>/dev/null | grep -q 'com.apple.security.automation.apple-events'
+          codesign_info="$(codesign -dvv .build/Keyloo.app 2>&1)"
+          grep -E 'flags=.*runtime' <<< "$codesign_info"
+          entitlements="$(codesign -d --entitlements - .build/Keyloo.app 2>/dev/null)"
+          grep -q 'com.apple.security.automation.apple-events' <<< "$entitlements"
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
         with:

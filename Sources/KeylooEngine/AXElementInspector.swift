@@ -262,9 +262,10 @@ public enum AXElementInspector {
         matching target: AXElementTarget,
         in pid: pid_t,
         maxDepth: Int = 16,
-        maxNodes: Int = 1200
+        maxNodes: Int = 1200,
+        shouldAbort: () -> Bool = { false }
     ) -> AXUIElement? {
-        guard AXIsProcessTrusted() else { return nil }
+        guard AXIsProcessTrusted(), !shouldAbort() else { return nil }
         let axApp = AXUIElementCreateApplication(pid)
         guard let root = copyElement(axApp, kAXFocusedWindowAttribute)
             ?? copyElement(axApp, kAXMainWindowAttribute)
@@ -277,6 +278,7 @@ public enum AXElementInspector {
             in: root,
             maxDepth: maxDepth,
             maxNodes: maxNodes,
+            shouldAbort: shouldAbort,
             provider: systemProvider
         )
     }
@@ -286,8 +288,13 @@ public enum AXElementInspector {
         in root: Provider.Element,
         maxDepth: Int = 16,
         maxNodes: Int = 1200,
+        shouldAbort: () -> Bool = { false },
         provider: Provider
     ) -> Provider.Element? {
+        if shouldAbort() {
+            return nil
+        }
+
         var visited = 0
         var bestElement: Provider.Element?
         var bestScore = 0
@@ -308,8 +315,34 @@ public enum AXElementInspector {
         ]
 
         while let current = stack.popLast(), visited < maxNodes {
+            if shouldAbort() {
+                return nil
+            }
             visited += 1
-            let role = (provider.copyAttribute(current.element, kAXRoleAttribute) as? String) ?? ""
+
+            let role: String
+            let batchedChildren: [Provider.Element]?
+            let usedBatchedChildren: Bool
+
+            if current.depth < maxDepth {
+                if let batched = provider.copyMultipleAttributes(
+                    current.element,
+                    [kAXRoleAttribute, kAXChildrenAttribute]
+                ) {
+                    role = (batched[kAXRoleAttribute] as? String) ?? ""
+                    batchedChildren = batched[kAXChildrenAttribute] as? [Provider.Element]
+                    usedBatchedChildren = true
+                } else {
+                    role = (provider.copyAttribute(current.element, kAXRoleAttribute) as? String) ?? ""
+                    batchedChildren = nil
+                    usedBatchedChildren = false
+                }
+            } else {
+                role = (provider.copyAttribute(current.element, kAXRoleAttribute) as? String) ?? ""
+                batchedChildren = nil
+                usedBatchedChildren = false
+            }
+
             if role == target.role {
                 let candidate = buildTarget(
                     from: current.element,
@@ -335,7 +368,13 @@ public enum AXElementInspector {
             }
 
             guard current.depth < maxDepth else { continue }
-            guard let children = provider.copyElementArray(current.element, kAXChildrenAttribute), !children.isEmpty else { continue }
+            let children: [Provider.Element]?
+            if usedBatchedChildren {
+                children = batchedChildren
+            } else {
+                children = provider.copyElementArray(current.element, kAXChildrenAttribute)
+            }
+            guard let children, !children.isEmpty else { continue }
             var nextAncestors = current.ancestors
             if !role.isEmpty { nextAncestors.append(role) }
             nextParentID += 1

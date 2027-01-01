@@ -8,8 +8,19 @@ public final class RepeatMacroPanel: FloatingHostingPanel {
     public init(appState: AppState) {
         self.appState = appState
         super.init(
-            contentSize: NSSize(width: 360, height: 156),
-            styleMask: [.titled, .fullSizeContentView]
+            contentSize: NSSize(width: KeylooLayoutBounds.repeatSheetIdealWidth, height: 156),
+            styleMask: [.titled, .fullSizeContentView],
+            sizingOptions: [.intrinsicContentSize],
+            makePlaceholderContent: {
+                AnyView(
+                    EmptyView().frame(
+                        minWidth: KeylooLayoutBounds.repeatSheetMinWidth,
+                        idealWidth: KeylooLayoutBounds.repeatSheetIdealWidth,
+                        maxWidth: KeylooLayoutBounds.repeatSheetMaxWidth,
+                        minHeight: 156
+                    )
+                )
+            }
         )
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
@@ -33,7 +44,7 @@ public final class RepeatMacroPanel: FloatingHostingPanel {
                 )
             )
         }
-        layoutHostedViewIfNeeded()
+        layoutHostedViewIfNeeded(resizeToFittingSize: true)
         if let screen = NSScreen.main {
             let visible = screen.visibleFrame
             let x = visible.midX - frame.width / 2
@@ -60,20 +71,20 @@ private struct RepeatMacroPanelView: View {
 
     @State private var count: Int = 3
     @FocusState private var isCountFocused: Bool
+    private var metrics = KeylooScaledMetrics()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Repeat \"\(macro.name)\"")
-                    .font(.headline)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                    .font(KeylooTypography.popoverTitle)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 if let targetApp = targetApp {
                     HStack(spacing: 5) {
-                        AppIconView(bundleID: targetApp.bundleID, size: 13)
+                        AppIconView(bundleID: targetApp.bundleID, size: metrics.appIconSmall)
                         Text("Target: \(targetApp.name)")
-                            .font(.system(size: 11))
+                            .font(KeylooTypography.footnote)
                             .foregroundColor(.secondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -81,19 +92,59 @@ private struct RepeatMacroPanelView: View {
                 }
             }
 
-            HStack(spacing: 10) {
-                Text("Run")
-                TextField("Count", value: $count, format: .number)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 72)
-                    .focused($isCountFocused)
-                    .onSubmit {
-                        runRepeated()
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: metrics.controlSpacing) {
+                    Text("Run")
+                        .font(KeylooTypography.body)
+                    TextField("Count", value: $count, format: .number)
+                        .textFieldStyle(.roundedBorder)
+                        .font(KeylooTypography.body)
+                        .frame(
+                            minWidth: metrics.numericFieldWidth,
+                            idealWidth: metrics.numericFieldWidth,
+                            maxWidth: metrics.numericFieldWidth * 1.4
+                        )
+                        .focused($isCountFocused)
+                        .onSubmit {
+                            runRepeated()
+                        }
+                    AccessibleLabeledStepper(
+                        label: "Repeat count",
+                        value: $count,
+                        in: 1...500
+                    ) { currentCount in
+                        "\(currentCount) \(currentCount == 1 ? "time" : "times")"
                     }
-                Stepper("", value: $count, in: 1...500)
-                    .labelsHidden()
-                Text("times")
-                Spacer()
+                    Text("times")
+                        .font(KeylooTypography.body)
+                    Spacer()
+                }
+
+                VStack(alignment: .leading, spacing: metrics.controlSpacing) {
+                    Text("Run times")
+                        .font(KeylooTypography.body)
+                    HStack(spacing: metrics.controlSpacing) {
+                        TextField("Count", value: $count, format: .number)
+                            .textFieldStyle(.roundedBorder)
+                            .font(KeylooTypography.body)
+                            .frame(
+                                minWidth: metrics.numericFieldWidth,
+                                idealWidth: metrics.numericFieldWidth,
+                                maxWidth: metrics.numericFieldWidth * 1.4
+                            )
+                            .focused($isCountFocused)
+                            .onSubmit {
+                                runRepeated()
+                            }
+                        AccessibleLabeledStepper(
+                            label: "Repeat count",
+                            value: $count,
+                            in: 1...500
+                        ) { currentCount in
+                            "\(currentCount) \(currentCount == 1 ? "time" : "times")"
+                        }
+                    }
+                }
             }
 
             HStack {
@@ -111,7 +162,11 @@ private struct RepeatMacroPanelView: View {
             }
         }
         .padding(20)
-        .frame(width: 360)
+        .frame(
+            minWidth: KeylooLayoutBounds.repeatSheetMinWidth,
+            idealWidth: KeylooLayoutBounds.repeatSheetIdealWidth,
+            maxWidth: KeylooLayoutBounds.repeatSheetMaxWidth
+        )
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(.ultraThickMaterial)
