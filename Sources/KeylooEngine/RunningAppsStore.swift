@@ -55,7 +55,7 @@ public final class RunningAppsStore: ObservableObject {
     /// Sorted, deduplicated list of currently running regular applications, refreshed only when
     /// `NSWorkspace.didLaunchApplicationNotification` or
     /// `NSWorkspace.didTerminateApplicationNotification` fires.
-    @Published public private(set) var runningApps: [RunningAppInfo] = []
+    public private(set) var runningApps: [RunningAppInfo] = []
 
     /// Sorted, deduplicated list of installed `.app` bundles indexed asynchronously on `workerQueue`.
     @Published public private(set) var diskInstalledApps: [RunningAppInfo] = []
