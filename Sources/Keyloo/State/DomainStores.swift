@@ -165,6 +165,20 @@ public final class ConflictPaletteStore: ObservableObject {
     public init() {}
 }
 
+/// Identifies where an active recording session will save its captured steps.
+public enum RecordingTarget: Equatable, Sendable {
+    case newMacro
+    case appendToMacro(UUID)
+}
+
+/// Domain store for active recording target state so recording buttons reflect ownership.
+@MainActor
+public final class RecordingStore: ObservableObject {
+    @Published public var activeTarget: RecordingTarget?
+
+    public init() {}
+}
+
 /// Caches `HotkeyValidator.validate` results keyed by monotonic library and global-hotkey
 /// revision counters so repeated conflict lookups on cache hits run in O(1) time with zero allocations.
 @MainActor

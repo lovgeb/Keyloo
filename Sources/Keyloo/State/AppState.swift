@@ -6,79 +6,6 @@ import KeylooEngine
 import ServiceManagement
 import UniformTypeIdentifiers
 
-public struct KeylooPreferences: Codable, Equatable {
-    public var launchAtLogin: Bool = false
-    public var showMenuBarIcon: Bool = true
-    public var hideMainWindowOnClose: Bool = true
-    public var enableMouseWiggleAbort: Bool = true
-    public var insertWaitThresholdEnabled: Bool = false
-    public var insertWaitThresholdSeconds: Double = 2.0
-
-    public var enableURLTriggers: Bool = false
-    public var confirmURLTriggers: Bool = true
-
-    public var quickLauncherHotkey: Keystroke = Keystroke(key: .space, modifiers: [.option, .command])
-    public var quickRecordHotkey: Keystroke = Keystroke(key: .r, modifiers: [.control, .option, .command])
-    public var runLastRecordedHotkey: Keystroke = Keystroke(key: .l, modifiers: [.control, .option, .command])
-    public var repeatLastRecordedHotkey: Keystroke = Keystroke(key: .p, modifiers: [.control, .option, .command])
-    public var cyborgContinueHotkey: Keystroke = Keystroke(key: .return, modifiers: [.control, .option])
-
-    public init() {}
-
-    private enum CodingKeys: String, CodingKey {
-        case launchAtLogin
-        case showMenuBarIcon
-        case hideMainWindowOnClose
-        case enableMouseWiggleAbort
-        case insertWaitThresholdEnabled
-        case insertWaitThresholdSeconds
-        case enableURLTriggers
-        case confirmURLTriggers
-        case quickLauncherHotkey
-        case quickRecordHotkey
-        case runLastRecordedHotkey
-        case repeatLastRecordedHotkey
-        case cyborgContinueHotkey
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.launchAtLogin = try container.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
-        self.showMenuBarIcon = try container.decodeIfPresent(Bool.self, forKey: .showMenuBarIcon) ?? true
-        self.hideMainWindowOnClose = try container.decodeIfPresent(Bool.self, forKey: .hideMainWindowOnClose) ?? true
-        self.enableMouseWiggleAbort = try container.decodeIfPresent(Bool.self, forKey: .enableMouseWiggleAbort) ?? true
-        self.insertWaitThresholdEnabled =
-            try container.decodeIfPresent(Bool.self, forKey: .insertWaitThresholdEnabled) ?? false
-        self.insertWaitThresholdSeconds =
-            try container.decodeIfPresent(Double.self, forKey: .insertWaitThresholdSeconds) ?? 2.0
-        self.enableURLTriggers = try container.decodeIfPresent(Bool.self, forKey: .enableURLTriggers) ?? false
-        self.confirmURLTriggers = try container.decodeIfPresent(Bool.self, forKey: .confirmURLTriggers) ?? true
-        self.quickLauncherHotkey =
-            try container.decodeIfPresent(Keystroke.self, forKey: .quickLauncherHotkey)
-            ?? Keystroke(key: .space, modifiers: [.option, .command])
-        self.quickRecordHotkey =
-            try container.decodeIfPresent(Keystroke.self, forKey: .quickRecordHotkey)
-            ?? Keystroke(key: .r, modifiers: [.control, .option, .command])
-        self.runLastRecordedHotkey =
-            try container.decodeIfPresent(Keystroke.self, forKey: .runLastRecordedHotkey)
-            ?? Keystroke(key: .l, modifiers: [.control, .option, .command])
-        self.repeatLastRecordedHotkey =
-            try container.decodeIfPresent(Keystroke.self, forKey: .repeatLastRecordedHotkey)
-            ?? Keystroke(key: .p, modifiers: [.control, .option, .command])
-        self.cyborgContinueHotkey =
-            try container.decodeIfPresent(Keystroke.self, forKey: .cyborgContinueHotkey)
-            ?? Keystroke(key: .return, modifiers: [.control, .option])
-    }
-
-    public func hasDifferentGlobalHotkeys(from other: KeylooPreferences) -> Bool {
-        quickLauncherHotkey != other.quickLauncherHotkey
-            || quickRecordHotkey != other.quickRecordHotkey
-            || runLastRecordedHotkey != other.runLastRecordedHotkey
-            || repeatLastRecordedHotkey != other.repeatLastRecordedHotkey
-            || cyborgContinueHotkey != other.cyborgContinueHotkey
-    }
-}
-
 @MainActor
 public final class AppState {
     public let libraryStore = MacroLibraryStore()
@@ -88,7 +15,12 @@ public final class AppState {
     public let feedbackStore = FeedbackStore()
     public let launcherStore = LauncherStore()
     public let conflictPaletteStore = ConflictPaletteStore()
+    public let recordingStore = RecordingStore()
     public let hotkeyConflictCache = HotkeyConflictCache()
+
+    public var activeRecordingTarget: RecordingTarget? {
+        recordingStore.activeTarget
+    }
 
     public var macros: [Macro] {
         get { libraryStore.macros }
@@ -214,7 +146,7 @@ public final class AppState {
         set { launcherStore.activeWebsiteWhenLauncherOpened = newValue }
     }
 
-    public let permissions = PermissionsManager()
+    public let permissions: PermissionsManager
     public let enhancedAX = EnhancedAXModeManager()
     public let browserHostCache: ActiveBrowserHostCache
     public let eventMonitor = SystemEventMonitor()
@@ -257,7 +189,6 @@ public final class AppState {
         let sourceName: String
     }
 
-    private var recordingTargetMacroID: UUID?
     private var pendingImportContext: PendingImportContext?
     private var cancellables = Set<AnyCancellable>()
     private var errorHUDDismissTask: Task<Void, Never>?
@@ -279,8 +210,10 @@ public final class AppState {
         userDefaults: UserDefaults = .standard,
         urlTriggerSecretStore: any URLTriggerSecretStore = KeychainURLTriggerSecretStore(),
         pasteboard: NSPasteboard = .general,
-        runner: MacroRunner? = nil
+        runner: MacroRunner? = nil,
+        permissions: PermissionsManager? = nil
     ) {
+        self.permissions = permissions ?? PermissionsManager()
         self.persistence = persistence
         self.persistenceWriter = DebouncedMacroPersistence(
             persistence: persistence,
@@ -403,6 +336,14 @@ public final class AppState {
             }
         }
 
+        // Forward dynamically discovered browsers from LaunchServices to ActiveBrowserHostCache
+        AppIconCache.shared.$webBrowsers
+            .sink { [weak self] browsers in
+                self?.browserHostCache.updateDiscoveredBrowserBundleIDs(browsers.map(\.bundleID))
+            }
+            .store(in: &cancellables)
+        _ = AppIconCache.shared.installedWebBrowsers()
+
         // React to permission changes to start event tap automatically
         permissions.$isAccessibilityTrusted
             .removeDuplicates()
@@ -420,53 +361,58 @@ public final class AppState {
             .store(in: &cancellables)
 
         // React to recording/running state for HUD, menu bar icon, and VoiceOver announcements
-        Publishers.CombineLatest3(recorder.$isRecording, runner.$isRunning, runner.$isWaitingForCyborg)
-            .receive(on: RunLoop.main)
-            .sink { [weak self] isRec, isRun, isWait in
-                guard let self = self else { return }
-                let prevRec = self.wasRecording
-                let prevRun = self.wasRunning
-                let prevWait = self.wasWaitingForCyborg
-                self.wasRecording = isRec
-                self.wasRunning = isRun
-                self.wasWaitingForCyborg = isWait
+        Publishers.CombineLatest4(
+            recorder.$isRecording,
+            runner.$isRunning,
+            runner.$isWaitingForCyborg,
+            runner.$cyborgContinueOnEnter
+        )
+        .receive(on: RunLoop.main)
+        .sink { [weak self] isRec, isRun, isWait, continueOnEnter in
+            guard let self = self else { return }
+            let prevRec = self.wasRecording
+            let prevRun = self.wasRunning
+            let prevWait = self.wasWaitingForCyborg
+            self.wasRecording = isRec
+            self.wasRunning = isRun
+            self.wasWaitingForCyborg = isWait
 
-                self.eventMonitor.trackMouseMoves = isRun && self.preferences.enableMouseWiggleAbort
-                self.shortcutRecognizer.isWaitingForCyborg = isWait
-                self.shortcutRecognizer.isWaitingForCyborgEnter = isWait && self.runner.cyborgContinueOnEnter
-                self.updateHUDVisibility()
-                self.onStatusIconStateChanged?()
+            self.eventMonitor.trackMouseMoves = isRun && self.preferences.enableMouseWiggleAbort
+            self.shortcutRecognizer.isWaitingForCyborg = isWait
+            self.shortcutRecognizer.isWaitingForCyborgEnter = isWait && continueOnEnter
+            self.updateHUDVisibility()
+            self.onStatusIconStateChanged?()
 
-                if !prevRec && isRec {
-                    AccessibilityAnnouncer.shared.announce("Recording started", priority: .medium)
-                } else if prevRec && !isRec {
-                    AccessibilityAnnouncer.shared.announce("Recording stopped", priority: .medium)
-                }
-
-                if !prevRun && isRun {
-                    let name = self.runner.runningMacroName.isEmpty ? "Macro" : self.runner.runningMacroName
-                    AccessibilityAnnouncer.shared.announce("Running \(name)", priority: .medium)
-                } else if prevRun && !isRun && self.runner.lastRunWasAborted {
-                    AccessibilityAnnouncer.shared.announce("Macro aborted", priority: .high)
-                }
-
-                if !prevWait && isWait {
-                    let prompt =
-                        self.runner.cyborgPrompt.isEmpty
-                        ? "Paused for your input"
-                        : self.runner.cyborgPrompt
-                    let continueShortcut = self.preferences.cyborgContinueHotkey.displayString
-                    let resumeInstruction =
-                        self.runner.cyborgContinueOnEnter
-                        ? "Press Return or \(continueShortcut) to continue"
-                        : "Press \(continueShortcut) to continue"
-                    AccessibilityAnnouncer.shared.announce(
-                        "\(prompt). \(resumeInstruction).",
-                        priority: .high
-                    )
-                }
+            if !prevRec && isRec {
+                AccessibilityAnnouncer.shared.announce("Recording started", priority: .medium)
+            } else if prevRec && !isRec {
+                AccessibilityAnnouncer.shared.announce("Recording stopped", priority: .medium)
             }
-            .store(in: &cancellables)
+
+            if !prevRun && isRun {
+                let name = self.runner.runningMacroName.isEmpty ? "Macro" : self.runner.runningMacroName
+                AccessibilityAnnouncer.shared.announce("Running \(name)", priority: .medium)
+            } else if prevRun && !isRun && self.runner.lastRunWasAborted {
+                AccessibilityAnnouncer.shared.announce("Macro aborted", priority: .high)
+            }
+
+            if !prevWait && isWait {
+                let prompt =
+                    self.runner.cyborgPrompt.isEmpty
+                    ? "Paused for your input"
+                    : self.runner.cyborgPrompt
+                let continueShortcut = self.preferences.cyborgContinueHotkey.displayString
+                let resumeInstruction =
+                    continueOnEnter
+                    ? "Press Return or \(continueShortcut) to continue"
+                    : "Press \(continueShortcut) to continue"
+                AccessibilityAnnouncer.shared.announce(
+                    "\(prompt). \(resumeInstruction).",
+                    priority: .high
+                )
+            }
+        }
+        .store(in: &cancellables)
 
         // React to execution failures for persistent error HUD, VoiceOver announcements, and auto-dismiss
         runner.$lastFailure
@@ -705,7 +651,7 @@ public final class AppState {
         persistMacros(syncMacroHotkeys: needsMacroHotkeySync)
     }
 
-    private func mutateSingleAction(
+    func mutateSingleAction(
         id actionID: UUID,
         in macroID: UUID,
         coalescingKey: String? = nil,
@@ -729,7 +675,7 @@ public final class AppState {
         persistMacros(syncMacroHotkeys: false)
     }
 
-    private func mutateActions(
+    func mutateActions(
         in macroID: UUID,
         _ block: (inout [MacroAction]) -> Void
     ) {
@@ -1114,6 +1060,7 @@ public final class AppState {
     // MARK: - Recording & Execution
 
     public func startRecording(into macroID: UUID? = nil) {
+        guard !recorder.isRecording else { return }
         guard permissions.isAccessibilityTrusted else {
             permissions.requestAccessibilityPrompt()
             showAlert(
@@ -1127,16 +1074,18 @@ public final class AppState {
         if !eventMonitor.start() {
             permissions.refresh()
         }
-        recordingTargetMacroID = macroID
+        recordingStore.activeTarget = macroID.map { .appendToMacro($0) } ?? .newMacro
         recorder.startRecording()
         showToast("Recording started — press Esc × 2 or click Stop when done")
     }
 
     public func stopRecording() {
         guard recorder.isRecording else { return }
+        let target = recordingStore.activeTarget
+        recordingStore.activeTarget = nil
         let result = recorder.stopRecording()
 
-        if let targetID = recordingTargetMacroID,
+        if case .appendToMacro(let targetID) = target,
             macros.contains(where: { $0.id == targetID })
         {
             mutateMacro(id: targetID) { macro in
@@ -1160,7 +1109,6 @@ public final class AppState {
             )
             if macro.actions.isEmpty {
                 showToast("No actions recorded")
-                recordingTargetMacroID = nil
                 return
             }
             let previous = macros
@@ -1174,7 +1122,6 @@ public final class AppState {
             showToast("Saved \"\(macro.name)\" (\(macro.actions.count) step(s))")
             onShowMainWindow?()
         }
-        recordingTargetMacroID = nil
     }
 
     public func toggleQuickRecord() {
@@ -1282,7 +1229,7 @@ public final class AppState {
 
         var refreshBundleID: String?
         if let activeBundleID = context.activeApp?.bundleID,
-            ActiveBrowserHostCache.isSupportedBrowser(bundleID: activeBundleID)
+            browserHostCache.isSupportedBrowser(bundleID: activeBundleID)
         {
             refreshBundleID = activeBundleID
         }
@@ -1654,13 +1601,6 @@ public final class AppState {
             case .failure(let error):
                 self.showAlert(title: "Import Failed", message: error.localizedDescription)
             }
-        }
-    }
-
-    public func refreshShortcutsList() {
-        Task {
-            let names = await AppleShortcutsService.listShortcuts()
-            self.availableShortcuts = names
         }
     }
 

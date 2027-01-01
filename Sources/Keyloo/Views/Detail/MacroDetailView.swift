@@ -10,6 +10,7 @@ public struct MacroDetailView: View {
     @ObservedObject private var selectionStore: MacroSelectionStore
     @ObservedObject private var preferencesStore: PreferencesStore
     @ObservedObject private var searchStore: MacroSearchStore
+    @ObservedObject private var recordingStore: RecordingStore
     public let macroID: UUID
 
     @State private var showScopePicker = false
@@ -23,6 +24,7 @@ public struct MacroDetailView: View {
         self._selectionStore = ObservedObject(wrappedValue: appState.selectionStore)
         self._preferencesStore = ObservedObject(wrappedValue: appState.preferencesStore)
         self._searchStore = ObservedObject(wrappedValue: appState.searchStore)
+        self._recordingStore = ObservedObject(wrappedValue: appState.recordingStore)
         self.macroID = macroID
     }
 
@@ -108,8 +110,12 @@ public struct MacroDetailView: View {
                 .tint(KeylooTheme.accentFill)
                 .controlSize(.regular)
 
-                DetailRecordButton(recorder: appState.recorder) {
-                    if appState.recorder.isRecording {
+                DetailRecordButton(
+                    macroID: macro.id,
+                    recorder: appState.recorder,
+                    recordingStore: appState.recordingStore
+                ) {
+                    if appState.activeRecordingTarget == .appendToMacro(macro.id) {
                         appState.stopRecording()
                     } else {
                         appState.startRecording(into: macro.id)
@@ -205,7 +211,11 @@ public struct MacroDetailView: View {
                     .accessibilityLabel("Hotkey scope")
                     .accessibilityValue(macro.keyboardShortcutScope.displayName)
                     .popover(isPresented: $showScopePicker, arrowEdge: .bottom) {
-                        ScopePickerPopover(scope: binding.keyboardShortcutScope)
+                        ScopePickerPopover(
+                            scope: binding.keyboardShortcutScope,
+                            browserHostCache: appState.browserHostCache,
+                            permissions: appState.permissions
+                        )
                     }
                 }
             }
@@ -259,7 +269,7 @@ public struct MacroDetailView: View {
                         font: KeylooTypography.sectionHeader,
                         level: .h2
                     )
-                    Text("Click Record to capture your actions automatically, or add a step below.")
+                    Text("Click Record Steps to capture your actions automatically, or add a step below.")
                         .font(KeylooTypography.callout)
                         .foregroundColor(.secondary)
                         .multilineTextAlignment(.center)
@@ -268,6 +278,7 @@ public struct MacroDetailView: View {
                             appState.startRecording(into: macro.id)
                         }
                         .buttonStyle(.borderedProminent)
+                        .disabled(recordingStore.activeTarget != nil)
                         addStepMenu(macroID: macro.id)
                     }
                 }
@@ -277,6 +288,8 @@ public struct MacroDetailView: View {
                     if case .executeMacro = $0.kind { return true }
                     return false
                 }
+                let defaultShortcutName = libraryStore.availableShortcuts.first ?? ""
+                let firstOtherMacroID = libraryStore.macros.first(where: { $0.id != macro.id })?.id
                 let otherMacros: [MacroReference] =
                     hasExecuteMacroAction
                     ? libraryStore.macros.compactMap { m in
@@ -328,6 +341,8 @@ public struct MacroDetailView: View {
                                 action: action,
                                 availableShortcuts: rowShortcuts,
                                 otherMacros: rowOtherMacros,
+                                defaultShortcutName: defaultShortcutName,
+                                firstOtherMacroID: firstOtherMacroID,
                                 failureInfo: stepFailureInfo,
                                 isHighlighted: isHighlighted,
                                 onUpdate: { updated in
@@ -339,17 +354,32 @@ public struct MacroDetailView: View {
                                 onDelete: {
                                     appState.deleteAction(id: action.id, from: macro.id)
                                 },
+                                onDuplicate: {
+                                    appState.duplicateAction(id: action.id, in: macro.id)
+                                },
+                                onToggleEnabled: {
+                                    appState.toggleActionEnabled(id: action.id, in: macro.id)
+                                },
                                 onMoveUp: {
-                                    if appState.moveAction(id: action.id, in: macro.id, offset: -1) {
+                                    if appState.moveActionUp(id: action.id, in: macro.id) {
                                         AccessibilityAnnouncer.shared.announce(
                                             "Moved step \(index + 1) up", priority: .medium)
                                     }
                                 },
                                 onMoveDown: {
-                                    if appState.moveAction(id: action.id, in: macro.id, offset: 1) {
+                                    if appState.moveActionDown(id: action.id, in: macro.id) {
                                         AccessibilityAnnouncer.shared.announce(
                                             "Moved step \(index + 1) down", priority: .medium)
                                     }
+                                },
+                                onInsertAbove: { kind in
+                                    appState.insertAction(kind, in: macro.id, at: index)
+                                },
+                                onInsertBelow: { kind in
+                                    appState.insertAction(kind, in: macro.id, at: index + 1)
+                                },
+                                onMissingOtherMacro: {
+                                    appState.showToast("Create another macro first")
                                 },
                                 onConvertTypedTextToPaste: {
                                     appState.convertTypedTextToPaste(actionID: action.id, in: macro.id)
@@ -488,82 +518,19 @@ public struct MacroDetailView: View {
 
     private func addStepMenu(macroID: UUID) -> some View {
         Menu {
-            Section("Input") {
-                Button("Press Key") {
-                    appState.addAction(.systemKeystroke(Keystroke(key: .return, modifiers: [])), to: macroID)
-                }
-                Button("Type Text") {
-                    appState.addAction(.typedText(text: ""), to: macroID)
-                }
-                Button("Paste Text") {
-                    appState.addAction(.pasteText(text: "", strategy: .customText), to: macroID)
-                }
-                Button("Insert Date") {
-                    appState.addAction(.insertDate(format: .isoDate), to: macroID)
-                }
-            }
-            Section("Mouse & Menus") {
-                Button("Click Element / Coordinate") {
-                    appState.addAction(
-                        .systemClick(
-                            button: .left,
-                            clickCount: 1,
-                            modifiers: [],
-                            strategy: .screenRelative,
-                            elementTarget: nil,
-                            windowRelative: ClickCoordinateDefaults.windowRelative,
-                            screenPoint: ClickCoordinateDefaults.screenPoint,
-                            originalWindowSize: nil
-                        ),
-                        to: macroID
-                    )
-                }
-                Button("Click Menu Item") {
-                    appState.addAction(.menuItemClick(menuPath: ["File", "New Window"]), to: macroID)
-                }
-                Button("Click Menu Bar Item") {
-                    appState.addAction(.menuBarItemSelect(itemTitle: "", menuPath: []), to: macroID)
-                }
-                Button("Click Dock Item") {
-                    appState.addAction(
-                        .dockItemClick(itemName: "Finder", targetBundleID: "com.apple.finder"), to: macroID)
-                }
-            }
-            Section("Flow & Automation") {
-                Button("Wait") {
-                    appState.addAction(.manualWait(seconds: 1.0), to: macroID)
-                }
-                Button("Pause for User (Cyborg Wait)") {
-                    appState.addAction(
-                        .cyborgWait(prompt: "Finish this step, then press Return", continueOnEnter: true), to: macroID)
-                }
-                Button("Activate App") {
-                    let app = AppReference(bundleID: "com.apple.finder", name: "Finder")
-                    appState.addAction(.activateApp(app: app, windowTitle: nil), to: macroID)
-                }
-                Button("Open URL") {
-                    appState.addAction(.openURL(urlString: "https://example.com", browserBundleID: nil), to: macroID)
-                }
-            }
-            Section("Scripts & Sub-Macros") {
-                Button("Run AppleScript") {
-                    appState.addAction(
-                        .executeAppleScript(script: "display notification \"Hello!\" with title \"Keyloo\""),
-                        to: macroID)
-                }
-                Button("Run Apple Shortcut") {
+            StepCreationMenuItems(
+                defaultShortcutName: libraryStore.availableShortcuts.first ?? "",
+                firstOtherMacroID: libraryStore.macros.first(where: { $0.id != macroID })?.id,
+                onRefreshShortcuts: {
                     appState.refreshShortcutsList()
-                    appState.addAction(
-                        .executeAppleShortcut(shortcutName: libraryStore.availableShortcuts.first ?? ""), to: macroID)
+                },
+                onMissingOtherMacro: {
+                    appState.showToast("Create another macro first")
+                },
+                onSelectKind: { kind in
+                    appState.addAction(kind, to: macroID)
                 }
-                Button("Run Another Macro") {
-                    if let other = libraryStore.macros.first(where: { $0.id != macroID }) {
-                        appState.addAction(.executeMacro(macroID: other.id), to: macroID)
-                    } else {
-                        appState.showToast("Create another macro first")
-                    }
-                }
-            }
+            )
         } label: {
             Label("Add Step", systemImage: "plus.circle.fill")
                 .font(KeylooTypography.calloutMedium)
@@ -712,30 +679,49 @@ public struct MacroDetailView: View {
 
 @MainActor
 private struct DetailRecordButton: View {
+    let macroID: UUID
     let recorder: MacroRecorder
+    @ObservedObject var recordingStore: RecordingStore
     let onToggle: () -> Void
     @State private var isRecording: Bool
 
-    init(recorder: MacroRecorder, onToggle: @escaping () -> Void) {
+    init(
+        macroID: UUID,
+        recorder: MacroRecorder,
+        recordingStore: RecordingStore,
+        onToggle: @escaping () -> Void
+    ) {
+        self.macroID = macroID
         self.recorder = recorder
+        self.recordingStore = recordingStore
         self.onToggle = onToggle
         self._isRecording = State(initialValue: recorder.isRecording)
+    }
+
+    private var isActiveTarget: Bool {
+        isRecording && recordingStore.activeTarget == .appendToMacro(macroID)
+    }
+
+    private var isDisabled: Bool {
+        isRecording && recordingStore.activeTarget != .appendToMacro(macroID)
     }
 
     var body: some View {
         Button(action: onToggle) {
             Label {
-                Text(isRecording ? "Stop" : "Record")
+                Text(isActiveTarget ? "Stop" : "Record Steps")
             } icon: {
-                Image(systemName: isRecording ? "stop.fill" : "record.circle")
-                    .foregroundColor(isRecording ? .white : Color.keylooRecordIcon)
+                Image(systemName: isActiveTarget ? "stop.fill" : "record.circle")
+                    .foregroundColor(isActiveTarget ? .white : Color.keylooRecordIcon)
             }
             .font(KeylooTypography.calloutMedium)
-            .foregroundColor(isRecording ? .white : KeylooTheme.recordText)
+            .foregroundColor(isActiveTarget ? .white : KeylooTheme.recordText)
         }
         .buttonStyle(.bordered)
-        .tint(isRecording ? KeylooTheme.recordFill : nil)
+        .tint(isActiveTarget ? KeylooTheme.recordFill : nil)
         .controlSize(.regular)
+        .disabled(isDisabled)
+        .help(isActiveTarget ? "Stop recording" : "Record and append steps to this macro")
         .onReceive(recorder.$isRecording.removeDuplicates()) { recording in
             isRecording = recording
         }
