@@ -35,7 +35,7 @@ final class HotkeyCaptureCoordinatorTests: XCTestCase {
     }
 
     private func makeIsolatedAppState(
-        coordinator: HotkeyCaptureCoordinator = HotkeyCaptureCoordinator(),
+        coordinator: HotkeyCaptureCoordinator? = nil,
         suiteName: String = "keyloo-capture-tests-\(UUID().uuidString)"
     ) throws -> (appState: AppState, userDefaults: UserDefaults) {
         let tempDir = FileManager.default.temporaryDirectory
@@ -45,6 +45,7 @@ final class HotkeyCaptureCoordinatorTests: XCTestCase {
         let persistence = MacroStorePersistence(fileURL: storeURL)
         try persistence.save([])
 
+        let resolvedCoordinator = coordinator ?? HotkeyCaptureCoordinator()
         let userDefaults = UserDefaults(suiteName: suiteName) ?? .standard
         userDefaults.removePersistentDomain(forName: suiteName)
 
@@ -52,7 +53,7 @@ final class HotkeyCaptureCoordinatorTests: XCTestCase {
             persistence: persistence,
             persistenceDebounceInterval: 60.0,
             userDefaults: userDefaults,
-            hotkeyCaptureCoordinator: coordinator
+            hotkeyCaptureCoordinator: resolvedCoordinator
         )
         appState.persistenceWriter.cancelPendingSave()
 
