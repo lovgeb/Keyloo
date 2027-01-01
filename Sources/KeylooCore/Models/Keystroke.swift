@@ -126,7 +126,7 @@ public enum HotkeyCaptureAction: Equatable, Sendable {
     }
 }
 
-public enum WebsiteHostValidationError: Equatable, Sendable {
+public enum WebsiteHostValidationError: Error, Equatable, Sendable {
     case empty
     case containsWhitespace
     case schemeOnly
