@@ -1,4 +1,3 @@
-import Combine
 import KeylooCore
 import KeylooEngine
 import SwiftUI
@@ -293,24 +292,6 @@ private struct ImportSheetPresenter: View {
                         sourceName: libraryStore.pendingImportSourceName ?? "Macro Bundle"
                     )
                 }
-            }
-    }
-}
-
-/// Bridges `PermissionsManager.$isAccessibilityTrusted` directly to SwiftUI updates.
-@MainActor
-public final class KeylooEnginePermissionsProxy: ObservableObject {
-    @Published var isTrusted: Bool
-
-    private var cancellable: AnyCancellable?
-
-    init(appState: AppState) {
-        self.isTrusted = appState.permissions.isAccessibilityTrusted
-        self.cancellable = appState.permissions.$isAccessibilityTrusted
-            .removeDuplicates()
-            .sink { [weak self] value in
-                guard let self = self, self.isTrusted != value else { return }
-                self.isTrusted = value
             }
     }
 }
