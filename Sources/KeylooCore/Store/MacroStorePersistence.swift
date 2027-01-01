@@ -1,8 +1,14 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 public enum MacroStoreError: LocalizedError, Equatable {
     case bundleTooLarge(sizeBytes: Int, maxBytes: Int)
     case tooManyMacrosInBundle(count: Int, maxCount: Int)
+    case unsupportedBundleFileType
 
     public var errorDescription: String? {
         switch self {
@@ -11,6 +17,8 @@ public enum MacroStoreError: LocalizedError, Equatable {
             return "Macro bundle is too large (\(sizeBytes) bytes; maximum allowed is \(maxMB) MB)."
         case .tooManyMacrosInBundle(let count, let maxCount):
             return "Macro bundle contains too many macros (\(count); maximum allowed is \(maxCount))."
+        case .unsupportedBundleFileType:
+            return "Macro bundle must be a regular file (symlinks, directories, and special files are not supported)."
         }
     }
 }
@@ -39,6 +47,10 @@ public struct MacroStoreLoadResult: Equatable, Sendable {
 }
 
 public struct MacroStorePersistence: Sendable {
+    private static let storeDirectoryPermissionsMode = 0o700
+    private static let storeFilePermissionsMode = 0o600
+    private static let bundleReadChunkSize = 64 * 1024
+
     public var fileURL: URL
 
     public init(fileURL: URL = Self.defaultStoreURL()) {
@@ -62,8 +74,7 @@ public struct MacroStorePersistence: Sendable {
             return StarterMacros.defaults()
         }
         let data = try Data(contentsOf: fileURL)
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
+        let decoder = Self.makeDecoder()
         let decoded = try decoder.decode([Macro].self, from: data)
         return Self.deduplicateIDs(decoded)
     }
@@ -88,8 +99,7 @@ public struct MacroStorePersistence: Sendable {
             )
         }
 
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
+        let decoder = Self.makeDecoder()
         do {
             let decoded = try decoder.decode([Macro].self, from: data)
             return MacroStoreLoadResult(macros: Self.deduplicateIDs(decoded))
@@ -123,50 +133,30 @@ public struct MacroStorePersistence: Sendable {
 
     public func save(_ macros: [Macro]) throws {
         let directory = fileURL.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Self.ensureStoreDirectory(at: directory)
 
         if FileManager.default.fileExists(atPath: fileURL.path),
            let existingData = try? Data(contentsOf: fileURL) {
-            try? existingData.write(to: rollingBackupURL, options: [.atomic])
+            try? Self.writeProtectedData(existingData, to: rollingBackupURL)
         }
 
         let sanitized = Self.sanitizeForPersistence(macros)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        encoder.dateEncodingStrategy = .iso8601
+        let encoder = Self.makeEncoder()
         let data = try encoder.encode(sanitized)
-        try data.write(to: fileURL, options: [.atomic])
+        try Self.writeProtectedData(data, to: fileURL)
     }
 
     public func exportBundle(_ bundle: MacroExportBundle, to url: URL) throws {
         var sanitizedBundle = bundle
         sanitizedBundle.macros = Self.sanitizeForPersistence(bundle.macros)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        encoder.dateEncodingStrategy = .iso8601
+        let encoder = Self.makeEncoder()
         let data = try encoder.encode(sanitizedBundle)
         try data.write(to: url, options: [.atomic])
     }
 
     public func loadBundle(from url: URL) throws -> MacroExportBundle {
-        let resourceValues = try url.resourceValues(forKeys: [.fileSizeKey])
-        if let fileSize = resourceValues.fileSize, fileSize > MacroLimits.maxBundleFileSizeBytes {
-            throw MacroStoreError.bundleTooLarge(
-                sizeBytes: fileSize,
-                maxBytes: MacroLimits.maxBundleFileSizeBytes
-            )
-        }
-
-        let data = try Data(contentsOf: url)
-        if data.count > MacroLimits.maxBundleFileSizeBytes {
-            throw MacroStoreError.bundleTooLarge(
-                sizeBytes: data.count,
-                maxBytes: MacroLimits.maxBundleFileSizeBytes
-            )
-        }
-
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
+        let data = try Self.readBoundedBundleData(from: url)
+        let decoder = Self.makeDecoder()
         let bundle = try decoder.decode(MacroExportBundle.self, from: data)
         if bundle.macros.count > MacroLimits.maxMacrosPerBundle {
             throw MacroStoreError.tooManyMacrosInBundle(
@@ -209,6 +199,104 @@ public struct MacroStorePersistence: Sendable {
         }
     }
 
+    private static func makeDecoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
+    }
+
+    private static func makeEncoder() -> JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        return encoder
+    }
+
+    private static func validateBundleSize(_ sizeBytes: Int) throws {
+        if sizeBytes > MacroLimits.maxBundleFileSizeBytes {
+            throw MacroStoreError.bundleTooLarge(
+                sizeBytes: sizeBytes,
+                maxBytes: MacroLimits.maxBundleFileSizeBytes
+            )
+        }
+    }
+
+    private static func readBoundedBundleData(from url: URL) throws -> Data {
+        guard url.isFileURL else {
+            throw MacroStoreError.unsupportedBundleFileType
+        }
+
+        let fd: Int32 = try url.withUnsafeFileSystemRepresentation { pathPtr in
+            guard let pathPtr else {
+                throw MacroStoreError.unsupportedBundleFileType
+            }
+            return open(pathPtr, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        }
+        if fd < 0 {
+            let err = errno
+            switch err {
+            case ELOOP, EISDIR, ENXIO, EOPNOTSUPP:
+                throw MacroStoreError.unsupportedBundleFileType
+            default:
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(err))
+            }
+        }
+        defer { close(fd) }
+
+        var fileStat = stat()
+        guard fstat(fd, &fileStat) == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        guard (fileStat.st_mode & S_IFMT) == S_IFREG else {
+            throw MacroStoreError.unsupportedBundleFileType
+        }
+        if fileStat.st_size > 0 {
+            let reportedSize = fileStat.st_size > Int64(Int.max) ? Int.max : Int(fileStat.st_size)
+            try validateBundleSize(reportedSize)
+        }
+
+        let maxReadBytes = MacroLimits.maxBundleFileSizeBytes + 1
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+        var data = Data()
+        if fileStat.st_size > 0 {
+            data.reserveCapacity(min(Int(fileStat.st_size), maxReadBytes))
+        }
+        while data.count < maxReadBytes {
+            let remaining = maxReadBytes - data.count
+            let toRead = min(bundleReadChunkSize, remaining)
+            guard let chunk = try handle.read(upToCount: toRead), !chunk.isEmpty else {
+                break
+            }
+            data.append(chunk)
+        }
+        try validateBundleSize(data.count)
+        return data
+    }
+
+    private static func ensureStoreDirectory(at directory: URL) throws {
+        try FileManager.default.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: storeDirectoryPermissionsMode]
+        )
+        let standardizedDir = directory.standardizedFileURL
+        let standardizedTemp = FileManager.default.temporaryDirectory.standardizedFileURL
+        if standardizedDir != standardizedTemp {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: storeDirectoryPermissionsMode],
+                ofItemAtPath: directory.path
+            )
+        }
+    }
+
+    private static func writeProtectedData(_ data: Data, to url: URL) throws {
+        try data.write(to: url, options: [.atomic])
+        try FileManager.default.setAttributes(
+            [.posixPermissions: storeFilePermissionsMode],
+            ofItemAtPath: url.path
+        )
+    }
+
     private func createQuarantineBackup(from data: Data?) -> URL? {
         let directory = fileURL.deletingLastPathComponent()
         let formatter = DateFormatter()
@@ -221,11 +309,15 @@ public struct MacroStorePersistence: Sendable {
         let backupURL = directory.appendingPathComponent("\(baseName).corrupted-\(timestamp)-\(suffix).json")
 
         do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try Self.ensureStoreDirectory(at: directory)
             if let data = data {
-                try data.write(to: backupURL, options: [.atomic])
+                try Self.writeProtectedData(data, to: backupURL)
             } else {
                 try FileManager.default.copyItem(at: fileURL, to: backupURL)
+                try FileManager.default.setAttributes(
+                    [.posixPermissions: Self.storeFilePermissionsMode],
+                    ofItemAtPath: backupURL.path
+                )
             }
             return backupURL
         } catch {
@@ -248,34 +340,32 @@ public final class UndoRedoManager<State: Equatable> {
 
     public func record(previousState: State, newState: State) {
         guard previousState != newState else { return }
-        undoStack.append(previousState)
-        if undoStack.count > maxHistory {
-            undoStack.removeFirst(undoStack.count - maxHistory)
-        }
+        push(previousState, to: &undoStack)
         redoStack.removeAll()
     }
 
     public func undo(currentState: State) -> State? {
         guard let previous = undoStack.popLast() else { return nil }
-        redoStack.append(currentState)
-        if redoStack.count > maxHistory {
-            redoStack.removeFirst(redoStack.count - maxHistory)
-        }
+        push(currentState, to: &redoStack)
         return previous
     }
 
     public func redo(currentState: State) -> State? {
         guard let next = redoStack.popLast() else { return nil }
-        undoStack.append(currentState)
-        if undoStack.count > maxHistory {
-            undoStack.removeFirst(undoStack.count - maxHistory)
-        }
+        push(currentState, to: &undoStack)
         return next
     }
 
     public func clear() {
         undoStack.removeAll()
         redoStack.removeAll()
+    }
+
+    private func push(_ state: State, to stack: inout [State]) {
+        stack.append(state)
+        if stack.count > maxHistory {
+            stack.removeFirst(stack.count - maxHistory)
+        }
     }
 }
 

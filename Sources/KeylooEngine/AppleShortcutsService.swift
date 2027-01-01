@@ -3,6 +3,7 @@ import Foundation
 public enum AppleShortcutsError: LocalizedError, Equatable, Sendable {
     case cliNotFound
     case emptyShortcutName
+    case invalidShortcutName(String)
     case failed(name: String, stderr: String, status: Int32)
 
     public var errorDescription: String? {
@@ -11,6 +12,8 @@ public enum AppleShortcutsError: LocalizedError, Equatable, Sendable {
             return "The macOS Shortcuts command-line tool (/usr/bin/shortcuts) is unavailable."
         case .emptyShortcutName:
             return "Please select an Apple Shortcut name."
+        case .invalidShortcutName(let name):
+            return "Invalid Apple Shortcut name \"\(name)\". Shortcut names cannot start with '-' or contain control characters."
         case .failed(let name, let stderr, let status):
             let detail = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
             if detail.isEmpty {
@@ -47,6 +50,8 @@ private final class ProcessExecutionCoordinator: @unchecked Sendable {
     private let captureStdout: Bool
     private let captureStderr: Bool
     private let timeout: TimeInterval?
+    private let maxStdoutBytes: Int
+    private let maxStderrBytes: Int
 
     private let process = Process()
     private var stdoutReadHandle: FileHandle?
@@ -67,13 +72,17 @@ private final class ProcessExecutionCoordinator: @unchecked Sendable {
         arguments: [String],
         captureStdout: Bool,
         captureStderr: Bool,
-        timeout: TimeInterval?
+        timeout: TimeInterval?,
+        maxStdoutBytes: Int,
+        maxStderrBytes: Int
     ) {
         self.executableURL = executableURL
         self.arguments = arguments
         self.captureStdout = captureStdout
         self.captureStderr = captureStderr
         self.timeout = timeout
+        self.maxStdoutBytes = max(0, maxStdoutBytes)
+        self.maxStderrBytes = max(0, maxStderrBytes)
         self.stdoutEOF = !captureStdout
         self.stderrEOF = !captureStderr
     }
@@ -173,9 +182,15 @@ private final class ProcessExecutionCoordinator: @unchecked Sendable {
         queue.async { [self] in
             guard !self.finished else { return }
             if isStdout {
-                self.stdoutData.append(chunk)
+                let remaining = self.maxStdoutBytes - self.stdoutData.count
+                if remaining > 0 {
+                    self.stdoutData.append(chunk.prefix(remaining))
+                }
             } else {
-                self.stderrData.append(chunk)
+                let remaining = self.maxStderrBytes - self.stderrData.count
+                if remaining > 0 {
+                    self.stderrData.append(chunk.prefix(remaining))
+                }
             }
         }
     }
@@ -251,6 +266,11 @@ private final class ProcessExecutionCoordinator: @unchecked Sendable {
 
 public enum AppleShortcutsService {
     private static let shortcutsBinary = "/usr/bin/shortcuts"
+    static let defaultListTimeout: TimeInterval = 10
+    static let defaultRunTimeout: TimeInterval = 60
+    static let maxListStdoutBytes: Int = 1024 * 1024
+    static let maxRunStderrBytes: Int = 64 * 1024
+    static let defaultMaxOutputBytes: Int = 1024 * 1024
 
     public static var isAvailable: Bool {
         FileManager.default.isExecutableFile(atPath: shortcutsBinary)
@@ -262,7 +282,10 @@ public enum AppleShortcutsService {
             let result = try await runShortcutsCLI(
                 arguments: ["list"],
                 captureStdout: true,
-                captureStderr: false
+                captureStderr: false,
+                timeout: defaultListTimeout,
+                maxStdoutBytes: maxListStdoutBytes,
+                maxStderrBytes: 0
             )
             guard result.terminationStatus == 0 else { return [] }
             return parseShortcutList(from: result.stdout)
@@ -273,13 +296,15 @@ public enum AppleShortcutsService {
 
     public static func runShortcut(named name: String) async throws {
         guard isAvailable else { throw AppleShortcutsError.cliNotFound }
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { throw AppleShortcutsError.emptyShortcutName }
+        let trimmed = try validateShortcutName(name)
 
         let result = try await runShortcutsCLI(
-            arguments: ["run", trimmed],
+            arguments: runShortcutArguments(for: trimmed),
             captureStdout: false,
-            captureStderr: true
+            captureStderr: true,
+            timeout: defaultRunTimeout,
+            maxStdoutBytes: 0,
+            maxStderrBytes: maxRunStderrBytes
         )
         if result.terminationStatus != 0 {
             let errText = String(data: result.stderr, encoding: .utf8) ?? ""
@@ -291,18 +316,40 @@ public enum AppleShortcutsService {
         }
     }
 
+    static func validateShortcutName(_ name: String) throws -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw AppleShortcutsError.emptyShortcutName
+        }
+        if trimmed.hasPrefix("-") {
+            throw AppleShortcutsError.invalidShortcutName(trimmed)
+        }
+        if trimmed.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) || $0.value == 0 }) {
+            throw AppleShortcutsError.invalidShortcutName(trimmed)
+        }
+        return trimmed
+    }
+
+    static func runShortcutArguments(for validatedName: String) -> [String] {
+        ["run", "--", validatedName]
+    }
+
     private static func runShortcutsCLI(
         arguments: [String],
         captureStdout: Bool,
         captureStderr: Bool,
-        timeout: TimeInterval? = nil
+        timeout: TimeInterval? = nil,
+        maxStdoutBytes: Int = defaultMaxOutputBytes,
+        maxStderrBytes: Int = defaultMaxOutputBytes
     ) async throws -> ProcessResult {
         try await runProcess(
             executableURL: URL(fileURLWithPath: shortcutsBinary),
             arguments: arguments,
             captureStdout: captureStdout,
             captureStderr: captureStderr,
-            timeout: timeout
+            timeout: timeout,
+            maxStdoutBytes: maxStdoutBytes,
+            maxStderrBytes: maxStderrBytes
         )
     }
 
@@ -311,7 +358,9 @@ public enum AppleShortcutsService {
         arguments: [String],
         captureStdout: Bool = true,
         captureStderr: Bool = true,
-        timeout: TimeInterval? = nil
+        timeout: TimeInterval? = nil,
+        maxStdoutBytes: Int = defaultMaxOutputBytes,
+        maxStderrBytes: Int = defaultMaxOutputBytes
     ) async throws -> ProcessResult {
         try Task.checkCancellation()
 
@@ -320,7 +369,9 @@ public enum AppleShortcutsService {
             arguments: arguments,
             captureStdout: captureStdout,
             captureStderr: captureStderr,
-            timeout: timeout
+            timeout: timeout,
+            maxStdoutBytes: maxStdoutBytes,
+            maxStderrBytes: maxStderrBytes
         )
 
         return try await withTaskCancellationHandler {

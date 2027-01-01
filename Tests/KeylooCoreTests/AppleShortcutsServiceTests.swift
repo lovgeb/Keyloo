@@ -13,6 +13,10 @@ final class AppleShortcutsServiceTests: XCTestCase {
             "Please select an Apple Shortcut name."
         )
         XCTAssertEqual(
+            AppleShortcutsError.invalidShortcutName("--help").errorDescription,
+            "Invalid Apple Shortcut name \"--help\". Shortcut names cannot start with '-' or contain control characters."
+        )
+        XCTAssertEqual(
             AppleShortcutsError.failed(name: "Daily Standup", stderr: "  Shortcut not found \n", status: 1).errorDescription,
             "Failed to run Shortcut \"Daily Standup\": Shortcut not found"
         )
@@ -163,5 +167,71 @@ final class AppleShortcutsServiceTests: XCTestCase {
         } catch {
             XCTFail("Unexpected error: \(error)")
         }
+    }
+
+    func testValidateShortcutNameRejectsOptionFlagsAndControlCharacters() throws {
+        XCTAssertEqual(try AppleShortcutsService.validateShortcutName("  Daily Standup  "), "Daily Standup")
+        XCTAssertEqual(try AppleShortcutsService.validateShortcutName("Daily - Standup"), "Daily - Standup")
+        XCTAssertEqual(
+            AppleShortcutsService.runShortcutArguments(for: "Daily Standup"),
+            ["run", "--", "Daily Standup"]
+        )
+
+        let invalidNames = [
+            "--help",
+            "-h",
+            "-",
+            "   --input-path",
+            "Bad\0Name",
+            "Bad\nName",
+            "Bad\u{0007}Bell"
+        ]
+        for bad in invalidNames {
+            XCTAssertThrowsError(try AppleShortcutsService.validateShortcutName(bad)) { error in
+                guard case AppleShortcutsError.invalidShortcutName = error else {
+                    XCTFail("Expected invalidShortcutName for \(bad.debugDescription), got \(error)")
+                    return
+                }
+            }
+        }
+    }
+
+    func testRunShortcutRejectsOptionLikeName() async {
+        do {
+            try await AppleShortcutsService.runShortcut(named: "--help")
+            XCTFail("Expected runShortcut to throw for option-like shortcut name")
+        } catch let error as AppleShortcutsError {
+            if AppleShortcutsService.isAvailable {
+                XCTAssertEqual(error, .invalidShortcutName("--help"))
+            } else {
+                XCTAssertEqual(error, .cliNotFound)
+            }
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
+    func testRunProcessBoundsCapturedStdoutAndStderrWithoutDeadlock() async throws {
+        let script = """
+        dd if=/dev/zero bs=1024 count=160 2>/dev/null | tr "\\0" "O" &
+        dd if=/dev/zero bs=1024 count=160 2>/dev/null | tr "\\0" "E" >&2 &
+        wait
+        """
+
+        let result = try await AppleShortcutsService.runProcess(
+            executableURL: URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", script],
+            captureStdout: true,
+            captureStderr: true,
+            timeout: 10,
+            maxStdoutBytes: 1024,
+            maxStderrBytes: 512
+        )
+
+        XCTAssertEqual(result.terminationStatus, 0)
+        XCTAssertEqual(result.stdout.count, 1024)
+        XCTAssertEqual(result.stderr.count, 512)
+        XCTAssertEqual(result.stdout.first, UInt8(ascii: "O"))
+        XCTAssertEqual(result.stderr.first, UInt8(ascii: "E"))
     }
 }
