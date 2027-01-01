@@ -228,6 +228,7 @@ public final class AppState {
     private var recordingTargetMacroID: UUID?
     private var cancellables = Set<AnyCancellable>()
     private var toastTask: Task<Void, Never>?
+    private var importTask: Task<Void, Never>?
     private var wasRecording: Bool = false
     private var wasRunning: Bool = false
     private var wasWaitingForCyborg: Bool = false
@@ -1427,27 +1428,59 @@ public final class AppState {
     }
 
     public func importBundle(from url: URL) {
-        do {
-            let bundle = try persistence.loadBundle(from: url)
-            let installedIDs = Set(
-                NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
-                    + bundle.macros.flatMap(\.referencedAppBundleIDs).filter {
-                        NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) != nil
+        importTask?.cancel()
+        let persistence = self.persistence
+        let existingMacros = self.macros
+        let globalActions = self.globalActionDefinitions
+        let sourceName = url.lastPathComponent
+
+        importTask = Task.detached(priority: .userInitiated) { [weak self] in
+            do {
+                let bundle = try persistence.loadBundle(from: url)
+                guard !Task.isCancelled else { return }
+
+                let runningIDs = Set(
+                    NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
+                )
+                var referencedIDs = Set<String>()
+                for macro in bundle.macros {
+                    referencedIDs.formUnion(macro.referencedAppBundleIDs)
+                }
+
+                var installedIDs = runningIDs
+                for bundleID in referencedIDs.subtracting(runningIDs) {
+                    guard !Task.isCancelled else { return }
+                    if NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) != nil {
+                        installedIDs.insert(bundleID)
                     }
-            )
-            let allowedBrowsers = LiveMacroActionExecutor.registeredWebBrowserBundleIDs()
-            let plan = MacroImporter.prepareImport(
-                bundle: bundle,
-                existingMacros: macros,
-                installedBundleIDs: installedIDs,
-                globalActions: globalActionDefinitions,
-                allowedBrowserBundleIDs: allowedBrowsers
-            )
-            pendingImportPlan = plan
-            pendingImportSourceName = url.lastPathComponent
-            onShowMainWindow?()
-        } catch {
-            showAlert(title: "Import Failed", message: error.localizedDescription)
+                }
+                guard !Task.isCancelled else { return }
+
+                let allowedBrowsers = LiveMacroActionExecutor.registeredWebBrowserBundleIDs()
+                guard !Task.isCancelled else { return }
+
+                let plan = MacroImporter.prepareImport(
+                    bundle: bundle,
+                    existingMacros: existingMacros,
+                    installedBundleIDs: installedIDs,
+                    globalActions: globalActions,
+                    allowedBrowserBundleIDs: allowedBrowsers
+                )
+                guard !Task.isCancelled else { return }
+
+                await MainActor.run {
+                    guard let self, !Task.isCancelled else { return }
+                    self.pendingImportPlan = plan
+                    self.pendingImportSourceName = sourceName
+                    self.onShowMainWindow?()
+                }
+            } catch {
+                let errorMessage = error.localizedDescription
+                await MainActor.run {
+                    guard let self, !Task.isCancelled else { return }
+                    self.showAlert(title: "Import Failed", message: errorMessage)
+                }
+            }
         }
     }
 
@@ -1480,6 +1513,7 @@ public final class AppState {
     }
 
     public func cancelPendingImport() {
+        importTask?.cancel()
         pendingImportPlan = nil
         pendingImportSourceName = nil
         showToast("Import cancelled")

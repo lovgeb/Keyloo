@@ -184,6 +184,11 @@ public enum ShortcutScope: Codable, Hashable, Sendable {
         }
     }
 
+    /// Canonical bucket key matching `isSameBucket(as:)` for O(1) dictionary indexing.
+    public var bucketKey: ShortcutScopeBucketKey {
+        ShortcutScopeBucketKey(self)
+    }
+
     /// True if two scopes overlap directly as identical conflict buckets.
     public func isSameBucket(as other: ShortcutScope) -> Bool {
         switch (self, other) {
@@ -196,6 +201,40 @@ public enum ShortcutScope: Codable, Hashable, Sendable {
         default:
             return false
         }
+    }
+}
+
+/// Canonical `Hashable` scope bucket key matching `ShortcutScope.isSameBucket(as:)`.
+public enum ShortcutScopeBucketKey: Hashable, Sendable {
+    case global
+    case app(normalizedBundleID: String)
+    case website(normalizedHost: String)
+
+    public init(_ scope: ShortcutScope) {
+        switch scope {
+        case .global:
+            self = .global
+        case .app(let bundleID, _):
+            self = .app(normalizedBundleID: bundleID.lowercased())
+        case .website(let host):
+            self = .website(normalizedHost: ShortcutScope.normalizeHost(host))
+        }
+    }
+}
+
+/// Canonical `Hashable` conflict bucket combining a normalized keystroke with a scope bucket.
+public struct HotkeyBucketKey: Hashable, Sendable {
+    public let keystroke: NormalizedKeystroke
+    public let scope: ShortcutScopeBucketKey
+
+    public init(keystroke: Keystroke, scope: ShortcutScope) {
+        self.keystroke = keystroke.normalized
+        self.scope = scope.bucketKey
+    }
+
+    public init(keystroke: NormalizedKeystroke, scope: ShortcutScopeBucketKey) {
+        self.keystroke = keystroke
+        self.scope = scope
     }
 }
 
@@ -224,6 +263,15 @@ public enum HotkeyConflict: Equatable, Sendable {
 }
 
 public enum HotkeyValidator {
+    internal static func missingModifierConflict(for keystroke: Keystroke) -> HotkeyConflict? {
+        guard !keystroke.modifiers.hasNonShiftModifier,
+              let char = keystroke.key.character(withShift: keystroke.modifiers.contains(.shift)) else {
+            return nil
+        }
+        let trimmed = char == " " ? "Space" : char
+        return .missingModifiers(character: trimmed)
+    }
+
     public static func validate(
         _ keystroke: Keystroke,
         scope: ShortcutScope,
@@ -233,10 +281,8 @@ public enum HotkeyValidator {
     ) -> [HotkeyConflict] {
         var conflicts: [HotkeyConflict] = []
 
-        if !keystroke.modifiers.hasNonShiftModifier,
-           let char = keystroke.key.character(withShift: keystroke.modifiers.contains(.shift)) {
-            let trimmed = char == " " ? "Space" : char
-            conflicts.append(.missingModifiers(character: trimmed))
+        if let missingModifier = missingModifierConflict(for: keystroke) {
+            conflicts.append(missingModifier)
         }
 
         for reserved in globalActions where reserved.keystroke.matches(keystroke) {
