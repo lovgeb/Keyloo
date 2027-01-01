@@ -62,6 +62,14 @@ public struct KeylooPreferences: Codable, Equatable {
         self.cyborgContinueHotkey = try container.decodeIfPresent(Keystroke.self, forKey: .cyborgContinueHotkey)
             ?? Keystroke(key: .return, modifiers: [.control, .option])
     }
+
+    public func hasDifferentGlobalHotkeys(from other: KeylooPreferences) -> Bool {
+        quickLauncherHotkey != other.quickLauncherHotkey
+            || quickRecordHotkey != other.quickRecordHotkey
+            || runLastRecordedHotkey != other.runLastRecordedHotkey
+            || repeatLastRecordedHotkey != other.repeatLastRecordedHotkey
+            || cyborgContinueHotkey != other.cyborgContinueHotkey
+    }
 }
 
 @MainActor
@@ -191,7 +199,7 @@ public final class AppState {
     public let shortcutRecognizer: GlobalShortcutRecognizer
     public let wiggleDetector = MouseWiggleDetector()
     public let recorder = MacroRecorder()
-    public let runner = MacroRunner()
+    public let runner: MacroRunner
     public let persistence: MacroStorePersistence
     public let persistenceWriter: DebouncedMacroPersistence
     public let undoRedo = UndoRedoManager<[Macro]>(maxHistory: 50)
@@ -223,6 +231,7 @@ public final class AppState {
     private var wasRecording: Bool = false
     private var wasRunning: Bool = false
     private var wasWaitingForCyborg: Bool = false
+    private var lastSyncedGlobalHotkeyRevision: UInt64 = 0
     private let preferencesKey = "app.keyloo.preferences.v1"
     private let userDefaults: UserDefaults
     private let urlTriggerSecretStore: any URLTriggerSecretStore
@@ -234,7 +243,8 @@ public final class AppState {
         browserHostCache: ActiveBrowserHostCache = ActiveBrowserHostCache(),
         userDefaults: UserDefaults = .standard,
         urlTriggerSecretStore: any URLTriggerSecretStore = KeychainURLTriggerSecretStore(),
-        pasteboard: NSPasteboard = .general
+        pasteboard: NSPasteboard = .general,
+        runner: MacroRunner? = nil
     ) {
         self.persistence = persistence
         self.persistenceWriter = DebouncedMacroPersistence(
@@ -246,6 +256,7 @@ public final class AppState {
         self.userDefaults = userDefaults
         self.urlTriggerSecretStore = urlTriggerSecretStore
         self.pasteboard = pasteboard
+        self.runner = runner ?? MacroRunner()
         loadPreferences()
         loadMacros()
         setupPersistenceCallbacks()
@@ -261,7 +272,9 @@ public final class AppState {
         hotkeyConflictCache.conflicts(
             for: macro,
             in: libraryStore.macros,
-            globalActions: preferencesStore.globalActionDefinitions
+            globalActions: preferencesStore.globalActionDefinitions,
+            libraryRevision: libraryStore.shortcutRevision,
+            globalHotkeyRevision: preferencesStore.globalHotkeyRevision
         )
     }
 
@@ -299,7 +312,11 @@ public final class AppState {
 
         shortcutRecognizer.onMacroTriggered = { [weak self] macro in
             Task { @MainActor [weak self] in
-                self?.runMacro(macro)
+                guard let self = self,
+                      let currentMacro = self.macros.first(where: { $0.id == macro.id }) else {
+                    return
+                }
+                self.runMacro(currentMacro)
             }
         }
 
@@ -328,7 +345,7 @@ public final class AppState {
             guard let self = self else { return }
             if let idx = self.macros.firstIndex(where: { $0.id == macroID }) {
                 self.macros[idx].appendRunLog(log)
-                self.persistMacros()
+                self.persistMacros(syncMacroHotkeys: false)
             }
         }
 
@@ -342,7 +359,6 @@ public final class AppState {
                         self.permissions.refresh()
                     }
                     self.browserHostCache.refreshAXObserverIfNeeded()
-                    self.syncHotkeys()
                 } else {
                     self.eventMonitor.stop()
                 }
@@ -412,7 +428,9 @@ public final class AppState {
                     ? prefs.insertWaitThresholdSeconds
                     : nil
                 self.eventMonitor.trackMouseMoves = self.runner.isRunning && prefs.enableMouseWiggleAbort
-                self.syncHotkeys()
+                if self.preferencesStore.globalHotkeyRevision != self.lastSyncedGlobalHotkeyRevision {
+                    self.syncGlobalActionHotkeys(using: prefs)
+                }
                 self.onStatusIconStateChanged?()
             }
             .store(in: &cancellables)
@@ -426,13 +444,23 @@ public final class AppState {
     }
 
     public func syncHotkeys() {
+        syncMacroHotkeys()
+        syncGlobalActionHotkeys()
+    }
+
+    public func syncMacroHotkeys() {
         shortcutRecognizer.macros = macros
-        shortcutRecognizer.cyborgContinueHotkey = preferences.cyborgContinueHotkey
+    }
+
+    public func syncGlobalActionHotkeys(using prefs: KeylooPreferences? = nil) {
+        let currentPreferences = prefs ?? preferences
+        lastSyncedGlobalHotkeyRevision = preferencesStore.globalHotkeyRevision
+        shortcutRecognizer.cyborgContinueHotkey = currentPreferences.cyborgContinueHotkey
         shortcutRecognizer.globalActions = [
             RegisteredGlobalAction(
                 id: "quick-launcher",
                 name: "Quick Launcher",
-                keystroke: preferences.quickLauncherHotkey
+                keystroke: currentPreferences.quickLauncherHotkey
             ) { [weak self] in
                 Task { @MainActor [weak self] in
                     self?.toggleQuickLauncher()
@@ -441,7 +469,7 @@ public final class AppState {
             RegisteredGlobalAction(
                 id: "quick-record",
                 name: "Quick Record",
-                keystroke: preferences.quickRecordHotkey
+                keystroke: currentPreferences.quickRecordHotkey
             ) { [weak self] in
                 Task { @MainActor [weak self] in
                     self?.toggleQuickRecord()
@@ -450,7 +478,7 @@ public final class AppState {
             RegisteredGlobalAction(
                 id: "run-last",
                 name: "Run Last Recorded",
-                keystroke: preferences.runLastRecordedHotkey
+                keystroke: currentPreferences.runLastRecordedHotkey
             ) { [weak self] in
                 Task { @MainActor [weak self] in
                     self?.runLastRecordedMacro()
@@ -459,7 +487,7 @@ public final class AppState {
             RegisteredGlobalAction(
                 id: "repeat-last",
                 name: "Repeat Last Recorded",
-                keystroke: preferences.repeatLastRecordedHotkey
+                keystroke: currentPreferences.repeatLastRecordedHotkey
             ) { [weak self] in
                 Task { @MainActor [weak self] in
                     self?.promptRepeatLastRecordedMacro()
@@ -494,6 +522,7 @@ public final class AppState {
     private func loadMacros() {
         let result = persistence.loadWithRecovery()
         macros = result.macros
+        libraryStore.incrementShortcutRevision()
         selectedMacroID = macros.first?.id
         if result.hadCorruption {
             persistenceWriter.cancelPendingSave()
@@ -505,8 +534,10 @@ public final class AppState {
         }
     }
 
-    public func persistMacros() {
-        syncHotkeys()
+    public func persistMacros(syncMacroHotkeys: Bool = false) {
+        if syncMacroHotkeys {
+            self.syncMacroHotkeys()
+        }
         onStatusIconStateChanged?()
         guard !isPersistenceBlocked else {
             return
@@ -514,8 +545,10 @@ public final class AppState {
         persistenceWriter.scheduleSave(macros)
     }
 
-    public func persistMacrosImmediately() {
-        syncHotkeys()
+    public func persistMacrosImmediately(syncMacroHotkeys: Bool = false) {
+        if syncMacroHotkeys {
+            self.syncMacroHotkeys()
+        }
         onStatusIconStateChanged?()
         guard !isPersistenceBlocked else {
             return
@@ -538,7 +571,7 @@ public final class AppState {
 
     public func retryLoadMacros() {
         loadMacros()
-        syncHotkeys()
+        syncMacroHotkeys()
         onStatusIconStateChanged?()
         if !isPersistenceBlocked {
             showToast("Reloaded macro library successfully")
@@ -553,63 +586,102 @@ public final class AppState {
 
     public func acceptRecoveryAndResumeSaving() {
         clearStoreCorruptionState()
-        persistMacrosImmediately()
+        persistMacrosImmediately(syncMacroHotkeys: false)
         showToast("Resumed saving macro library")
     }
 
     public func resetStoreToStarterDefaults() {
         macros = StarterMacros.defaults()
+        libraryStore.incrementShortcutRevision()
         selectedMacroID = macros.first?.id
         undoRedo.clear()
         clearStoreCorruptionState()
-        persistMacrosImmediately()
+        persistMacrosImmediately(syncMacroHotkeys: true)
         showToast("Reset macro library to starter defaults")
     }
 
-    private func mutateMacros(_ block: (inout [Macro]) -> Void) {
-        let previous = macros
-        var next = macros
-        block(&next)
-        if next != previous {
-            undoRedo.record(previousState: previous, newState: next)
-            macros = next
-            persistMacros()
-        }
-    }
-
     private func mutateMacro(id macroID: UUID, _ block: (inout Macro) -> Void) {
-        mutateMacros { list in
-            guard let idx = list.firstIndex(where: { $0.id == macroID }) else { return }
-            block(&list[idx])
+        guard let idx = macros.firstIndex(where: { $0.id == macroID }) else { return }
+        let previousMacro = macros[idx]
+        var updatedMacro = previousMacro
+        block(&updatedMacro)
+        guard updatedMacro != previousMacro else { return }
+
+        let shortcutChanged = previousMacro.keyboardShortcut != updatedMacro.keyboardShortcut
+        let scopeChanged = previousMacro.keyboardShortcutScope != updatedMacro.keyboardShortcutScope
+        let hadOrHasShortcut = previousMacro.keyboardShortcut != nil || updatedMacro.keyboardShortcut != nil
+        let shortcutBearingNameChanged = hadOrHasShortcut && previousMacro.name != updatedMacro.name
+        let needsMacroHotkeySync = shortcutChanged || scopeChanged
+        let needsConflictRevisionBump = shortcutChanged || scopeChanged || shortcutBearingNameChanged
+
+        let previousList = macros
+        var nextList = previousList
+        nextList[idx] = updatedMacro
+        undoRedo.recordUnchecked(previousState: previousList)
+        macros = nextList
+        if needsConflictRevisionBump {
+            libraryStore.incrementShortcutRevision()
         }
+        persistMacros(syncMacroHotkeys: needsMacroHotkeySync)
     }
 
-    private func mutateAction(
+    private func mutateSingleAction(
         id actionID: UUID,
         in macroID: UUID,
-        _ block: (inout [MacroAction], Int) -> Void
+        _ block: (inout MacroAction) -> Void
     ) {
-        mutateMacro(id: macroID) { macro in
-            guard let idx = macro.actions.firstIndex(where: { $0.id == actionID }) else { return }
-            block(&macro.actions, idx)
+        guard let macroIndex = macros.firstIndex(where: { $0.id == macroID }),
+              let actionIndex = macros[macroIndex].actions.firstIndex(where: { $0.id == actionID }) else {
+            return
         }
+        let previousAction = macros[macroIndex].actions[actionIndex]
+        var updatedAction = previousAction
+        block(&updatedAction)
+        guard updatedAction != previousAction else { return }
+
+        let previousList = macros
+        var nextList = previousList
+        nextList[macroIndex].actions[actionIndex] = updatedAction
+        undoRedo.recordUnchecked(previousState: previousList)
+        macros = nextList
+        persistMacros(syncMacroHotkeys: false)
+    }
+
+    private func mutateActions(
+        in macroID: UUID,
+        _ block: (inout [MacroAction]) -> Void
+    ) {
+        guard let macroIndex = macros.firstIndex(where: { $0.id == macroID }) else { return }
+        let previousActions = macros[macroIndex].actions
+        var updatedActions = previousActions
+        block(&updatedActions)
+        guard updatedActions != previousActions else { return }
+
+        let previousList = macros
+        var nextList = previousList
+        nextList[macroIndex].actions = updatedActions
+        undoRedo.recordUnchecked(previousState: previousList)
+        macros = nextList
+        persistMacros(syncMacroHotkeys: false)
     }
 
     public func undo() {
         guard let restored = undoRedo.undo(currentState: macros) else { return }
         macros = restored
+        libraryStore.incrementShortcutRevision()
         if selectedMacroID != nil && !macros.contains(where: { $0.id == selectedMacroID }) {
             selectedMacroID = macros.first?.id
         }
-        persistMacros()
+        persistMacros(syncMacroHotkeys: true)
         showToast("Undid last change")
     }
 
     public func redo() {
         guard let restored = undoRedo.redo(currentState: macros) else { return }
         macros = restored
+        libraryStore.incrementShortcutRevision()
         if selectedMacroID == nil { selectedMacroID = macros.first?.id }
-        persistMacros()
+        persistMacros(syncMacroHotkeys: true)
         showToast("Redid change")
     }
 
@@ -721,9 +793,12 @@ public final class AppState {
     @discardableResult
     public func createMacro(name: String = "New Macro", actions: [MacroAction] = []) -> Macro {
         let macro = Macro(name: name, actions: actions)
-        mutateMacros { list in
-            list.insert(macro, at: 0)
-        }
+        let previous = macros
+        var next = previous
+        next.insert(macro, at: 0)
+        undoRedo.recordUnchecked(previousState: previous)
+        macros = next
+        persistMacros(syncMacroHotkeys: false)
         selectedMacroID = macro.id
         return macro
     }
@@ -739,19 +814,31 @@ public final class AppState {
             a.id = UUID()
             return a
         }
-        mutateMacros { list in
-            if let idx = list.firstIndex(where: { $0.id == macro.id }) {
-                list.insert(copy, at: idx + 1)
-            } else {
-                list.append(copy)
-            }
+        let previous = macros
+        var next = previous
+        if let idx = next.firstIndex(where: { $0.id == macro.id }) {
+            next.insert(copy, at: idx + 1)
+        } else {
+            next.append(copy)
         }
+        undoRedo.recordUnchecked(previousState: previous)
+        macros = next
+        persistMacros(syncMacroHotkeys: false)
         selectedMacroID = copy.id
     }
 
     public func deleteMacro(_ macro: Macro) {
-        mutateMacros { list in
-            list.removeAll { $0.id == macro.id }
+        let removedHadShortcut = macros.contains { $0.id == macro.id && $0.keyboardShortcut != nil }
+        let previous = macros
+        var next = previous
+        next.removeAll { $0.id == macro.id }
+        if next.count != previous.count {
+            undoRedo.recordUnchecked(previousState: previous)
+            macros = next
+            if removedHadShortcut {
+                libraryStore.incrementShortcutRevision()
+            }
+            persistMacros(syncMacroHotkeys: removedHadShortcut)
         }
         if selectedMacroID == macro.id {
             selectedMacroID = macros.first?.id
@@ -759,9 +846,21 @@ public final class AppState {
     }
 
     public func moveMacros(from source: IndexSet, to destination: Int) {
-        mutateMacros { list in
-            list.move(fromOffsets: source, toOffset: destination)
+        let previous = macros
+        var next = previous
+        next.move(fromOffsets: source, toOffset: destination)
+        let orderChanged = zip(previous, next).contains { $0.id != $1.id }
+        guard orderChanged else { return }
+
+        let movedShortcutBearingMacro = source.contains { idx in
+            idx < previous.count && previous[idx].keyboardShortcut != nil
         }
+        undoRedo.recordUnchecked(previousState: previous)
+        macros = next
+        if movedShortcutBearingMacro {
+            libraryStore.incrementShortcutRevision()
+        }
+        persistMacros(syncMacroHotkeys: movedShortcutBearingMacro)
     }
 
     public func canMoveMacro(id macroID: UUID, offset: Int) -> Bool {
@@ -790,30 +889,28 @@ public final class AppState {
     }
 
     public func updateMacro(_ macro: Macro) {
-        mutateMacros { list in
-            if let idx = list.firstIndex(where: { $0.id == macro.id }) {
-                list[idx] = macro
-            }
+        mutateMacro(id: macro.id) { current in
+            current = macro
         }
     }
 
     // MARK: - Action Editing
 
     public func addAction(_ kind: MacroActionKind, to macroID: UUID) {
-        mutateMacro(id: macroID) { macro in
-            macro.actions.append(MacroAction(kind: kind))
+        mutateActions(in: macroID) { actions in
+            actions.append(MacroAction(kind: kind))
         }
     }
 
     public func updateAction(_ action: MacroAction, in macroID: UUID) {
-        mutateAction(id: action.id, in: macroID) { actions, idx in
-            actions[idx] = action
+        mutateSingleAction(id: action.id, in: macroID) { current in
+            current = action
         }
     }
 
     public func deleteAction(id actionID: UUID, from macroID: UUID) {
-        mutateMacro(id: macroID) { macro in
-            macro.actions.removeAll { $0.id == actionID }
+        mutateActions(in: macroID) { actions in
+            actions.removeAll { $0.id == actionID }
         }
         if focusedActionID == actionID {
             focusedActionID = nil
@@ -821,8 +918,8 @@ public final class AppState {
     }
 
     public func moveActions(in macroID: UUID, from source: IndexSet, to destination: Int) {
-        mutateMacro(id: macroID) { macro in
-            macro.actions.move(fromOffsets: source, toOffset: destination)
+        mutateActions(in: macroID) { actions in
+            actions.move(fromOffsets: source, toOffset: destination)
         }
     }
 
@@ -892,24 +989,27 @@ public final class AppState {
     }
 
     public func convertTypedTextToPaste(actionID: UUID, in macroID: UUID) {
-        mutateAction(id: actionID, in: macroID) { actions, idx in
-            guard let converted = actions[idx].convertedTypedTextToPaste() else { return }
-            actions[idx] = converted
+        mutateSingleAction(id: actionID, in: macroID) { action in
+            guard let converted = action.convertedTypedTextToPaste() else { return }
+            action = converted
         }
     }
 
     public func convertTypedTextToKeystrokes(actionID: UUID, in macroID: UUID) {
-        mutateAction(id: actionID, in: macroID) { actions, idx in
-            guard let expanded = actions[idx].convertedTypedTextToKeystrokes() else { return }
+        mutateActions(in: macroID) { actions in
+            guard let idx = actions.firstIndex(where: { $0.id == actionID }),
+                  let expanded = actions[idx].convertedTypedTextToKeystrokes() else {
+                return
+            }
             actions.remove(at: idx)
             actions.insert(contentsOf: expanded, at: idx)
         }
     }
 
     public func convertClickToCoordinate(actionID: UUID, in macroID: UUID) {
-        mutateAction(id: actionID, in: macroID) { actions, idx in
-            guard let converted = actions[idx].convertedClickToCoordinate() else { return }
-            actions[idx] = converted
+        mutateSingleAction(id: actionID, in: macroID) { action in
+            guard let converted = action.convertedClickToCoordinate() else { return }
+            action = converted
         }
     }
 
@@ -925,8 +1025,8 @@ public final class AppState {
         showToast("Click the new target UI element (Esc × 2 to cancel)")
         recorder.startElementPicking { [weak self] newKind in
             guard let self = self, let newKind = newKind else { return }
-            self.mutateAction(id: actionID, in: macroID) { actions, idx in
-                actions[idx].kind = newKind
+            self.mutateSingleAction(id: actionID, in: macroID) { action in
+                action.kind = newKind
             }
             self.showToast("Updated click target")
         }
@@ -956,11 +1056,11 @@ public final class AppState {
         let result = recorder.stopRecording()
 
         if let targetID = recordingTargetMacroID,
-           let idx = macros.firstIndex(where: { $0.id == targetID }) {
-            mutateMacros { list in
-                list[idx].actions.append(contentsOf: result.actions)
-                list[idx].startedRecordingAt = result.startedAt
-                list[idx].stoppedRecordingAt = result.stoppedAt
+           macros.contains(where: { $0.id == targetID }) {
+            mutateMacro(id: targetID) { macro in
+                macro.actions.append(contentsOf: result.actions)
+                macro.startedRecordingAt = result.startedAt
+                macro.stoppedRecordingAt = result.stoppedAt
             }
             selectedMacroID = targetID
             lastRecordedMacroID = targetID
@@ -981,9 +1081,12 @@ public final class AppState {
                 recordingTargetMacroID = nil
                 return
             }
-            mutateMacros { list in
-                list.insert(macro, at: 0)
-            }
+            let previous = macros
+            var next = previous
+            next.insert(macro, at: 0)
+            undoRedo.recordUnchecked(previousState: previous)
+            macros = next
+            persistMacros(syncMacroHotkeys: false)
             selectedMacroID = macro.id
             lastRecordedMacroID = macro.id
             showToast("Saved \"\(macro.name)\" (\(macro.actions.count) step(s))")
@@ -1278,10 +1381,8 @@ public final class AppState {
             return false
         }
         if !macro.allowURLTrigger {
-            mutateMacros { list in
-                if let idx = list.firstIndex(where: { $0.id == macro.id }) {
-                    list[idx].allowURLTrigger = true
-                }
+            mutateMacro(id: macro.id) { current in
+                current.allowURLTrigger = true
             }
         }
         let url = MacroURLParser.makeRunURL(for: macro, token: secret)
@@ -1362,8 +1463,17 @@ public final class AppState {
         pendingImportPlan = nil
         pendingImportSourceName = nil
 
-        mutateMacros { list in
-            list.insert(contentsOf: macrosToImport, at: 0)
+        if !macrosToImport.isEmpty {
+            let importedHasShortcut = macrosToImport.contains { $0.keyboardShortcut != nil }
+            let previous = macros
+            var next = previous
+            next.insert(contentsOf: macrosToImport, at: 0)
+            undoRedo.recordUnchecked(previousState: previous)
+            macros = next
+            if importedHasShortcut {
+                libraryStore.incrementShortcutRevision()
+            }
+            persistMacros(syncMacroHotkeys: importedHasShortcut)
         }
         selectedMacroID = macrosToImport.first?.id
         showToast("Imported \(macrosToImport.count) macro(s)")

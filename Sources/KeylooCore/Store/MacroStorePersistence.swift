@@ -366,6 +366,11 @@ public final class UndoRedoManager<State: Equatable> {
 
     public func record(previousState: State, newState: State) {
         guard previousState != newState else { return }
+        recordUnchecked(previousState: previousState)
+    }
+
+    /// Records a verified state transition without re-evaluating `State` equality.
+    public func recordUnchecked(previousState: State) {
         push(previousState, to: &undoStack)
         redoStack.removeAll()
     }

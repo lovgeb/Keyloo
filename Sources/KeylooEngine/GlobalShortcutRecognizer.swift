@@ -37,6 +37,8 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
         var macros: [Macro] = []
         var globalActionsByKeystroke: [NormalizedKeystroke: RegisteredGlobalAction] = [:]
         var macrosByKeystroke: [NormalizedKeystroke: MacroBucket] = [:]
+        var macroIndexRebuildCount: Int = 0
+        var globalActionIndexRebuildCount: Int = 0
         var suppressMacroTriggers: Bool = false
         var isWaitingForCyborgEnter: Bool = false
         var isWaitingForCyborg: Bool = false
@@ -57,6 +59,16 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
 
     public let browserHostCache: ActiveBrowserHostCache
 
+    /// Number of times the global action lookup index has been rebuilt.
+    public var globalActionIndexRebuildCount: Int {
+        lock.withLock { state.globalActionIndexRebuildCount }
+    }
+
+    /// Number of times the macro shortcut lookup index has been rebuilt.
+    public var macroIndexRebuildCount: Int {
+        lock.withLock { state.macroIndexRebuildCount }
+    }
+
     public var globalActions: [RegisteredGlobalAction] {
         get { lock.withLock { state.globalActions } }
         set {
@@ -64,6 +76,7 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
             lock.withLock {
                 state.globalActions = newValue
                 state.globalActionsByKeystroke = index
+                state.globalActionIndexRebuildCount += 1
             }
         }
     }
@@ -75,6 +88,7 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
             lock.withLock {
                 state.macros = newValue
                 state.macrosByKeystroke = index
+                state.macroIndexRebuildCount += 1
             }
         }
     }
