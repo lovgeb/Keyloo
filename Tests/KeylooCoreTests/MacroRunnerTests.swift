@@ -750,6 +750,8 @@ final class MacroRunnerTests: XCTestCase {
         item.setData(rtfData, forType: .rtf)
         pasteboard.clearContents()
         XCTAssertTrue(pasteboard.writeObjects([item]))
+        let originalItemTypes = pasteboard.pasteboardItems?.first?.types
+        let originalPlainText = pasteboard.string(forType: .string)
 
         let aborted = AtomicBox(false)
         var deps = makeTestDependencies(clock: clock)
@@ -779,6 +781,8 @@ final class MacroRunnerTests: XCTestCase {
 
         let restoredItem = try XCTUnwrap(pasteboard.pasteboardItems?.first)
         XCTAssertEqual(restoredItem.data(forType: .rtf), rtfData)
-        XCTAssertNil(pasteboard.string(forType: .string))
+        XCTAssertEqual(restoredItem.types, originalItemTypes)
+        XCTAssertEqual(pasteboard.string(forType: .string), originalPlainText)
+        XCTAssertNotEqual(pasteboard.string(forType: .string), "Aborted Text")
     }
 }
