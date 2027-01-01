@@ -1,4 +1,6 @@
 import AppKit
+import Combine
+import Keyloo
 import KeylooCore
 import XCTest
 
@@ -112,6 +114,249 @@ final class MacroRunnerTests: XCTestCase {
         XCTAssertFalse(log.succeeded)
         XCTAssertTrue(log.aborted)
         XCTAssertTrue(mock.recorded.isEmpty)
+    }
+
+    @MainActor
+    func testCyborgWaitWithContinueOnEnterFalse() async {
+        let mock = MockExecutor()
+        let runner = MacroRunner(executor: mock)
+
+        let macro = Macro(
+            name: "Manual Continue",
+            actions: [
+                MacroAction(kind: .typedText(text: "Before")),
+                MacroAction(kind: .cyborgWait(prompt: "Type multi-line notes", continueOnEnter: false)),
+                MacroAction(kind: .typedText(text: "After"))
+            ]
+        )
+
+        let task = Task { @MainActor in
+            await runner.run(macro: macro, allMacros: [macro])
+        }
+
+        for _ in 0..<40 where !runner.isWaitingForCyborg {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(runner.isWaitingForCyborg)
+        XCTAssertFalse(runner.cyborgContinueOnEnter)
+        XCTAssertEqual(runner.cyborgPrompt, "Type multi-line notes")
+        XCTAssertEqual(mock.recorded, [.typedText(text: "Before")])
+
+        runner.resumeCyborgWait()
+        let log = await task.value
+        XCTAssertTrue(log.succeeded)
+        XCTAssertFalse(runner.isWaitingForCyborg)
+        XCTAssertEqual(mock.recorded, [.typedText(text: "Before"), .typedText(text: "After")])
+    }
+
+    @MainActor
+    func testSequentialCyborgWaitsUpdateContinueOnEnterBeforeWaitingFlag() async {
+        let mock = MockExecutor()
+        let runner = MacroRunner(executor: mock)
+
+        var observedWaits: [(prompt: String, continueOnEnter: Bool)] = []
+        var cancellables = Set<AnyCancellable>()
+        runner.$isWaitingForCyborg
+            .sink { isWaiting in
+                if isWaiting {
+                    observedWaits.append((prompt: runner.cyborgPrompt, continueOnEnter: runner.cyborgContinueOnEnter))
+                }
+            }
+            .store(in: &cancellables)
+
+        let macro = Macro(
+            name: "Sequential Cyborg Waits",
+            actions: [
+                MacroAction(kind: .cyborgWait(prompt: "First", continueOnEnter: true)),
+                MacroAction(kind: .cyborgWait(prompt: "Second", continueOnEnter: false)),
+                MacroAction(kind: .typedText(text: "Done"))
+            ]
+        )
+
+        let task = Task { @MainActor in
+            await runner.run(macro: macro, allMacros: [macro])
+        }
+
+        for _ in 0..<40 where !runner.isWaitingForCyborg {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(runner.isWaitingForCyborg)
+        XCTAssertEqual(runner.cyborgPrompt, "First")
+        XCTAssertTrue(runner.cyborgContinueOnEnter)
+
+        runner.resumeCyborgWait()
+
+        for _ in 0..<40 where !(runner.isWaitingForCyborg && runner.cyborgPrompt == "Second") {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(runner.isWaitingForCyborg)
+        XCTAssertEqual(runner.cyborgPrompt, "Second")
+        XCTAssertFalse(runner.cyborgContinueOnEnter)
+
+        runner.resumeCyborgWait()
+        let log = await task.value
+        XCTAssertTrue(log.succeeded)
+        XCTAssertEqual(mock.recorded, [.typedText(text: "Done")])
+        XCTAssertEqual(observedWaits.count, 2)
+        XCTAssertEqual(observedWaits.first?.prompt, "First")
+        XCTAssertEqual(observedWaits.first?.continueOnEnter, true)
+        XCTAssertEqual(observedWaits.last?.prompt, "Second")
+        XCTAssertEqual(observedWaits.last?.continueOnEnter, false)
+    }
+
+    func testGlobalShortcutRecognizerPassesThroughReturnWhenCyborgEnterDisabled() {
+        let recognizer = GlobalShortcutRecognizer(activeAppBundleIDProvider: { nil })
+        var continueCount = 0
+        recognizer.onCyborgEnterPressed = { continueCount += 1 }
+
+        recognizer.isWaitingForCyborg = true
+        recognizer.isWaitingForCyborgEnter = false
+        XCTAssertFalse(recognizer.handleKeystroke(Keystroke(key: .return)))
+        XCTAssertFalse(recognizer.handleKeystroke(Keystroke(key: .keypadEnter)))
+        XCTAssertEqual(continueCount, 0)
+
+        recognizer.isWaitingForCyborgEnter = true
+        XCTAssertTrue(recognizer.handleKeystroke(Keystroke(key: .return)))
+        XCTAssertTrue(recognizer.handleKeystroke(Keystroke(key: .keypadEnter)))
+        XCTAssertEqual(continueCount, 2)
+    }
+
+    @MainActor
+    func testAppStateGatesCyborgEnterInterceptionAcrossSequentialWaits() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("keyloo-cyborg-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let storeURL = tempDir.appendingPathComponent("macros.json")
+        let persistence = MacroStorePersistence(fileURL: storeURL)
+        try persistence.save([])
+
+        let suiteName = "app.keyloo.cyborg.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
+        let mock = MockExecutor()
+        let runner = MacroRunner(executor: mock)
+        let appState = AppState(
+            persistence: persistence,
+            persistenceDebounceInterval: 60.0,
+            userDefaults: defaults,
+            runner: runner
+        )
+        let writer = appState.persistenceWriter
+        addTeardownBlock {
+            writer.cancelPendingSave()
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let macro = Macro(
+            name: "Gated Return Flow",
+            actions: [
+                MacroAction(kind: .cyborgWait(prompt: "Enter OK", continueOnEnter: true)),
+                MacroAction(kind: .cyborgWait(prompt: "Manual only", continueOnEnter: false)),
+                MacroAction(kind: .typedText(text: "Finished"))
+            ]
+        )
+
+        let task = Task { @MainActor in
+            await runner.run(macro: macro, allMacros: [macro])
+        }
+
+        let recognizer = appState.shortcutRecognizer
+        for _ in 0..<40 where !(runner.isWaitingForCyborg && recognizer.isWaitingForCyborgEnter) {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(recognizer.isWaitingForCyborg)
+        XCTAssertTrue(recognizer.isWaitingForCyborgEnter)
+        XCTAssertTrue(recognizer.handleKeystroke(Keystroke(key: .return)))
+
+        for _ in 0..<40 where !(runner.isWaitingForCyborg && runner.cyborgPrompt == "Manual only") {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        for _ in 0..<40 where !(recognizer.isWaitingForCyborg && !recognizer.isWaitingForCyborgEnter) {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(recognizer.isWaitingForCyborg)
+        XCTAssertFalse(recognizer.isWaitingForCyborgEnter)
+        XCTAssertFalse(recognizer.handleKeystroke(Keystroke(key: .return)))
+        XCTAssertFalse(recognizer.handleKeystroke(Keystroke(key: .keypadEnter)))
+        XCTAssertTrue(runner.isWaitingForCyborg)
+
+        XCTAssertTrue(recognizer.handleKeystroke(appState.preferences.cyborgContinueHotkey))
+        let log = await task.value
+        XCTAssertTrue(log.succeeded)
+        XCTAssertEqual(mock.recorded, [.typedText(text: "Finished")])
+    }
+
+    func testFloatingHUDPanelVisibilityAndPositionResetRules() {
+        let primaryScreen = NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let externalScreen = NSRect(x: 1440, y: 0, width: 1920, height: 1080)
+
+        let draggedOnPrimary = NSRect(x: 220, y: 340, width: 320, height: 72)
+        let draggedOnExternal = NSRect(x: 1800, y: 600, width: 320, height: 72)
+        let partiallyVisible = NSRect(x: 1400, y: 300, width: 320, height: 72)
+        let touchingEdgeOnly = NSRect(x: 1440, y: 300, width: 320, height: 72)
+
+        // First presentation always positions near top-center
+        XCTAssertTrue(
+            FloatingHUDPanel.shouldPositionNearTopCenter(
+                hasPositioned: false,
+                frame: draggedOnPrimary,
+                visibleFrames: [primaryScreen]
+            )
+        )
+
+        // Subsequent transitions preserve a valid user-dragged frame on screen
+        XCTAssertTrue(FloatingHUDPanel.isFrameVisible(draggedOnPrimary, on: [primaryScreen]))
+        XCTAssertFalse(
+            FloatingHUDPanel.shouldPositionNearTopCenter(
+                hasPositioned: true,
+                frame: draggedOnPrimary,
+                visibleFrames: [primaryScreen]
+            )
+        )
+        XCTAssertTrue(FloatingHUDPanel.isFrameVisible(partiallyVisible, on: [primaryScreen]))
+        XCTAssertFalse(
+            FloatingHUDPanel.shouldPositionNearTopCenter(
+                hasPositioned: true,
+                frame: partiallyVisible,
+                visibleFrames: [primaryScreen]
+            )
+        )
+
+        // Dragged frame on external display stays put while connected, resets when disconnected
+        XCTAssertTrue(FloatingHUDPanel.isFrameVisible(draggedOnExternal, on: [primaryScreen, externalScreen]))
+        XCTAssertFalse(
+            FloatingHUDPanel.shouldPositionNearTopCenter(
+                hasPositioned: true,
+                frame: draggedOnExternal,
+                visibleFrames: [primaryScreen, externalScreen]
+            )
+        )
+        XCTAssertFalse(FloatingHUDPanel.isFrameVisible(draggedOnExternal, on: [primaryScreen]))
+        XCTAssertTrue(
+            FloatingHUDPanel.shouldPositionNearTopCenter(
+                hasPositioned: true,
+                frame: draggedOnExternal,
+                visibleFrames: [primaryScreen]
+            )
+        )
+
+        // Edge-only contact or empty screen list requires repositioning
+        XCTAssertFalse(FloatingHUDPanel.isFrameVisible(touchingEdgeOnly, on: [primaryScreen]))
+        XCTAssertTrue(
+            FloatingHUDPanel.shouldPositionNearTopCenter(
+                hasPositioned: true,
+                frame: touchingEdgeOnly,
+                visibleFrames: [primaryScreen]
+            )
+        )
+        XCTAssertFalse(FloatingHUDPanel.isFrameVisible(draggedOnPrimary, on: []))
+        XCTAssertTrue(
+            FloatingHUDPanel.shouldPositionNearTopCenter(
+                hasPositioned: true,
+                frame: draggedOnPrimary,
+                visibleFrames: []
+            )
+        )
     }
 
     @MainActor
