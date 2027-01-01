@@ -8,14 +8,28 @@ import Foundation
 public final class ActiveBrowserHostCache: @unchecked Sendable {
     public typealias HostFetcher = @Sendable (_ bundleID: String) -> String?
 
-    public static let supportedBrowserBundleIDs: Set<String> = [
-        "com.apple.safari",
-        "com.google.chrome",
-        "com.google.chrome.canary",
-        "company.thebrowser.browser",
-        "com.brave.browser",
-        "com.microsoft.edgemac"
+    public struct SupportedBrowser: Equatable, Hashable, Sendable {
+        public let bundleID: String
+        public let name: String
+
+        public init(bundleID: String, name: String) {
+            self.bundleID = bundleID
+            self.name = name
+        }
+    }
+
+    public static let supportedBrowsers: [SupportedBrowser] = [
+        SupportedBrowser(bundleID: "com.apple.safari", name: "Safari"),
+        SupportedBrowser(bundleID: "com.google.chrome", name: "Chrome"),
+        SupportedBrowser(bundleID: "com.google.chrome.canary", name: "Chrome Canary"),
+        SupportedBrowser(bundleID: "company.thebrowser.browser", name: "Arc"),
+        SupportedBrowser(bundleID: "com.brave.browser", name: "Brave"),
+        SupportedBrowser(bundleID: "com.microsoft.edgemac", name: "Edge")
     ]
+
+    public static let supportedBrowserNames: [String] = supportedBrowsers.map(\.name)
+
+    public static let supportedBrowserBundleIDs: Set<String> = Set(supportedBrowsers.map(\.bundleID))
 
     private struct BundleRefreshState {
         var isInFlight: Bool = false

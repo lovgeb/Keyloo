@@ -519,4 +519,16 @@ final class ActiveBrowserHostCacheTests: XCTestCase {
         XCTAssertEqual(recordedDetaches.count, 1)
         XCTAssertEqual(recordedDetaches, [false])
     }
+
+    func testSupportedBrowserNamesMatchSupportedBundleIdentifiers() {
+        XCTAssertEqual(
+            ActiveBrowserHostCache.supportedBrowserNames,
+            ["Safari", "Chrome", "Chrome Canary", "Arc", "Brave", "Edge"]
+        )
+        XCTAssertEqual(
+            Set(ActiveBrowserHostCache.supportedBrowsers.map(\.bundleID)),
+            ActiveBrowserHostCache.supportedBrowserBundleIDs
+        )
+        XCTAssertEqual(ActiveBrowserHostCache.supportedBrowsers.count, 6)
+    }
 }

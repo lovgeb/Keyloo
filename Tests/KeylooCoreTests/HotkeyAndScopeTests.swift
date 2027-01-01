@@ -808,4 +808,62 @@ final class HotkeyAndScopeTests: XCTestCase {
         XCTAssertEqual(hideCount, 1)
         XCTAssertTrue(appState.conflictPaletteStore.entries.isEmpty)
     }
+
+    func testWebsiteHostValidationAcceptsValidHostsAndRejectsMalformedInputs() {
+        XCTAssertEqual(
+            ShortcutScope.validateWebsiteHost("https://www.GitHub.com/orgs/keyloo"),
+            .success("github.com")
+        )
+        XCTAssertEqual(
+            ShortcutScope.validateWebsiteHost("https://www.GitHub.com/pulls"),
+            .success("github.com")
+        )
+        XCTAssertEqual(
+            ShortcutScope.validateWebsiteHost("  www.GitHub.com/issues  "),
+            .success("github.com")
+        )
+        XCTAssertEqual(
+            ShortcutScope.validateWebsiteHost("api.gist.github.com"),
+            .success("api.gist.github.com")
+        )
+        XCTAssertEqual(
+            ShortcutScope.validateWebsiteHost("localhost"),
+            .success("localhost")
+        )
+
+        XCTAssertEqual(ShortcutScope.validateWebsiteHost(""), .failure(.empty))
+        XCTAssertEqual(ShortcutScope.validateWebsiteHost("   "), .failure(.empty))
+        XCTAssertEqual(ShortcutScope.validateWebsiteHost("///"), .failure(.empty))
+        XCTAssertEqual(ShortcutScope.validateWebsiteHost("www."), .failure(.empty))
+        XCTAssertEqual(ShortcutScope.validateWebsiteHost("https://www."), .failure(.empty))
+
+        XCTAssertEqual(ShortcutScope.validateWebsiteHost("https:"), .failure(.schemeOnly))
+        XCTAssertEqual(ShortcutScope.validateWebsiteHost("http:"), .failure(.schemeOnly))
+        XCTAssertEqual(ShortcutScope.validateWebsiteHost("https://"), .failure(.schemeOnly))
+        XCTAssertEqual(ShortcutScope.validateWebsiteHost("https:///path"), .failure(.schemeOnly))
+
+        XCTAssertEqual(ShortcutScope.validateWebsiteHost("github.com:8080"), .failure(.containsPort))
+        XCTAssertEqual(ShortcutScope.validateWebsiteHost("https://github.com:8080/pulls"), .failure(.containsPort))
+        XCTAssertEqual(ShortcutScope.validateWebsiteHost("localhost:3000"), .failure(.containsPort))
+
+        XCTAssertEqual(ShortcutScope.validateWebsiteHost("git hub.com"), .failure(.containsWhitespace))
+        XCTAssertEqual(ShortcutScope.validateWebsiteHost("github.com /pulls"), .failure(.containsWhitespace))
+
+        XCTAssertEqual(ShortcutScope.validateWebsiteHost("github..com"), .failure(.invalidHost))
+        XCTAssertEqual(ShortcutScope.validateWebsiteHost(".github.com"), .failure(.invalidHost))
+        XCTAssertEqual(ShortcutScope.validateWebsiteHost("github.com."), .failure(.invalidHost))
+        XCTAssertEqual(ShortcutScope.validateWebsiteHost("-github.com"), .failure(.invalidHost))
+        XCTAssertEqual(ShortcutScope.validateWebsiteHost("user@github.com"), .failure(.invalidHost))
+
+        let allErrors: [WebsiteHostValidationError] = [
+            .empty,
+            .containsWhitespace,
+            .schemeOnly,
+            .containsPort,
+            .invalidHost
+        ]
+        for error in allErrors {
+            XCTAssertFalse(error.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+    }
 }

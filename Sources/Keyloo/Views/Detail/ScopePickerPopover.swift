@@ -5,13 +5,22 @@ import SwiftUI
 public struct ScopePickerPopover: View {
     @Binding var scope: ShortcutScope
     @Environment(\.dismiss) private var dismiss
-    @ObservedObject private var runningAppsStore = RunningAppsStore.shared
+    private let runningAppsStore: RunningAppsStore
 
     @State private var websiteHost: String = ""
+    @State private var websiteErrorMessage: String?
     private var metrics = KeylooScaledMetrics()
 
-    public init(scope: Binding<ShortcutScope>) {
+    public init(scope: Binding<ShortcutScope>, runningAppsStore: RunningAppsStore? = nil) {
         self._scope = scope
+        self.runningAppsStore = runningAppsStore ?? .shared
+    }
+
+    private var selectedAppBundleID: String? {
+        if case .app(let bundleID, _) = scope {
+            return bundleID
+        }
+        return nil
     }
 
     public var body: some View {
@@ -32,76 +41,73 @@ public struct ScopePickerPopover: View {
 
             Divider()
 
-            SectionHeading(
-                "Website (in supported browsers)",
-                font: KeylooTypography.footnoteMedium,
-                color: .secondary,
-                level: .h2
-            )
+            VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+                SectionHeading(
+                    "Website (in supported browsers)",
+                    font: KeylooTypography.footnoteMedium,
+                    color: .secondary,
+                    level: .h2
+                )
 
-            HStack(spacing: metrics.compactSpacing) {
-                TextField("e.g. github.com", text: $websiteHost)
-                    .textFieldStyle(.roundedBorder)
-                    .font(KeylooTypography.callout)
-                Button("Set") {
-                    let normalized = ShortcutScope.normalizeHost(websiteHost)
-                    if !normalized.isEmpty {
-                        scope = .website(host: normalized)
-                        dismiss()
+                Text(
+                    "Supported browsers: \(ActiveBrowserHostCache.supportedBrowserNames.joined(separator: ", "))"
+                )
+                .font(KeylooTypography.caption)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: metrics.compactSpacing) {
+                    TextField("e.g. github.com", text: $websiteHost)
+                        .textFieldStyle(.roundedBorder)
+                        .font(KeylooTypography.callout)
+                        .onSubmit {
+                            submitWebsiteHost()
+                        }
+                        .onChange(of: websiteHost) { _ in
+                            if websiteErrorMessage != nil {
+                                websiteErrorMessage = nil
+                            }
+                        }
+                    Button("Set") {
+                        submitWebsiteHost()
+                    }
+                    .controlSize(.small)
+                    .disabled(websiteHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+
+                if let errorMessage = websiteErrorMessage {
+                    HStack(alignment: .top, spacing: 4) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(KeylooTypography.smallIcon)
+                            .foregroundColor(Color.keylooRecordIcon)
+                            .padding(.top, 1)
+                            .accessibilityHidden(true)
+                        Text(errorMessage)
+                            .font(KeylooTypography.footnote)
+                            .foregroundColor(KeylooTheme.recordText)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .controlSize(.small)
-                .disabled(websiteHost.trimmingCharacters(in: .whitespaces).isEmpty)
             }
 
             Divider()
 
             SectionHeading(
-                "Specific App (running apps)",
+                "Specific App",
                 font: KeylooTypography.footnoteMedium,
                 color: .secondary,
                 level: .h2
             )
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(runningAppsStore.installedApps(), id: \.bundleID) { app in
-                        let isSelected: Bool = {
-                            if case .app(let id, _) = scope { return id == app.bundleID }
-                            return false
-                        }()
-                        Button {
-                            scope = .app(bundleID: app.bundleID, appName: app.name)
-                            dismiss()
-                        } label: {
-                            HStack(spacing: metrics.controlSpacing) {
-                                AppIconView(bundleID: app.bundleID, size: metrics.appIconMedium)
-                                Text(app.name)
-                                    .font(KeylooTypography.callout)
-                                    .lineLimit(2)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                Spacer()
-                                if isSelected {
-                                    Image(systemName: "checkmark")
-                                        .font(KeylooTypography.smallIconSemibold)
-                                        .foregroundColor(.accentColor)
-                                }
-                            }
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 4)
-                            .contentShape(Rectangle())
-                            .background(
-                                RoundedRectangle(cornerRadius: 6).fill(
-                                    isSelected ? Color.accentColor.opacity(0.12) : Color.clear))
-                        }
-                        .buttonStyle(.accessibleIcon(cornerRadius: 6))
-                    }
-                }
+            SearchableAppPickerView(
+                selectedBundleID: selectedAppBundleID,
+                runningAppsStore: runningAppsStore,
+                listMinHeight: KeylooLayoutBounds.scopePopoverListMinHeight,
+                listMaxHeight: 220
+            ) { app in
+                scope = .app(bundleID: app.bundleID, appName: app.name)
+                dismiss()
             }
-            .frame(
-                minHeight: KeylooLayoutBounds.scopePopoverListMinHeight,
-                maxHeight: KeylooLayoutBounds.scopePopoverListMaxHeight
-            )
         }
         .padding(12)
         .frame(
@@ -110,9 +116,21 @@ public struct ScopePickerPopover: View {
             maxWidth: KeylooLayoutBounds.scopePopoverMaxWidth
         )
         .onAppear {
+            websiteErrorMessage = nil
             if case .website(let host) = scope {
                 websiteHost = host
             }
+        }
+    }
+
+    private func submitWebsiteHost() {
+        switch ShortcutScope.validateWebsiteHost(websiteHost) {
+        case .success(let normalized):
+            websiteErrorMessage = nil
+            scope = .website(host: normalized)
+            dismiss()
+        case .failure(let error):
+            websiteErrorMessage = error.message
         }
     }
 

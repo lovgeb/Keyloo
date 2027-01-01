@@ -1476,9 +1476,10 @@ private struct DockItemPickerView: View {
 
 @MainActor
 private struct ActivateAppPickerView: View {
-    @ObservedObject private var runningAppsStore: RunningAppsStore
+    private let runningAppsStore: RunningAppsStore
     let app: AppReference
     let onSelectApp: @MainActor (AppReference) -> Void
+    @State private var showAppPicker = false
     private var metrics = KeylooScaledMetrics()
 
     init(
@@ -1487,32 +1488,57 @@ private struct ActivateAppPickerView: View {
         onSelectApp: @escaping @MainActor (AppReference) -> Void
     ) {
         self.app = app
-        self._runningAppsStore = ObservedObject(wrappedValue: runningAppsStore ?? .shared)
+        self.runningAppsStore = runningAppsStore ?? .shared
         self.onSelectApp = onSelectApp
     }
 
     var body: some View {
-        HStack(spacing: metrics.controlSpacing) {
-            Picker(
-                "App",
-                selection: Binding(
-                    get: { app.bundleID },
-                    set: { newID in
-                        let name =
-                            runningAppsStore.installedApps().first(where: { $0.bundleID == newID })?.name ?? newID
-                        onSelectApp(AppReference(bundleID: newID, name: name))
-                    }
+        Button {
+            showAppPicker.toggle()
+        } label: {
+            HStack(spacing: metrics.compactSpacing) {
+                AppIconView(bundleID: app.bundleID, size: metrics.appIconSmall)
+                Text(app.name)
+                    .font(KeylooTypography.calloutMedium)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.down")
+                    .font(KeylooTypography.caption2Semibold)
+                    .foregroundColor(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .frame(maxWidth: metrics.wideControlMaxWidth, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 7).fill(Color(NSColor.controlBackgroundColor)))
+            .keylooInputBorder(cornerRadius: 7)
+        }
+        .buttonStyle(.accessibleIcon(cornerRadius: 7))
+        .accessibilityLabel("Application to activate")
+        .accessibilityValue(app.name)
+        .popover(isPresented: $showAppPicker, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 8) {
+                SectionHeading(
+                    "Activate Application",
+                    font: KeylooTypography.popoverTitle,
+                    level: .h1
                 )
-            ) {
-                Text(app.name).tag(app.bundleID)
-                ForEach(runningAppsStore.installedApps().filter { $0.bundleID != app.bundleID }, id: \.bundleID) {
-                    item in
-                    Text(item.name).tag(item.bundleID)
+
+                SearchableAppPickerView(
+                    selectedBundleID: app.bundleID,
+                    runningAppsStore: runningAppsStore
+                ) { selected in
+                    onSelectApp(AppReference(bundleID: selected.bundleID, name: selected.name))
+                    showAppPicker = false
                 }
             }
-            .labelsHidden()
-            .font(KeylooTypography.callout)
-            .frame(maxWidth: metrics.wideControlMaxWidth)
+            .padding(12)
+            .frame(
+                minWidth: KeylooLayoutBounds.scopePopoverMinWidth,
+                idealWidth: KeylooLayoutBounds.scopePopoverIdealWidth,
+                maxWidth: KeylooLayoutBounds.scopePopoverMaxWidth
+            )
         }
     }
 }
