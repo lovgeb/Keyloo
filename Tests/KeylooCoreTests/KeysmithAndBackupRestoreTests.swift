@@ -39,50 +39,50 @@ final class KeysmithAndBackupRestoreTests: XCTestCase {
     func testKeysmithAdapterDecodesSupportedActionsShortcutsScopesAndUnsupportedWarnings() throws {
         let childID = UUID()
         let json = """
-        {
-          "macros": [
             {
-              "id": "\(childID.uuidString)",
-              "name": "Quick Helper",
-              "repeatCount": 2500,
-              "keyboardShortcut": {
-                "key": "k",
-                "modifiers": ["command", "option"]
-              },
-              "keyboardShortcutScope": {
-                "type": "app",
-                "bundleIdentifier": "com.apple.Notes",
-                "appName": "Notes"
-              },
-              "actions": [
-                { "type": "typedText", "text": "Hello from Keysmith" },
-                { "type": "wait", "seconds": 99999 },
-                { "type": "insertDate", "preset": "isoDate" },
-                { "type": "browserClick", "selector": "#submit" }
-              ]
-            },
-            {
-              "name": "Parent Workflow",
-              "keyboardShortcut": {
-                "keyCode": 36,
-                "modifiers": ["cmd", "shift"]
-              },
-              "keyboardShortcutScope": {
-                "type": "website",
-                "host": "https://www.GitHub.com/lovgeb/Keyloo"
-              },
-              "actions": [
-                { "type": "activateApp", "bundleIdentifier": "com.apple.Safari", "name": "Safari" },
-                { "type": "executeMacro", "macroID": "\(childID.uuidString)" },
-                { "type": "openURL", "url": "https://example.com", "browserBundleID": "com.apple.Safari" },
-                { "type": "appleScript", "script": "beep" },
-                { "type": "appleShortcut", "shortcutName": "Daily Brief" },
-                { "type": "chromeExtensionAction", "command": "focusTab" }
+              "macros": [
+                {
+                  "id": "\(childID.uuidString)",
+                  "name": "Quick Helper",
+                  "repeatCount": 2500,
+                  "keyboardShortcut": {
+                    "key": "k",
+                    "modifiers": ["command", "option"]
+                  },
+                  "keyboardShortcutScope": {
+                    "type": "app",
+                    "bundleIdentifier": "com.apple.Notes",
+                    "appName": "Notes"
+                  },
+                  "actions": [
+                    { "type": "typedText", "text": "Hello from Keysmith" },
+                    { "type": "wait", "seconds": 99999 },
+                    { "type": "insertDate", "preset": "isoDate" },
+                    { "type": "browserClick", "selector": "#submit" }
+                  ]
+                },
+                {
+                  "name": "Parent Workflow",
+                  "keyboardShortcut": {
+                    "keyCode": 36,
+                    "modifiers": ["cmd", "shift"]
+                  },
+                  "keyboardShortcutScope": {
+                    "type": "website",
+                    "host": "https://www.GitHub.com/lovgeb/Keyloo"
+                  },
+                  "actions": [
+                    { "type": "activateApp", "bundleIdentifier": "com.apple.Safari", "name": "Safari" },
+                    { "type": "executeMacro", "macroID": "\(childID.uuidString)" },
+                    { "type": "openURL", "url": "https://example.com", "browserBundleID": "com.apple.Safari" },
+                    { "type": "appleScript", "script": "beep" },
+                    { "type": "appleShortcut", "shortcutName": "Daily Brief" },
+                    { "type": "chromeExtensionAction", "command": "focusTab" }
+                  ]
+                }
               ]
             }
-          ]
-        }
-        """
+            """
 
         let result = try KeysmithImportAdapter.decode(data: Data(json.utf8))
         XCTAssertEqual(result.bundle.macros.count, 2)
@@ -167,14 +167,14 @@ final class KeysmithAndBackupRestoreTests: XCTestCase {
 
         let keysmithURL = tempDir.appendingPathComponent("library.keysmith")
         let keysmithJSON = """
-        {
-          "name": "Single Keysmith Macro",
-          "actions": [
-            { "type": "typedText", "text": "migrated" },
-            { "type": "unsupportedWebStep" }
-          ]
-        }
-        """
+            {
+              "name": "Single Keysmith Macro",
+              "actions": [
+                { "type": "typedText", "text": "migrated" },
+                { "type": "unsupportedWebStep" }
+              ]
+            }
+            """
         try Data(keysmithJSON.utf8).write(to: keysmithURL)
 
         let loadedKeysmith = try store.loadImportBundle(from: keysmithURL)
@@ -236,8 +236,8 @@ final class KeysmithAndBackupRestoreTests: XCTestCase {
             allowURLTrigger: true
         )
 
-        // Default restoreBackup: replaces matching existingChild, preserves both UUIDs, keeps hotkeys without self-conflict,
-        // and keeps allowURLTrigger FALSE unless explicitly opted in.
+        // Default restoreBackup: replaces matching existingChild, preserves both UUIDs,
+        // keeps hotkeys without self-conflict, and keeps allowURLTrigger FALSE unless explicitly opted in.
         let defaultRestorePlan = MacroImporter.prepareImport(
             bundle: MacroExportBundle(macros: [backupParent, backupChild]),
             existingMacros: [existingChild, existingUnrelated],

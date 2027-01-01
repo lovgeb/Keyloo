@@ -334,7 +334,8 @@ private struct ImportConfirmationSheet: View {
         Binding(
             get: { plan.mode },
             set: { newMode in
-                // Clear per-item overrides when switching mode so restoreBackup defaults duplicates to Replace Existing.
+                // Clear per-item overrides when switching mode so restoreBackup defaults duplicates
+                // to Replace Existing.
                 userResolutions.removeAll()
                 let restoreURL = (newMode == .restoreBackup) ? plan.restoreURLTriggerFlags : false
                 appState.updatePendingImportOptions(
@@ -401,9 +402,11 @@ private struct ImportConfirmationSheet: View {
                             StatusBadge("Keysmith Library", tone: .accent)
                         }
                     }
-                    Text("\(sourceName) — \(plan.items.isEmpty ? plan.importedMacros.count : plan.items.count) macro(s)")
-                        .font(KeylooTypography.caption)
-                        .foregroundColor(.secondary)
+                    Text(
+                        "\(sourceName) — \(plan.items.isEmpty ? plan.importedMacros.count : plan.items.count) macro(s)"
+                    )
+                    .font(KeylooTypography.caption)
+                    .foregroundColor(.secondary)
                 }
             }
 
@@ -418,7 +421,8 @@ private struct ImportConfirmationSheet: View {
 
                     Text(
                         plan.mode == .restoreBackup
-                            ? "Preserves original macro UUIDs so existing keyloo://run-macro/ links and nested macro references continue working."
+                            ? "Preserves original macro UUIDs so existing keyloo://run-macro/ links and nested "
+                                + "macro references continue working."
                             : "Creates fresh macro UUIDs so imported macros never overwrite existing IDs."
                     )
                     .font(KeylooTypography.caption)
@@ -524,8 +528,9 @@ private struct ImportConfirmationSheet: View {
                                         Spacer()
 
                                         if item.resolution != .skip,
-                                           let shortcut = item.macro.keyboardShortcut,
-                                           keepSafeHotkeys {
+                                            let shortcut = item.macro.keyboardShortcut,
+                                            keepSafeHotkeys
+                                        {
                                             Text(shortcut.displayString)
                                                 .font(KeylooTypography.footnoteMonospaced)
                                                 .foregroundColor(.secondary)

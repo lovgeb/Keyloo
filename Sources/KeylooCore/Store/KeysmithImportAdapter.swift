@@ -105,7 +105,8 @@ public enum KeysmithImportAdapter {
         let id = uuidValue(from: dict, keys: ["id", "uuid", "identifier"]) ?? UUID()
         let rawName = stringValue(from: dict, keys: ["name", "title"])?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let name = (rawName?.isEmpty == false) ? rawName! : "Imported Keysmith Macro \(fallbackIndex + 1)"
+        let normalizedName = rawName.flatMap { $0.isEmpty ? nil : $0 }
+        let name = normalizedName ?? "Imported Keysmith Macro \(fallbackIndex + 1)"
 
         let repeatCount = MacroLimits.clampRepeatCount(
             intValue(from: dict, keys: ["repeatCount", "repeat"]) ?? 1
@@ -114,14 +115,16 @@ public enum KeysmithImportAdapter {
             from: dict,
             keys: ["startingAppBundleID", "startingAppBundleIdentifier", "appBundleID"]
         )
-        let shouldResize = boolValue(
-            from: dict,
-            keys: ["shouldResizeWindowsBeforeActions", "resizeWindowsBeforeActions"]
-        ) ?? false
-        let shouldConvertClicks = boolValue(
-            from: dict,
-            keys: ["shouldConvertAllClicksToCoordinate", "convertAllClicksToCoordinate"]
-        ) ?? false
+        let shouldResize =
+            boolValue(
+                from: dict,
+                keys: ["shouldResizeWindowsBeforeActions", "resizeWindowsBeforeActions"]
+            ) ?? false
+        let shouldConvertClicks =
+            boolValue(
+                from: dict,
+                keys: ["shouldConvertAllClicksToCoordinate", "convertAllClicksToCoordinate"]
+            ) ?? false
 
         let shortcutDict = dictValue(from: dict, keys: ["keyboardShortcut", "hotkey", "shortcut"])
         let keyboardShortcut = shortcutDict.flatMap(decodeKeystroke)
@@ -179,7 +182,8 @@ public enum KeysmithImportAdapter {
         macroName: String,
         stepIndex: Int
     ) -> DecodedActionOutcome {
-        let rawType = stringValue(from: dict, keys: ["type", "kind", "actionType"])?
+        let rawType =
+            stringValue(from: dict, keys: ["type", "kind", "actionType"])?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let normalizedType = normalizeIdentifier(rawType)
 
@@ -187,10 +191,11 @@ public enum KeysmithImportAdapter {
         let waitBefore = MacroLimits.clampWaitSeconds(
             doubleValue(from: dict, keys: ["waitBeforeSeconds", "delayBefore", "delay"]) ?? 0
         )
-        let shouldAutoLaunch = boolValue(
-            from: dict,
-            keys: ["shouldAutoLaunchApp", "autoLaunchApp", "launchAppIfNeeded"]
-        ) ?? false
+        let shouldAutoLaunch =
+            boolValue(
+                from: dict,
+                keys: ["shouldAutoLaunchApp", "autoLaunchApp", "launchAppIfNeeded"]
+            ) ?? false
         let appScope = decodeAppReference(
             from: dictValue(from: dict, keys: ["appScope", "app", "application"])
         )
@@ -207,7 +212,8 @@ public enum KeysmithImportAdapter {
             }
 
         case "typedtext", "typetext", "inserttext", "text":
-            let text = stringValue(from: payload, keys: ["text", "value", "string"])
+            let text =
+                stringValue(from: payload, keys: ["text", "value", "string"])
                 ?? stringValue(from: dict, keys: ["text", "value", "string"])
                 ?? ""
             decodedKind = .typedText(text: text)
@@ -218,13 +224,15 @@ public enum KeysmithImportAdapter {
                     ?? stringValue(from: dict, keys: ["strategy", "mode", "source"])
                     ?? ""
             )
-            let isClipboard = normalizedType == "pasteclipboard"
+            let isClipboard =
+                normalizedType == "pasteclipboard"
                 || strategyRaw == "currentclipboard"
                 || strategyRaw == "clipboard"
             if isClipboard {
                 decodedKind = .pasteText(text: "", strategy: .currentClipboard)
             } else {
-                let text = stringValue(from: payload, keys: ["text", "value", "string"])
+                let text =
+                    stringValue(from: payload, keys: ["text", "value", "string"])
                     ?? stringValue(from: dict, keys: ["text", "value", "string"])
                     ?? ""
                 decodedKind = .pasteText(text: text, strategy: .customText)
@@ -234,33 +242,40 @@ public enum KeysmithImportAdapter {
             decodedKind = decodeClickAction(payload: payload, fallback: dict)
 
         case "menuitemclick", "clickmenuitem", "menuitem":
-            let path = stringArrayValue(from: payload, keys: ["menuPath", "path", "items"])
+            let path =
+                stringArrayValue(from: payload, keys: ["menuPath", "path", "items"])
                 ?? stringArrayValue(from: dict, keys: ["menuPath", "path", "items"])
                 ?? []
             decodedKind = path.isEmpty ? nil : .menuItemClick(menuPath: path)
 
         case "menubaritemselect", "menubaritem", "statusbarclick":
-            let title = stringValue(from: payload, keys: ["itemTitle", "title", "name"])
+            let title =
+                stringValue(from: payload, keys: ["itemTitle", "title", "name"])
                 ?? stringValue(from: dict, keys: ["itemTitle", "title", "name"])
                 ?? ""
-            let path = stringArrayValue(from: payload, keys: ["menuPath", "path"])
+            let path =
+                stringArrayValue(from: payload, keys: ["menuPath", "path"])
                 ?? stringArrayValue(from: dict, keys: ["menuPath", "path"])
                 ?? []
             decodedKind = title.isEmpty ? nil : .menuBarItemSelect(itemTitle: title, menuPath: path)
 
         case "dockitemclick", "clickdockitem", "dockitem":
-            let itemName = stringValue(from: payload, keys: ["itemName", "name", "title"])
+            let itemName =
+                stringValue(from: payload, keys: ["itemName", "name", "title"])
                 ?? stringValue(from: dict, keys: ["itemName", "name", "title"])
                 ?? ""
-            let targetBundleID = stringValue(from: payload, keys: ["targetBundleID", "bundleID", "bundleIdentifier"])
+            let targetBundleID =
+                stringValue(from: payload, keys: ["targetBundleID", "bundleID", "bundleIdentifier"])
                 ?? stringValue(from: dict, keys: ["targetBundleID", "bundleID", "bundleIdentifier"])
             decodedKind = itemName.isEmpty ? nil : .dockItemClick(itemName: itemName, targetBundleID: targetBundleID)
 
         case "activateapp", "switchtoapp", "launchapp", "openapp":
-            let appRef = decodeAppReference(from: dictValue(from: payload, keys: ["app", "application"]))
+            let appRef =
+                decodeAppReference(from: dictValue(from: payload, keys: ["app", "application"]))
                 ?? decodeAppReference(from: payload)
                 ?? appScope
-            let windowTitle = stringValue(from: payload, keys: ["windowTitle", "window"])
+            let windowTitle =
+                stringValue(from: payload, keys: ["windowTitle", "window"])
                 ?? stringValue(from: dict, keys: ["windowTitle", "window"])
             if let appRef {
                 decodedKind = .activateApp(app: appRef, windowTitle: windowTitle)
@@ -273,45 +288,53 @@ public enum KeysmithImportAdapter {
             decodedKind = .insertDate(format: spec)
 
         case "manualwait", "wait", "pause", "delay", "sleep":
-            let seconds = doubleValue(from: payload, keys: ["seconds", "duration", "interval"])
+            let seconds =
+                doubleValue(from: payload, keys: ["seconds", "duration", "interval"])
                 ?? doubleValue(from: dict, keys: ["seconds", "duration", "interval"])
                 ?? 0.5
             decodedKind = .manualWait(seconds: MacroLimits.clampWaitSeconds(seconds))
 
         case "cyborgwait", "pauseforuser", "waitforuser":
-            let prompt = stringValue(from: payload, keys: ["prompt", "message", "text"])
+            let prompt =
+                stringValue(from: payload, keys: ["prompt", "message", "text"])
                 ?? stringValue(from: dict, keys: ["prompt", "message", "text"])
                 ?? ""
-            let continueOnEnter = boolValue(from: payload, keys: ["continueOnEnter", "resumeOnEnter"])
+            let continueOnEnter =
+                boolValue(from: payload, keys: ["continueOnEnter", "resumeOnEnter"])
                 ?? boolValue(from: dict, keys: ["continueOnEnter", "resumeOnEnter"])
                 ?? true
             decodedKind = .cyborgWait(prompt: prompt, continueOnEnter: continueOnEnter)
 
         case "executeapplescript", "applescript", "runapplescript":
-            let script = stringValue(from: payload, keys: ["script", "source", "code"])
+            let script =
+                stringValue(from: payload, keys: ["script", "source", "code"])
                 ?? stringValue(from: dict, keys: ["script", "source", "code"])
                 ?? ""
             decodedKind = .executeAppleScript(script: script)
 
         case "executeappleshortcut", "appleshortcut", "runshortcut", "shortcut":
-            let shortcutName = stringValue(from: payload, keys: ["shortcutName", "name", "title"])
+            let shortcutName =
+                stringValue(from: payload, keys: ["shortcutName", "name", "title"])
                 ?? stringValue(from: dict, keys: ["shortcutName", "name", "title"])
                 ?? ""
             decodedKind = .executeAppleShortcut(shortcutName: shortcutName)
 
         case "executemacro", "runmacro":
             if let targetID = uuidValue(from: payload, keys: ["macroID", "targetMacroID", "id"])
-                ?? uuidValue(from: dict, keys: ["macroID", "targetMacroID"]) {
+                ?? uuidValue(from: dict, keys: ["macroID", "targetMacroID"])
+            {
                 decodedKind = .executeMacro(macroID: targetID)
             } else {
                 decodedKind = nil
             }
 
         case "openurl", "openwebsite", "url":
-            let urlString = stringValue(from: payload, keys: ["urlString", "url", "href"])
+            let urlString =
+                stringValue(from: payload, keys: ["urlString", "url", "href"])
                 ?? stringValue(from: dict, keys: ["urlString", "url", "href"])
                 ?? ""
-            let browserID = stringValue(from: payload, keys: ["browserBundleID", "browser", "browserBundleIdentifier"])
+            let browserID =
+                stringValue(from: payload, keys: ["browserBundleID", "browser", "browserBundleIdentifier"])
                 ?? stringValue(from: dict, keys: ["browserBundleID", "browser", "browserBundleIdentifier"])
             decodedKind = .openURL(urlString: urlString, browserBundleID: browserID)
 
@@ -321,7 +344,9 @@ public enum KeysmithImportAdapter {
                 MacroImportUnsupportedActionWarning(
                     macroName: macroName,
                     actionType: displayType,
-                    detail: "Step \(stepIndex) uses Keysmith action \"\(displayType)\", which is not supported in Keyloo and was skipped."
+                    detail:
+                        "Step \(stepIndex) uses Keysmith action \"\(displayType)\", "
+                        + "which is not supported in Keyloo and was skipped."
                 )
             )
         }
@@ -332,7 +357,9 @@ public enum KeysmithImportAdapter {
                 MacroImportUnsupportedActionWarning(
                     macroName: macroName,
                     actionType: displayType,
-                    detail: "Step \(stepIndex) (\"\(displayType)\") could not be mapped to a valid Keyloo action and was skipped."
+                    detail:
+                        "Step \(stepIndex) (\"\(displayType)\") could not be mapped "
+                        + "to a valid Keyloo action and was skipped."
                 )
             )
         }
@@ -436,7 +463,8 @@ public enum KeysmithImportAdapter {
     private static func decodeKeystroke(_ dict: [String: Any]) -> Keystroke? {
         let keyCode: KeyCode?
         if let rawNum = intValue(from: dict, keys: ["keyCode", "virtualKeyCode"]),
-           rawNum >= 0, rawNum <= Int(UInt16.max) {
+            rawNum >= 0, rawNum <= Int(UInt16.max)
+        {
             keyCode = KeyCode(keyCode: UInt16(rawNum))
         } else if let rawName = stringValue(from: dict, keys: ["key", "keyName", "character"]) {
             keyCode = parseKeyCode(from: rawName)
@@ -554,7 +582,8 @@ public enum KeysmithImportAdapter {
             return .global
         }
         if rawType == "website" || rawType == "web" || rawType == "url"
-            || dict["host"] != nil || dict["domain"] != nil || dict["url"] != nil {
+            || dict["host"] != nil || dict["domain"] != nil || dict["url"] != nil
+        {
             if let host = stringValue(from: dict, keys: ["host", "domain", "url"]) {
                 let normalized = ShortcutScope.normalizeHost(host)
                 if !normalized.isEmpty {
@@ -563,7 +592,8 @@ public enum KeysmithImportAdapter {
             }
         }
         if let bundleID = stringValue(from: dict, keys: ["bundleID", "bundleIdentifier", "appBundleID"]),
-           !bundleID.isEmpty {
+            !bundleID.isEmpty
+        {
             let appName = stringValue(from: dict, keys: ["appName", "name"]) ?? bundleID
             return .app(bundleID: bundleID, appName: appName)
         }
@@ -585,8 +615,9 @@ public enum KeysmithImportAdapter {
 
     private static func decodeAppReference(from dict: [String: Any]?) -> AppReference? {
         guard let dict,
-              let bundleID = stringValue(from: dict, keys: ["bundleID", "bundleIdentifier", "appBundleID"]),
-              !bundleID.isEmpty else {
+            let bundleID = stringValue(from: dict, keys: ["bundleID", "bundleIdentifier", "appBundleID"]),
+            !bundleID.isEmpty
+        else {
             return nil
         }
         let name = stringValue(from: dict, keys: ["name", "appName", "title"]) ?? bundleID
@@ -612,8 +643,9 @@ public enum KeysmithImportAdapter {
 
     private static func decodeRelativePoint(from dict: [String: Any]?) -> RelativePoint? {
         guard let dict,
-              let x = doubleValue(from: dict, keys: ["x"]),
-              let y = doubleValue(from: dict, keys: ["y"]) else {
+            let x = doubleValue(from: dict, keys: ["x"]),
+            let y = doubleValue(from: dict, keys: ["y"])
+        else {
             return nil
         }
         let cornerRaw = normalizeIdentifier(stringValue(from: dict, keys: ["baseCorner", "corner"]) ?? "topleft")
@@ -629,8 +661,9 @@ public enum KeysmithImportAdapter {
 
     private static func decodePoint(from dict: [String: Any]?) -> CodablePoint? {
         guard let dict,
-              let x = doubleValue(from: dict, keys: ["x"]),
-              let y = doubleValue(from: dict, keys: ["y"]) else {
+            let x = doubleValue(from: dict, keys: ["x"]),
+            let y = doubleValue(from: dict, keys: ["y"])
+        else {
             return nil
         }
         return CodablePoint(x: x, y: y)
@@ -638,8 +671,9 @@ public enum KeysmithImportAdapter {
 
     private static func decodeSize(from dict: [String: Any]?) -> CodableSize? {
         guard let dict,
-              let width = doubleValue(from: dict, keys: ["width", "w"]),
-              let height = doubleValue(from: dict, keys: ["height", "h"]) else {
+            let width = doubleValue(from: dict, keys: ["width", "w"]),
+            let height = doubleValue(from: dict, keys: ["height", "h"])
+        else {
             return nil
         }
         return CodableSize(width: width, height: height)

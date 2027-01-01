@@ -1600,7 +1600,8 @@ public final class AppState {
         let sourceName = url.lastPathComponent
 
         importTask = Task { [weak self] in
-            let worker = Task.detached(priority: .userInitiated) { () -> Result<(MacroImportPlan, PendingImportContext), Error>? in
+            let worker = Task.detached(priority: .userInitiated) {
+                () -> Result<(MacroImportPlan, PendingImportContext), Error>? in
                 do {
                     let loaded = try persistence.loadImportBundle(from: url)
                     guard !Task.isCancelled else { return nil }
@@ -1668,82 +1669,6 @@ public final class AppState {
                 self.showAlert(title: "Import Failed", message: error.localizedDescription)
             }
         }
-    }
-
-    public func updatePendingImportOptions(
-        mode: MacroImportMode,
-        duplicateResolutions: [Int: MacroDuplicateResolution],
-        restoreURLTriggerFlags: Bool
-    ) {
-        guard let context = pendingImportContext else { return }
-        let effectiveMode: MacroImportMode = (context.loadedBundle.sourceFormat == .keyloo) ? mode : .importAsCopies
-        let effectiveRestoreURL = (effectiveMode == .restoreBackup && context.loadedBundle.sourceFormat == .keyloo)
-            ? restoreURLTriggerFlags
-            : false
-        let updatedPlan = MacroImporter.prepareImport(
-            bundle: context.loadedBundle.bundle,
-            existingMacros: macros,
-            installedBundleIDs: context.installedBundleIDs,
-            globalActions: globalActionDefinitions,
-            allowedBrowserBundleIDs: context.allowedBrowserBundleIDs,
-            mode: effectiveMode,
-            sourceFormat: context.loadedBundle.sourceFormat,
-            duplicateResolutions: duplicateResolutions,
-            restoreURLTriggerFlags: effectiveRestoreURL,
-            unsupportedActionWarnings: context.loadedBundle.unsupportedActionWarnings
-        )
-        pendingImportPlan = updatedPlan
-    }
-
-    public func confirmPendingImport(keepSafeHotkeys: Bool = true) {
-        guard let plan = pendingImportPlan else { return }
-        pendingImportPlan = nil
-        pendingImportSourceName = nil
-        pendingImportContext = nil
-
-        let previous = macros
-        let next = MacroImporter.applyImportPlan(plan, to: previous, keepSafeHotkeys: keepSafeHotkeys)
-        let activeCount = plan.activeImportCount
-        let replacedCount = plan.replaceCount
-        let skippedCount = plan.skipCount
-
-        if next != previous {
-            let shortcutsChanged = plan.importedMacros.contains { $0.keyboardShortcut != nil }
-                || replacedCount > 0
-            undoRedo.recordUnchecked(previousState: previous)
-            macros = next
-            if shortcutsChanged {
-                libraryStore.incrementShortcutRevision()
-            }
-            persistMacros(syncMacroHotkeys: shortcutsChanged)
-        }
-
-        if let firstActiveID = plan.items.first(where: { $0.resolution != .skip })?.macro.id
-            ?? plan.importedMacros.first?.id {
-            selectedMacroID = firstActiveID
-        }
-
-        if activeCount == 0 {
-            showToast("Skipped all \(skippedCount) macro(s)")
-        } else if replacedCount > 0 || skippedCount > 0 {
-            let addedCount = max(0, activeCount - replacedCount)
-            var parts: [String] = []
-            if addedCount > 0 { parts.append("imported \(addedCount)") }
-            if replacedCount > 0 { parts.append("replaced \(replacedCount)") }
-            if skippedCount > 0 { parts.append("skipped \(skippedCount)") }
-            let summary = parts.joined(separator: ", ")
-            showToast(summary.prefix(1).uppercased() + summary.dropFirst())
-        } else {
-            showToast("Imported \(activeCount) macro(s)")
-        }
-    }
-
-    public func cancelPendingImport() {
-        importTask?.cancel()
-        pendingImportPlan = nil
-        pendingImportSourceName = nil
-        pendingImportContext = nil
-        showToast("Import cancelled")
     }
 
     public func refreshShortcutsList() {
@@ -1881,5 +1806,87 @@ extension AppState {
         selectedMacroID = failure.macroID
         selectionStore.highlightAction(actionID)
         repickClickElement(actionID: actionID, in: failure.macroID)
+    }
+}
+
+@MainActor
+extension AppState {
+    public func updatePendingImportOptions(
+        mode: MacroImportMode,
+        duplicateResolutions: [Int: MacroDuplicateResolution],
+        restoreURLTriggerFlags: Bool
+    ) {
+        guard let context = pendingImportContext else { return }
+        let effectiveMode: MacroImportMode = (context.loadedBundle.sourceFormat == .keyloo) ? mode : .importAsCopies
+        let effectiveRestoreURL =
+            (effectiveMode == .restoreBackup && context.loadedBundle.sourceFormat == .keyloo)
+            ? restoreURLTriggerFlags
+            : false
+        let updatedPlan = MacroImporter.prepareImport(
+            bundle: context.loadedBundle.bundle,
+            existingMacros: macros,
+            installedBundleIDs: context.installedBundleIDs,
+            globalActions: globalActionDefinitions,
+            allowedBrowserBundleIDs: context.allowedBrowserBundleIDs,
+            mode: effectiveMode,
+            sourceFormat: context.loadedBundle.sourceFormat,
+            duplicateResolutions: duplicateResolutions,
+            restoreURLTriggerFlags: effectiveRestoreURL,
+            unsupportedActionWarnings: context.loadedBundle.unsupportedActionWarnings
+        )
+        pendingImportPlan = updatedPlan
+    }
+
+    public func confirmPendingImport(keepSafeHotkeys: Bool = true) {
+        guard let plan = pendingImportPlan else { return }
+        pendingImportPlan = nil
+        pendingImportSourceName = nil
+        pendingImportContext = nil
+
+        let previous = macros
+        let next = MacroImporter.applyImportPlan(plan, to: previous, keepSafeHotkeys: keepSafeHotkeys)
+        let activeCount = plan.activeImportCount
+        let replacedCount = plan.replaceCount
+        let skippedCount = plan.skipCount
+
+        if next != previous {
+            let shortcutsChanged =
+                plan.importedMacros.contains { $0.keyboardShortcut != nil }
+                || replacedCount > 0
+            undoRedo.recordUnchecked(previousState: previous)
+            macros = next
+            if shortcutsChanged {
+                libraryStore.incrementShortcutRevision()
+            }
+            persistMacros(syncMacroHotkeys: shortcutsChanged)
+        }
+
+        if let firstActiveID = plan.items.first(where: { $0.resolution != .skip })?.macro.id
+            ?? plan.importedMacros.first?.id
+        {
+            selectedMacroID = firstActiveID
+        }
+
+        if activeCount == 0 {
+            showToast("Skipped all \(skippedCount) macro(s)")
+        } else if replacedCount > 0 || skippedCount > 0 {
+            let addedCount = max(0, activeCount - replacedCount)
+            var parts: [String] = []
+            if addedCount > 0 { parts.append("imported \(addedCount)") }
+            if replacedCount > 0 { parts.append("replaced \(replacedCount)") }
+            if skippedCount > 0 { parts.append("skipped \(skippedCount)") }
+            let summary = parts.joined(separator: ", ")
+            showToast(summary.prefix(1).uppercased() + summary.dropFirst())
+        } else {
+            showToast("Imported \(activeCount) macro(s)")
+        }
+    }
+
+    public func cancelPendingImport() {
+        importTask?.cancel()
+        pendingImportPlan = nil
+        pendingImportSourceName = nil
+        pendingImportContext = nil
+        showToast("Import cancelled")
     }
 }

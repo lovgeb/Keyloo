@@ -493,27 +493,41 @@ public enum MacroImporter {
         var isPrivileged: Bool { appleScript || appleShortcut }
     }
 
-    /// Prepares an import plan from a decoded bundle.
-    ///
-    /// - In `.importAsCopies` mode (default), all macro UUIDs are freshly minted and `allowURLTrigger` is always reset to `false`.
-    /// - In `.restoreBackup` mode, original macro UUIDs are preserved for non-colliding and replaced macros, internal
-    ///   `executeMacro` references remain intact, hotkeys are revalidated against the post-merge macro list (excluding
-    ///   replaced macros), and `allowURLTrigger` is only restored when `restoreURLTriggerFlags == true` for `.keyloo` bundles.
-    public static func prepareImport(
+    private static func buildHotkeyConflictLookup(
+        existingMacros: [Macro],
+        globalActions: [(name: String, keystroke: Keystroke)]
+    ) -> (
+        globalActionsByKeystroke: [NormalizedKeystroke: [String]],
+        macrosByHotkeyBucket: [HotkeyBucketKey: [(id: UUID, name: String, scopeDisplayName: String)]]
+    ) {
+        var globalActionsByKeystroke: [NormalizedKeystroke: [String]] = [:]
+        globalActionsByKeystroke.reserveCapacity(globalActions.count)
+        for reserved in globalActions {
+            globalActionsByKeystroke[reserved.keystroke.normalized, default: []].append(reserved.name)
+        }
+
+        var macrosByHotkeyBucket: [HotkeyBucketKey: [(id: UUID, name: String, scopeDisplayName: String)]] = [:]
+        macrosByHotkeyBucket.reserveCapacity(existingMacros.count)
+        for existing in existingMacros {
+            guard let shortcut = existing.keyboardShortcut else { continue }
+            let bucketKey = HotkeyBucketKey(keystroke: shortcut, scope: existing.keyboardShortcutScope)
+            macrosByHotkeyBucket[bucketKey, default: []].append(
+                (id: existing.id, name: existing.name, scopeDisplayName: existing.keyboardShortcutScope.displayName)
+            )
+        }
+        return (globalActionsByKeystroke, macrosByHotkeyBucket)
+    }
+
+    private static func resolveDuplicateActions(
         bundle: MacroExportBundle,
         existingMacros: [Macro],
-        installedBundleIDs: Set<String>,
-        globalActions: [(name: String, keystroke: Keystroke)] = [],
-        allowedBrowserBundleIDs: Set<String>? = nil,
-        mode: MacroImportMode = .importAsCopies,
-        sourceFormat: MacroImportSourceFormat = .keyloo,
-        duplicateResolutions: [Int: MacroDuplicateResolution] = [:],
-        restoreURLTriggerFlags: Bool = false,
-        unsupportedActionWarnings: [MacroImportUnsupportedActionWarning] = []
-    ) -> MacroImportPlan {
-        let effectiveRestoreURLTriggers = (mode == .restoreBackup && sourceFormat == .keyloo && restoreURLTriggerFlags)
-
-        // Step 0: Detect duplicate matches and determine effective per-item resolution.
+        mode: MacroImportMode,
+        duplicateResolutions: [Int: MacroDuplicateResolution]
+    ) -> (
+        duplicateMatches: [MacroImportDuplicateMatch?],
+        resolvedActions: [MacroDuplicateResolution],
+        claimedReplaceTargets: Set<UUID>
+    ) {
         var duplicateMatches: [MacroImportDuplicateMatch?] = []
         duplicateMatches.reserveCapacity(bundle.macros.count)
         var resolvedActions: [MacroDuplicateResolution] = []
@@ -549,91 +563,19 @@ public enum MacroImporter {
             resolvedActions.append(effectiveResolution)
         }
 
-        // Step 1: Compute surviving existing macros (excluding any existing macros being replaced)
-        // and assign deterministic UUIDs for every incoming macro.
-        let survivingExistingMacros = existingMacros.filter { !claimedReplaceTargets.contains($0.id) }
-        var usedIDs = Set(survivingExistingMacros.map(\.id))
-        var idMap: [UUID: UUID] = [:]
-        var assignedIDs: [UUID?] = Array(repeating: nil, count: bundle.macros.count)
+        return (duplicateMatches, resolvedActions, claimedReplaceTargets)
+    }
 
-        for (index, macro) in bundle.macros.enumerated() {
-            let resolution = resolvedActions[index]
-            let match = duplicateMatches[index]
-
-            switch resolution {
-            case .skip:
-                if let match, idMap[macro.id] == nil {
-                    idMap[macro.id] = match.existingMacroID
-                }
-                assignedIDs[index] = nil
-
-            case .replaceExisting:
-                let preferredID: UUID
-                if mode == .restoreBackup {
-                    preferredID = macro.id
-                } else {
-                    preferredID = match?.existingMacroID ?? macro.id
-                }
-                let finalID: UUID
-                if !usedIDs.contains(preferredID) {
-                    finalID = preferredID
-                } else {
-                    finalID = nextFreshUUID(avoiding: usedIDs)
-                }
-                usedIDs.insert(finalID)
-                assignedIDs[index] = finalID
-                if idMap[macro.id] == nil {
-                    idMap[macro.id] = finalID
-                }
-
-            case .keepBoth:
-                let finalID: UUID
-                if mode == .restoreBackup && match == nil && !usedIDs.contains(macro.id) {
-                    finalID = macro.id
-                } else {
-                    finalID = nextFreshUUID(avoiding: usedIDs)
-                }
-                usedIDs.insert(finalID)
-                assignedIDs[index] = finalID
-                if idMap[macro.id] == nil {
-                    idMap[macro.id] = finalID
-                }
-            }
-        }
-
-        let importedIDSet = Set(assignedIDs.compactMap { $0 })
-        var existingByID: [UUID: Macro] = [:]
-        var directPrivilegesByID: [UUID: PrivilegeFlags] = [:]
-        var edgesByID: [UUID: [UUID]] = [:]
-
-        for existing in survivingExistingMacros {
-            if existingByID[existing.id] == nil {
-                existingByID[existing.id] = existing
-                var flags = PrivilegeFlags()
-                var edges: [UUID] = []
-                for action in existing.actions {
-                    switch action.kind {
-                    case .executeAppleScript:
-                        flags.appleScript = true
-                    case .executeAppleShortcut:
-                        flags.appleShortcut = true
-                    case .executeMacro(let targetID):
-                        edges.append(targetID)
-                    default:
-                        break
-                    }
-                }
-            }
-            directPrivilegesByID[existing.id] = flags
-            edgesByID[existing.id] = edges
-        }
-
-        var remappedByBundleIndex: [Macro?] = Array(repeating: nil, count: bundle.macros.count)
-        var conflicts: [(macroName: String, conflict: HotkeyConflict)] = []
-        var missingApps = Set<String>()
-        var securityWarnings: [MacroImportSecurityWarning] = []
-        var strippedHotkeys: [StrippedImportHotkey] = []
-
+    private static func remapIncomingMacros(
+        bundle: MacroExportBundle,
+        assignedIDs: [UUID?],
+        idMap: [UUID: UUID],
+        allowedBrowserBundleIDs: Set<String>?,
+        effectiveRestoreURLTriggers: Bool,
+        directPrivilegesByID: inout [UUID: PrivilegeFlags],
+        edgesByID: inout [UUID: [UUID]],
+        securityWarnings: inout [MacroImportSecurityWarning]
+    ) -> [Macro?] {
         // Pass 1: remap IDs, sanitize actions, collect direct warnings and call-graph edges for non-skipped macros.
         for (index, original) in bundle.macros.enumerated() {
             guard let assignedID = assignedIDs[index] else { continue }
@@ -732,23 +674,142 @@ public enum MacroImporter {
             remappedByBundleIndex[index] = copy
         }
 
-        // Pass 2: compute transitive privilege & external-call reachability and validate/strip hotkeys
-        // against the post-merge macro list (surviving existing macros + already-validated imported macros).
-        var globalActionsByKeystroke: [NormalizedKeystroke: [String]] = [:]
-        globalActionsByKeystroke.reserveCapacity(globalActions.count)
-        for reserved in globalActions {
-            globalActionsByKeystroke[reserved.keystroke.normalized, default: []].append(reserved.name)
+        return remappedByBundleIndex
+    }
+
+    /// Prepares an import plan from a decoded bundle.
+    ///
+    /// - In `.importAsCopies` mode (default), all macro UUIDs are freshly minted and
+    ///   `allowURLTrigger` is always reset to `false`.
+    /// - In `.restoreBackup` mode, original macro UUIDs are preserved for non-colliding
+    ///   and replaced macros, internal `executeMacro` references remain intact, hotkeys are
+    ///   revalidated against the post-merge macro list (excluding replaced macros), and
+    ///   `allowURLTrigger` is only restored when `restoreURLTriggerFlags == true` for `.keyloo` bundles.
+    public static func prepareImport(
+        bundle: MacroExportBundle,
+        existingMacros: [Macro],
+        installedBundleIDs: Set<String>,
+        globalActions: [(name: String, keystroke: Keystroke)] = [],
+        allowedBrowserBundleIDs: Set<String>? = nil,
+        mode: MacroImportMode = .importAsCopies,
+        sourceFormat: MacroImportSourceFormat = .keyloo,
+        duplicateResolutions: [Int: MacroDuplicateResolution] = [:],
+        restoreURLTriggerFlags: Bool = false,
+        unsupportedActionWarnings: [MacroImportUnsupportedActionWarning] = []
+    ) -> MacroImportPlan {
+        let effectiveRestoreURLTriggers = (mode == .restoreBackup && sourceFormat == .keyloo && restoreURLTriggerFlags)
+
+        let duplicateResolution = resolveDuplicateActions(
+            bundle: bundle,
+            existingMacros: existingMacros,
+            mode: mode,
+            duplicateResolutions: duplicateResolutions
+        )
+        let duplicateMatches = duplicateResolution.duplicateMatches
+        let resolvedActions = duplicateResolution.resolvedActions
+        let claimedReplaceTargets = duplicateResolution.claimedReplaceTargets
+
+        // Step 1: Compute surviving existing macros (excluding any existing macros being replaced)
+        // and assign deterministic UUIDs for every incoming macro.
+        let survivingExistingMacros = existingMacros.filter { !claimedReplaceTargets.contains($0.id) }
+        var usedIDs = Set(survivingExistingMacros.map(\.id))
+        var idMap: [UUID: UUID] = [:]
+        var assignedIDs: [UUID?] = Array(repeating: nil, count: bundle.macros.count)
+
+        for (index, macro) in bundle.macros.enumerated() {
+            let resolution = resolvedActions[index]
+            let match = duplicateMatches[index]
+
+            switch resolution {
+            case .skip:
+                if let match, idMap[macro.id] == nil {
+                    idMap[macro.id] = match.existingMacroID
+                }
+                assignedIDs[index] = nil
+
+            case .replaceExisting:
+                let preferredID: UUID
+                if mode == .restoreBackup {
+                    preferredID = macro.id
+                } else {
+                    preferredID = match?.existingMacroID ?? macro.id
+                }
+                let finalID: UUID
+                if !usedIDs.contains(preferredID) {
+                    finalID = preferredID
+                } else {
+                    finalID = nextFreshUUID(avoiding: usedIDs)
+                }
+                usedIDs.insert(finalID)
+                assignedIDs[index] = finalID
+                if idMap[macro.id] == nil {
+                    idMap[macro.id] = finalID
+                }
+
+            case .keepBoth:
+                let finalID: UUID
+                if mode == .restoreBackup && match == nil && !usedIDs.contains(macro.id) {
+                    finalID = macro.id
+                } else {
+                    finalID = nextFreshUUID(avoiding: usedIDs)
+                }
+                usedIDs.insert(finalID)
+                assignedIDs[index] = finalID
+                if idMap[macro.id] == nil {
+                    idMap[macro.id] = finalID
+                }
+            }
         }
 
-        var macrosByHotkeyBucket: [HotkeyBucketKey: [(id: UUID, name: String, scopeDisplayName: String)]] = [:]
-        macrosByHotkeyBucket.reserveCapacity(survivingExistingMacros.count)
-        for existing in survivingExistingMacros {
-            guard let shortcut = existing.keyboardShortcut else { continue }
-            let bucketKey = HotkeyBucketKey(keystroke: shortcut, scope: existing.keyboardShortcutScope)
-            macrosByHotkeyBucket[bucketKey, default: []].append(
-                (id: existing.id, name: existing.name, scopeDisplayName: existing.keyboardShortcutScope.displayName)
-            )
+        let importedIDSet = Set(assignedIDs.compactMap { $0 })
+        var existingByID: [UUID: Macro] = [:]
+        var directPrivilegesByID: [UUID: PrivilegeFlags] = [:]
+        var edgesByID: [UUID: [UUID]] = [:]
+
+        for existing in survivingExistingMacros where existingByID[existing.id] == nil {
+            existingByID[existing.id] = existing
+            var flags = PrivilegeFlags()
+            var edges: [UUID] = []
+            for action in existing.actions {
+                switch action.kind {
+                case .executeAppleScript:
+                    flags.appleScript = true
+                case .executeAppleShortcut:
+                    flags.appleShortcut = true
+                case .executeMacro(let targetID):
+                    edges.append(targetID)
+                default:
+                    break
+                }
+            }
+            directPrivilegesByID[existing.id] = flags
+            edgesByID[existing.id] = edges
         }
+
+        var conflicts: [(macroName: String, conflict: HotkeyConflict)] = []
+        var missingApps = Set<String>()
+        var securityWarnings: [MacroImportSecurityWarning] = []
+        var strippedHotkeys: [StrippedImportHotkey] = []
+
+        let remappedByBundleIndex = remapIncomingMacros(
+            bundle: bundle,
+            assignedIDs: assignedIDs,
+            idMap: idMap,
+            allowedBrowserBundleIDs: allowedBrowserBundleIDs,
+            effectiveRestoreURLTriggers: effectiveRestoreURLTriggers,
+            directPrivilegesByID: &directPrivilegesByID,
+            edgesByID: &edgesByID,
+            securityWarnings: &securityWarnings
+        )
+
+        // Pass 2: compute transitive privilege & external-call reachability and validate/strip hotkeys
+        // against the post-merge macro list (surviving existing macros + already-validated imported macros).
+        let hotkeyLookup = buildHotkeyConflictLookup(
+            existingMacros: survivingExistingMacros,
+            globalActions: globalActions
+        )
+        let globalActionsByKeystroke = hotkeyLookup.globalActionsByKeystroke
+        let macrosByHotkeyBucket = hotkeyLookup.macrosByHotkeyBucket
 
         var importedMacros: [Macro] = []
         importedMacros.reserveCapacity(bundle.macros.count)
@@ -980,7 +1041,8 @@ public enum MacroImporter {
                     macro.keyboardShortcut = nil
                 }
                 if let match = item.duplicateMatch,
-                   let existingIndex = next.firstIndex(where: { $0.id == match.existingMacroID }) {
+                    let existingIndex = next.firstIndex(where: { $0.id == match.existingMacroID })
+                {
                     next[existingIndex] = macro
                 } else {
                     additions.append(macro)
