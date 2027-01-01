@@ -88,14 +88,14 @@ public struct AccessibleIconButtonStyle: ButtonStyle {
     }
 
     public func makeBody(configuration: Configuration) -> some View {
-        InteractiveIconButtonStyle(
+        let style = InteractiveIconButtonStyle(
             cornerRadius: cornerRadius,
             minWidth: minWidth,
             minHeight: minHeight,
             ringPadding: ringPadding,
             isFocused: isFocusedOverride
         )
-        .makeBody(configuration: configuration)
+        return style.makeBody(configuration: configuration)
     }
 }
 

@@ -21,8 +21,8 @@ private enum InteractiveMotion {
         reduceMotion ? nil : .easeOut(duration: 0.12)
     }
 
-    static func pressedScale(isPressed: Bool, isEnabled: Bool, reduceMotion: Bool) -> CGFloat {
-        guard isPressed && isEnabled && !reduceMotion else {
+    static func pressedScale(_ isPressed: Bool, reduceMotion: Bool) -> CGFloat {
+        guard isPressed && !reduceMotion else {
             return 1.0
         }
         return 0.985
@@ -84,35 +84,17 @@ private struct InteractivePillButtonBody: View {
         let activeHover = isEnabled && isHovered
         let activePress = isEnabled && configuration.isPressed
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let fillOverlay = overlayFill(isHovered: activeHover, isPressed: activePress)
+        let borderColor = hoverBorderColor(isHovered: activeHover, isPressed: activePress)
+        let scale = InteractiveMotion.pressedScale(activePress, reduceMotion: reduceMotion)
 
         configuration.label
             .frame(minHeight: minHeight)
-            .overlay(
-                shape
-                    .fill(overlayFill(isHovered: activeHover, isPressed: activePress))
-                    .allowsHitTesting(false)
-            )
-            .overlay(
-                shape
-                    .strokeBorder(
-                        hoverBorderColor(isHovered: activeHover, isPressed: activePress),
-                        lineWidth: 1
-                    )
-                    .allowsHitTesting(false)
-            )
+            .overlay(shape.fill(fillOverlay).allowsHitTesting(false))
+            .overlay(shape.strokeBorder(borderColor, lineWidth: 1).allowsHitTesting(false))
             .contentShape(shape)
-            .scaleEffect(
-                InteractiveMotion.pressedScale(
-                    isPressed: activePress,
-                    isEnabled: isEnabled,
-                    reduceMotion: reduceMotion
-                )
-            )
-            .accessibleFocusRing(
-                isFocused: isFocused,
-                cornerRadius: cornerRadius,
-                lineWidth: 2
-            )
+            .scaleEffect(scale)
+            .accessibleFocusRing(isFocused: isFocused, cornerRadius: cornerRadius, lineWidth: 2)
             .onHover { hovering in
                 isHovered = hovering
             }
@@ -208,15 +190,13 @@ private struct InteractiveSubtleButtonBody: View {
         let activeHover = isEnabled && isHovered
         let activePress = isEnabled && configuration.isPressed
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let bgFill = backgroundFill(isHovered: activeHover, isPressed: activePress)
+        let pressOverlay: Color = activePress ? KeylooTheme.interactivePressedFill : .clear
 
         configuration.label
             .frame(minWidth: minWidth, minHeight: minHeight)
-            .background(shape.fill(backgroundFill(isHovered: activeHover, isPressed: activePress)))
-            .overlay(
-                shape
-                    .fill(activePress ? KeylooTheme.interactivePressedFill : .clear)
-                    .allowsHitTesting(false)
-            )
+            .background(shape.fill(bgFill))
+            .overlay(shape.fill(pressOverlay).allowsHitTesting(false))
             .contentShape(Rectangle())
             .opacity(activePress ? 0.85 : 1.0)
             .accessibleFocusRing(
@@ -372,35 +352,17 @@ private struct InteractiveChipButtonBody: View {
         let activeHover = isEnabled && isHovered
         let activePress = isEnabled && configuration.isPressed
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let fillOverlay = overlayFill(isHovered: activeHover, isPressed: activePress)
+        let borderColor = hoverBorderColor(isHovered: activeHover, isPressed: activePress)
+        let scale = InteractiveMotion.pressedScale(activePress, reduceMotion: reduceMotion)
 
         configuration.label
             .frame(minHeight: minHeight)
-            .overlay(
-                shape
-                    .fill(overlayFill(isHovered: activeHover, isPressed: activePress))
-                    .allowsHitTesting(false)
-            )
-            .overlay(
-                shape
-                    .strokeBorder(
-                        hoverBorderColor(isHovered: activeHover, isPressed: activePress),
-                        lineWidth: 1
-                    )
-                    .allowsHitTesting(false)
-            )
+            .overlay(shape.fill(fillOverlay).allowsHitTesting(false))
+            .overlay(shape.strokeBorder(borderColor, lineWidth: 1).allowsHitTesting(false))
             .contentShape(shape)
-            .scaleEffect(
-                InteractiveMotion.pressedScale(
-                    isPressed: activePress,
-                    isEnabled: isEnabled,
-                    reduceMotion: reduceMotion
-                )
-            )
-            .accessibleFocusRing(
-                isFocused: isFocused,
-                cornerRadius: cornerRadius,
-                lineWidth: 2
-            )
+            .scaleEffect(scale)
+            .accessibleFocusRing(isFocused: isFocused, cornerRadius: cornerRadius, lineWidth: 2)
             .onHover { hovering in
                 isHovered = hovering
             }
@@ -473,17 +435,15 @@ private struct InteractiveRowButtonBody: View {
         let activeHover = isEnabled && isHovered
         let activePress = isEnabled && configuration.isPressed
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let focusRingColor: Color =
-            (prominence == .filled && isSelected) ? KeylooTheme.onAccentText : KeylooTheme.focusRing
+        let isFilledSelected = prominence == .filled && isSelected
+        let focusRingColor = isFilledSelected ? KeylooTheme.onAccentText : KeylooTheme.focusRing
+        let bgFill = backgroundFill(isHovered: activeHover, isPressed: activePress)
+        let filledOverlay = selectedFilledOverlay(isHovered: activeHover, isPressed: activePress)
 
         configuration.label
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(shape.fill(backgroundFill(isHovered: activeHover, isPressed: activePress)))
-            .overlay(
-                shape
-                    .fill(selectedFilledOverlay(isHovered: activeHover, isPressed: activePress))
-                    .allowsHitTesting(false)
-            )
+            .background(shape.fill(bgFill))
+            .overlay(shape.fill(filledOverlay).allowsHitTesting(false))
             .contentShape(Rectangle())
             .accessibleFocusRing(
                 isFocused: isFocused,
@@ -511,7 +471,6 @@ private struct InteractiveRowButtonBody: View {
                 return KeylooTheme.interactivePressedFill
             }
             return isHovered ? KeylooTheme.interactiveHoverFill : .clear
-
         case .tinted:
             if isPressed {
                 return KeylooTheme.accentPressedFill
@@ -520,7 +479,6 @@ private struct InteractiveRowButtonBody: View {
                 return isHovered ? KeylooTheme.accentHoverFill : KeylooTheme.accentSubtleFill
             }
             return isHovered ? KeylooTheme.accentHoverFill : KeylooTheme.accentSubtleFill.opacity(0.6)
-
         case .filled:
             if isSelected {
                 return KeylooTheme.accentFill

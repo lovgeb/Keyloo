@@ -171,7 +171,7 @@ private struct QuickLauncherView: View {
                                     launcherRow(item: item, isSelected: isSelected)
                                 }
                                 .buttonStyle(
-                                    .interactiveRow(
+                                    InteractiveRowButtonStyle(
                                         isSelected: isSelected,
                                         cornerRadius: 9,
                                         prominence: .filled,

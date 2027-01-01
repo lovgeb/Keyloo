@@ -113,7 +113,7 @@ public struct HotkeyRecorderView: View {
                 .keylooInputBorder(cornerRadius: 7, isHighlighted: isCapturing)
             }
             .buttonStyle(
-                .interactivePill(
+                InteractivePillButtonStyle(
                     cornerRadius: 7,
                     isHighlighted: isCapturing,
                     isFocused: focusedControl == .recorder
