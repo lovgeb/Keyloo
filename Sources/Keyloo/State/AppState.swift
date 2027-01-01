@@ -403,6 +403,14 @@ public final class AppState {
             }
         }
 
+        // Forward dynamically discovered browsers from LaunchServices to ActiveBrowserHostCache
+        AppIconCache.shared.$webBrowsers
+            .sink { [weak self] browsers in
+                self?.browserHostCache.updateDiscoveredBrowserBundleIDs(browsers.map(\.bundleID))
+            }
+            .store(in: &cancellables)
+        _ = AppIconCache.shared.installedWebBrowsers()
+
         // React to permission changes to start event tap automatically
         permissions.$isAccessibilityTrusted
             .removeDuplicates()
@@ -1301,7 +1309,7 @@ public final class AppState {
 
         var refreshBundleID: String?
         if let activeBundleID = context.activeApp?.bundleID,
-            ActiveBrowserHostCache.isSupportedBrowser(bundleID: activeBundleID)
+            browserHostCache.isSupportedBrowser(bundleID: activeBundleID)
         {
             refreshBundleID = activeBundleID
         }

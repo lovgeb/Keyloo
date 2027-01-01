@@ -2,14 +2,16 @@ import AppKit
 import Combine
 import Foundation
 
-/// Metadata for a running regular macOS application shown in app pickers.
+/// Metadata for a running or installed regular macOS application shown in app pickers.
 public struct RunningAppInfo: Equatable, Hashable, Sendable {
     public let bundleID: String
     public let name: String
+    public let isRunning: Bool
 
-    public init(bundleID: String, name: String) {
+    public init(bundleID: String, name: String, isRunning: Bool = true) {
         self.bundleID = bundleID
         self.name = name
+        self.isRunning = isRunning
     }
 }
 
@@ -39,12 +41,14 @@ internal final class WorkspaceObserverBag: @unchecked Sendable {
     }
 }
 
-/// Maintains an event-driven, sorted, deduplicated list of currently running regular macOS
-/// applications so app pickers stay up to date without notifying unrelated icon views or
-/// performing synchronous `NSWorkspace` queries during SwiftUI rendering.
+/// Maintains an event-driven list of currently running regular macOS applications merged with
+/// an asynchronously indexed list of installed `.app` bundles from standard application directories,
+/// so app pickers stay up to date without notifying unrelated icon views or performing synchronous
+/// `NSWorkspace` / filesystem I/O during SwiftUI rendering.
 @MainActor
 public final class RunningAppsStore: ObservableObject {
     public typealias RunningAppsProvider = @MainActor () -> [RunningAppInfo]
+    public typealias InstalledAppsProvider = @Sendable () -> [RunningAppInfo]
 
     public static let shared = RunningAppsStore()
 
@@ -53,19 +57,44 @@ public final class RunningAppsStore: ObservableObject {
     /// `NSWorkspace.didTerminateApplicationNotification` fires.
     @Published public private(set) var runningApps: [RunningAppInfo] = []
 
+    /// Sorted, deduplicated list of installed `.app` bundles indexed asynchronously on `workerQueue`.
+    @Published public private(set) var diskInstalledApps: [RunningAppInfo] = []
+
+    /// Merged list of running apps (`isRunning == true`, listed first) and closed installed apps
+    /// (`isRunning == false`, listed below), deduplicated case-insensitively by bundle identifier.
+    @Published public private(set) var allInstalledApps: [RunningAppInfo] = []
+
+    /// `true` once the initial asynchronous disk scan of installed applications has completed.
+    @Published public private(set) var hasLoadedInstalledApps: Bool = false
+
     private let runningAppsProvider: RunningAppsProvider
+    private let installedAppsProvider: InstalledAppsProvider
+    private let workerQueue: DispatchQueue
+    private let pendingInstalledAppsGroup = DispatchGroup()
     private let observerBag: WorkspaceObserverBag
+    private var isLoadingInstalledApps = false
+    private var needsInstalledAppsRefresh = false
 
     public init(
         runningAppsProvider: @escaping RunningAppsProvider = { RunningAppsStore.defaultRunningApps() },
-        notificationCenter: NotificationCenter? = nil
+        installedAppsProvider: @escaping InstalledAppsProvider = { RunningAppsStore.defaultDiskInstalledApps() },
+        notificationCenter: NotificationCenter? = nil,
+        workerQueue: DispatchQueue = DispatchQueue(
+            label: "app.keyloo.running-apps-store",
+            qos: .utility,
+            attributes: .concurrent
+        )
     ) {
         self.runningAppsProvider = runningAppsProvider
+        self.installedAppsProvider = installedAppsProvider
+        self.workerQueue = workerQueue
 
         let center = notificationCenter ?? NSWorkspace.shared.notificationCenter
         self.observerBag = WorkspaceObserverBag(notificationCenter: center)
 
-        self.runningApps = Self.normalizeRunningApps(runningAppsProvider())
+        let initialRunning = Self.normalizeRunningApps(runningAppsProvider())
+        self.runningApps = initialRunning
+        self.allInstalledApps = initialRunning
 
         let launchToken = center.addObserver(
             forName: NSWorkspace.didLaunchApplicationNotification,
@@ -102,17 +131,93 @@ public final class RunningAppsStore: ObservableObject {
         observerBag.add(terminateToken)
     }
 
-    /// Returns the cached, sorted, deduplicated list of running regular applications with zero
-    /// workspace queries during SwiftUI rendering.
+    /// Returns the cached, merged list of running and installed applications with zero synchronous
+    /// workspace or filesystem I/O during SwiftUI rendering. On the first call, kicks off a single
+    /// coalesced background scan of standard application directories on `workerQueue`.
     public func installedApps() -> [RunningAppInfo] {
-        runningApps
+        if !hasLoadedInstalledApps && !isLoadingInstalledApps {
+            startInstalledAppsLoad()
+        }
+        return allInstalledApps
+    }
+
+    /// Requests a coalesced asynchronous rescan of installed `.app` bundles on `workerQueue`.
+    public func refreshInstalledApps() {
+        if isLoadingInstalledApps {
+            needsInstalledAppsRefresh = true
+        } else {
+            startInstalledAppsLoad()
+        }
+    }
+
+    /// Suspends until all currently in-flight background installed-app scans have completed on `@MainActor`.
+    public func waitForPendingInstalledAppLoads() async {
+        await withCheckedContinuation { continuation in
+            pendingInstalledAppsGroup.notify(queue: .main) {
+                continuation.resume()
+            }
+        }
     }
 
     private func refreshRunningApps() {
         let updated = Self.normalizeRunningApps(runningAppsProvider())
         if runningApps != updated {
             runningApps = updated
+            rebuildAllInstalledApps()
         }
+    }
+
+    private func startInstalledAppsLoad() {
+        isLoadingInstalledApps = true
+
+        let provider = installedAppsProvider
+        let group = pendingInstalledAppsGroup
+        group.enter()
+        workerQueue.async { [weak self] in
+            let loaded = RunningAppsStore.normalizeDiskInstalledApps(provider())
+            Task { @MainActor [weak self] in
+                self?.completeInstalledAppsLoad(loaded)
+                group.leave()
+            }
+        }
+    }
+
+    private func completeInstalledAppsLoad(_ updated: [RunningAppInfo]) {
+        if diskInstalledApps != updated {
+            diskInstalledApps = updated
+            rebuildAllInstalledApps()
+        }
+        if !hasLoadedInstalledApps {
+            hasLoadedInstalledApps = true
+        }
+        isLoadingInstalledApps = false
+
+        if needsInstalledAppsRefresh {
+            needsInstalledAppsRefresh = false
+            startInstalledAppsLoad()
+        }
+    }
+
+    private func rebuildAllInstalledApps() {
+        let merged = Self.mergeApps(running: runningApps, installed: diskInstalledApps)
+        if allInstalledApps != merged {
+            allInstalledApps = merged
+        }
+    }
+
+    // MARK: - Default Providers & App Indexing
+
+    public nonisolated static var defaultApplicationDirectories: [URL] {
+        let homeApplications = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
+            "Applications",
+            isDirectory: true
+        )
+        return [
+            URL(fileURLWithPath: "/Applications", isDirectory: true),
+            URL(fileURLWithPath: "/System/Applications", isDirectory: true),
+            homeApplications,
+            URL(fileURLWithPath: "/System/Applications/Utilities", isDirectory: true)
+        ]
     }
 
     public static func defaultRunningApps() -> [RunningAppInfo] {
@@ -121,23 +226,140 @@ public final class RunningAppsStore: ObservableObject {
                 let name = app.localizedName,
                 app.activationPolicy == .regular
             else { return nil }
-            return RunningAppInfo(bundleID: id, name: name)
+            return RunningAppInfo(bundleID: id, name: name, isRunning: true)
         }
     }
 
-    private static func normalizeRunningApps(_ apps: [RunningAppInfo]) -> [RunningAppInfo] {
+    /// Reads bundle identifier and display name metadata from an `.app` bundle URL on disk.
+    public nonisolated static func appInfo(fromAppBundleURL url: URL, isRunning: Bool = false) -> RunningAppInfo? {
+        guard url.pathExtension.lowercased() == "app",
+            let bundle = Bundle(url: url),
+            let bundleID = bundle.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !bundleID.isEmpty
+        else {
+            return nil
+        }
+        let displayName =
+            nonEmptyTrimmed(bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+            ?? nonEmptyTrimmed(bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
+            ?? nonEmptyTrimmed(url.deletingPathExtension().lastPathComponent)
+            ?? FileManager.default.displayName(atPath: url.path)
+        return RunningAppInfo(bundleID: bundleID, name: displayName, isRunning: isRunning)
+    }
+
+    /// Scans the specified directories for `.app` bundles off the main thread.
+    /// Never descends into `.app` bundle contents and limits subdirectory traversal depth to 2.
+    public nonisolated static func defaultDiskInstalledApps(
+        in directories: [URL] = defaultApplicationDirectories
+    ) -> [RunningAppInfo] {
+        let fileManager = FileManager.default
+        var seen = Set<String>()
+        var apps: [RunningAppInfo] = []
+
+        for directory in directories {
+            var isDir: ObjCBool = false
+            guard fileManager.fileExists(atPath: directory.path, isDirectory: &isDir), isDir.boolValue else {
+                continue
+            }
+            guard
+                let enumerator = fileManager.enumerator(
+                    at: directory,
+                    includingPropertiesForKeys: [.isDirectoryKey, .isPackageKey],
+                    options: [.skipsHiddenFiles, .skipsPackageDescendants]
+                )
+            else {
+                continue
+            }
+
+            let baseDepth = directory.standardizedFileURL.pathComponents.count
+            for case let itemURL as URL in enumerator {
+                if itemURL.pathExtension.lowercased() == "app" {
+                    enumerator.skipDescendants()
+                    if let info = appInfo(fromAppBundleURL: itemURL, isRunning: false),
+                        seen.insert(info.bundleID.lowercased()).inserted
+                    {
+                        apps.append(info)
+                    }
+                    continue
+                }
+                let depth = itemURL.standardizedFileURL.pathComponents.count - baseDepth
+                if depth >= 2 {
+                    enumerator.skipDescendants()
+                }
+            }
+        }
+
+        return sortApps(apps)
+    }
+
+    /// Merges running apps (`isRunning: true`) and disk-installed apps (`isRunning: false`),
+    /// listing running apps first and closed installed apps below with case-insensitive deduplication.
+    public nonisolated static func mergeApps(
+        running: [RunningAppInfo],
+        installed: [RunningAppInfo]
+    ) -> [RunningAppInfo] {
+        let normalizedRunning = normalizeRunningApps(running)
+        var seen = Set(normalizedRunning.map { $0.bundleID.lowercased() })
+
+        var closed: [RunningAppInfo] = []
+        closed.reserveCapacity(installed.count)
+        for item in installed {
+            let trimmedID = item.bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedID.isEmpty, seen.insert(trimmedID.lowercased()).inserted else {
+                continue
+            }
+            closed.append(RunningAppInfo(bundleID: trimmedID, name: item.name, isRunning: false))
+        }
+
+        return normalizedRunning + sortApps(closed)
+    }
+
+    /// Filters an app list by matching `query` case-insensitively against app name or bundle ID.
+    public nonisolated static func filterApps(_ apps: [RunningAppInfo], query: String) -> [RunningAppInfo] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return apps
+        }
+        return apps.filter { app in
+            app.name.localizedCaseInsensitiveContains(trimmed)
+                || app.bundleID.localizedCaseInsensitiveContains(trimmed)
+        }
+    }
+
+    private nonisolated static func normalizeRunningApps(_ apps: [RunningAppInfo]) -> [RunningAppInfo] {
         var seen = Set<String>()
         var unique: [RunningAppInfo] = []
         unique.reserveCapacity(apps.count)
-        for item in apps where !item.bundleID.isEmpty && seen.insert(item.bundleID).inserted {
-            unique.append(item)
+        for item in apps where !item.bundleID.isEmpty && seen.insert(item.bundleID.lowercased()).inserted {
+            unique.append(RunningAppInfo(bundleID: item.bundleID, name: item.name, isRunning: true))
         }
-        return unique.sorted {
+        return sortApps(unique)
+    }
+
+    private nonisolated static func normalizeDiskInstalledApps(_ apps: [RunningAppInfo]) -> [RunningAppInfo] {
+        var seen = Set<String>()
+        var unique: [RunningAppInfo] = []
+        unique.reserveCapacity(apps.count)
+        for item in apps where !item.bundleID.isEmpty && seen.insert(item.bundleID.lowercased()).inserted {
+            unique.append(RunningAppInfo(bundleID: item.bundleID, name: item.name, isRunning: false))
+        }
+        return sortApps(unique)
+    }
+
+    private nonisolated static func sortApps(_ apps: [RunningAppInfo]) -> [RunningAppInfo] {
+        apps.sorted {
             let order = $0.name.localizedCaseInsensitiveCompare($1.name)
             if order == .orderedSame {
                 return $0.bundleID.localizedCaseInsensitiveCompare($1.bundleID) == .orderedAscending
             }
             return order == .orderedAscending
         }
+    }
+
+    private nonisolated static func nonEmptyTrimmed(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
     }
 }

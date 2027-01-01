@@ -196,7 +196,11 @@ public struct MacroDetailView: View {
                     .accessibilityLabel("Hotkey scope")
                     .accessibilityValue(macro.keyboardShortcutScope.displayName)
                     .popover(isPresented: $showScopePicker, arrowEdge: .bottom) {
-                        ScopePickerPopover(scope: binding.keyboardShortcutScope)
+                        ScopePickerPopover(
+                            scope: binding.keyboardShortcutScope,
+                            browserHostCache: appState.browserHostCache,
+                            permissions: appState.permissions
+                        )
                     }
                 }
             }
