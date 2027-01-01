@@ -80,7 +80,7 @@ public final class FloatingHUDPanel: FloatingHostingPanel {
     public nonisolated static func isFrameVisible(_ frame: NSRect, on visibleFrames: [NSRect]) -> Bool {
         guard !frame.isEmpty else { return false }
         return visibleFrames.contains { visibleFrame in
-            !frame.intersection(visibleFrame).isEmpty
+            frame.intersects(visibleFrame)
         }
     }
 
