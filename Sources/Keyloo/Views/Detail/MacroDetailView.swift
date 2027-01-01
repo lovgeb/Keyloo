@@ -440,8 +440,8 @@ public struct MacroDetailView: View {
                             modifiers: [],
                             strategy: .screenRelative,
                             elementTarget: nil,
-                            windowRelative: nil,
-                            screenPoint: CodablePoint(x: 400, y: 300),
+                            windowRelative: ClickCoordinateDefaults.windowRelative,
+                            screenPoint: ClickCoordinateDefaults.screenPoint,
                             originalWindowSize: nil
                         ),
                         to: macroID

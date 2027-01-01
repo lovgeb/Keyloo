@@ -36,6 +36,11 @@ public enum MouseButtonType: String, Codable, CaseIterable, Hashable, Sendable {
     }
 }
 
+public enum ClickCoordinateDefaults {
+    public static let windowRelative = RelativePoint(x: 100, y: 100, baseCorner: .topLeft)
+    public static let screenPoint = CodablePoint(x: 400, y: 300)
+}
+
 public enum MacroActionKind: Codable, Hashable, Sendable {
     case systemKeystroke(Keystroke)
     case typedText(text: String)
@@ -212,6 +217,66 @@ public enum MacroActionKind: Codable, Hashable, Sendable {
             return self
         }
     }
+
+    /// Parses a `>`-delimited menu path string into trimmed, non-empty segments.
+    public static func parseMenuPath(_ raw: String) -> [String] {
+        raw.components(separatedBy: ">")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+    }
+
+    /// Formats a menu path array into a `>`-delimited string for inline editing.
+    public static func formatMenuPath(_ path: [String]) -> String {
+        path.joined(separator: " > ")
+    }
+
+    /// Returns a `.dockItemClick` targeting an installed app with synchronized `itemName` and `targetBundleID`.
+    public static func dockItemSelectingApp(name: String, bundleID: String) -> MacroActionKind {
+        let trimmedBundleID = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        return .dockItemClick(
+            itemName: name,
+            targetBundleID: trimmedBundleID.isEmpty ? nil : trimmedBundleID
+        )
+    }
+
+    /// Returns a `.dockItemClick` for a custom Dock item with `targetBundleID` cleared to `nil`.
+    public static func dockItemCustom(name: String) -> MacroActionKind {
+        .dockItemClick(itemName: name, targetBundleID: nil)
+    }
+
+    /// Switches a `.systemClick` strategy and populates missing default coordinates for the selected strategy.
+    public func updatingClickStrategy(_ newStrategy: ClickTargetStrategy) -> MacroActionKind {
+        guard case .systemClick(
+            let button,
+            let clickCount,
+            let modifiers,
+            _,
+            let elementTarget,
+            let windowRelative,
+            let screenPoint,
+            let originalWindowSize
+        ) = self else {
+            return self
+        }
+
+        let resolvedWindowRelative: RelativePoint? = newStrategy == .windowRelative
+            ? (windowRelative ?? ClickCoordinateDefaults.windowRelative)
+            : windowRelative
+        let resolvedScreenPoint: CodablePoint? = newStrategy == .screenRelative
+            ? (screenPoint ?? ClickCoordinateDefaults.screenPoint)
+            : screenPoint
+
+        return .systemClick(
+            button: button,
+            clickCount: clickCount,
+            modifiers: modifiers,
+            strategy: newStrategy,
+            elementTarget: elementTarget,
+            windowRelative: resolvedWindowRelative,
+            screenPoint: resolvedScreenPoint,
+            originalWindowSize: originalWindowSize
+        )
+    }
 }
 
 public struct MacroAction: Identifiable, Codable, Hashable, Sendable {
@@ -255,6 +320,20 @@ public struct MacroAction: Identifiable, Codable, Hashable, Sendable {
     }
 
     public var summary: String { kind.summary }
+
+    /// Returns a copy with `waitBeforeSeconds` clamped via `MacroLimits.clampWaitSeconds`.
+    public func updatingWaitBeforeSeconds(_ seconds: Double) -> MacroAction {
+        var copy = self
+        copy.waitBeforeSeconds = MacroLimits.clampWaitSeconds(seconds)
+        return copy
+    }
+
+    /// Returns a copy with `shouldAutoLaunchApp` updated (forced to `false` when `appScope` is `nil`).
+    public func updatingAutoLaunchApp(_ enabled: Bool) -> MacroAction {
+        var copy = self
+        copy.shouldAutoLaunchApp = appScope != nil ? enabled : false
+        return copy
+    }
 
     /// Converts a `.typedText` action into a `.pasteText(.customText)` action.
     public func convertedTypedTextToPaste() -> MacroAction? {

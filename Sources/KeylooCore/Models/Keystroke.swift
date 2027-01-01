@@ -105,14 +105,18 @@ public enum HotkeyCaptureAction: Equatable, Sendable {
     /// Ignore an unrecognized key code while remaining in capture mode.
     case ignore
 
-    public static func evaluate(keyCode: UInt16, modifiers: ModifierFlags) -> HotkeyCaptureAction {
+    public static func evaluate(
+        keyCode: UInt16,
+        modifiers: ModifierFlags,
+        allowsClear: Bool = true
+    ) -> HotkeyCaptureAction {
         if keyCode == KeyCode.tab.virtualKeyCode && !modifiers.hasNonShiftModifier {
             return .cancelAndPassThrough
         }
         if keyCode == KeyCode.escape.virtualKeyCode && modifiers.hotkeyComparable.isEmpty {
             return .cancel
         }
-        if keyCode == KeyCode.delete.virtualKeyCode && modifiers.hotkeyComparable.isEmpty {
+        if allowsClear && keyCode == KeyCode.delete.virtualKeyCode && modifiers.hotkeyComparable.isEmpty {
             return .clear
         }
         if let key = KeyCode(keyCode: keyCode) {

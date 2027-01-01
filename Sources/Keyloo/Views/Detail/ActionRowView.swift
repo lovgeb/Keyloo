@@ -33,6 +33,7 @@ public struct ActionRowView: View, Equatable {
     private let onRefreshShortcuts: @MainActor () -> Void
 
     @State private var showDatePopover = false
+    @State private var showOptions = false
     @State private var compileResult: AppleScriptCompileResult?
     @State private var isCompiling = false
     @State private var compileTask: Task<Void, Never>?
@@ -81,10 +82,14 @@ public struct ActionRowView: View, Equatable {
             && lhs.otherMacros == rhs.otherMacros
     }
 
-    private func updateKind(_ newKind: MacroActionKind) {
+    private func updateAction(_ mutate: (inout MacroAction) -> Void) {
         var copy = action
-        copy.kind = newKind
+        mutate(&copy)
         onUpdate(copy)
+    }
+
+    private func updateKind(_ newKind: MacroActionKind) {
+        updateAction { $0.kind = newKind }
     }
 
     public var body: some View {
@@ -123,10 +128,55 @@ public struct ActionRowView: View, Equatable {
                         .padding(.vertical, 2)
                         .background(Capsule().fill(Color(NSColor.separatorColor).opacity(0.25)))
                     }
-                    Spacer()
+
+                    if action.waitBeforeSeconds > 0 {
+                        StatusBadge(
+                            formattedWaitBadge(action.waitBeforeSeconds),
+                            tone: .accent,
+                            font: KeylooTypography.captionMedium
+                        )
+                    }
+
+                    if action.shouldAutoLaunchApp {
+                        StatusBadge(
+                            "Auto-launch",
+                            tone: .success,
+                            font: KeylooTypography.captionMedium
+                        )
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Button {
+                        showOptions.toggle()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(KeylooTypography.smallIcon)
+                                .accessibilityHidden(true)
+                            Image(systemName: showOptions ? "chevron.up" : "chevron.down")
+                                .font(KeylooTypography.caption2Semibold)
+                                .accessibilityHidden(true)
+                        }
+                        .foregroundColor(showOptions ? KeylooTheme.accentText : .secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(
+                            RoundedRectangle(cornerRadius: 5)
+                                .fill(showOptions ? KeylooTheme.accentSubtleFill : Color.clear)
+                        )
+                    }
+                    .buttonStyle(.accessibleIcon(cornerRadius: 5))
+                    .accessibilityLabel(showOptions ? "Hide step options" : "Show step options")
+                    .accessibilityValue(optionsAccessibilityValue)
+                    .help("Step options (wait before, auto-launch)")
                 }
 
                 editorBody
+
+                if showOptions {
+                    stepOptionsDrawer
+                }
             }
 
             // More menu
@@ -208,6 +258,7 @@ public struct ActionRowView: View, Equatable {
                         get: { keystroke },
                         set: { if let k = $0 { updateKind(.systemKeystroke(k)) } }
                     ),
+                    allowsClear: false,
                     onRecordingStateChanged: onHotkeyRecordingChanged
                 )
             }
@@ -271,121 +322,16 @@ public struct ActionRowView: View, Equatable {
             let screenPoint,
             let originalWindowSize
         ):
-            let strategyPicker = Picker("Strategy", selection: Binding(
-                get: { strategy },
-                set: { newStrategy in
-                    updateKind(
-                        .systemClick(
-                            button: button,
-                            clickCount: clickCount,
-                            modifiers: modifiers,
-                            strategy: newStrategy,
-                            elementTarget: elementTarget,
-                            windowRelative: windowRelative,
-                            screenPoint: screenPoint,
-                            originalWindowSize: originalWindowSize
-                        )
-                    )
-                }
-            )) {
-                ForEach(ClickTargetStrategy.allCases, id: \.self) { st in
-                    Text(st.displayName).tag(st)
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            .font(KeylooTypography.callout)
-            .frame(maxWidth: metrics.wideControlMaxWidth)
-
-            let clicksPicker = Picker("Clicks", selection: Binding(
-                get: { clickCount },
-                set: { newCount in
-                    updateKind(
-                        .systemClick(
-                            button: button,
-                            clickCount: newCount,
-                            modifiers: modifiers,
-                            strategy: strategy,
-                            elementTarget: elementTarget,
-                            windowRelative: windowRelative,
-                            screenPoint: screenPoint,
-                            originalWindowSize: originalWindowSize
-                        )
-                    )
-                }
-            )) {
-                Text("1×").tag(1)
-                Text("2×").tag(2)
-                Text("3×").tag(3)
-            }
-            .labelsHidden()
-            .font(KeylooTypography.callout)
-            .frame(minWidth: metrics.compactPickerWidth, maxWidth: metrics.compactPickerWidth * 1.4)
-
-            VStack(alignment: .leading, spacing: metrics.compactSpacing) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: metrics.controlSpacing) {
-                        Text(action.summary)
-                            .font(KeylooTypography.calloutMedium)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer()
-                        Button("Re-pick") {
-                            onRepickClickElement()
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .frame(minHeight: 24)
-                    }
-                    VStack(alignment: .leading, spacing: metrics.compactSpacing) {
-                        Text(action.summary)
-                            .font(KeylooTypography.calloutMedium)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Button("Re-pick") {
-                            onRepickClickElement()
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .frame(minHeight: 24)
-                    }
-                }
-
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: metrics.controlSpacing) {
-                        strategyPicker
-                        if strategy == .windowRelative, let wp = windowRelative {
-                            cornerPicker(
-                                wp: wp,
-                                button: button,
-                                clickCount: clickCount,
-                                modifiers: modifiers,
-                                strategy: strategy,
-                                elementTarget: elementTarget,
-                                screenPoint: screenPoint,
-                                originalWindowSize: originalWindowSize
-                            )
-                        }
-                        clicksPicker
-                    }
-                    VStack(alignment: .leading, spacing: metrics.compactSpacing) {
-                        strategyPicker
-                        HStack(spacing: metrics.controlSpacing) {
-                            if strategy == .windowRelative, let wp = windowRelative {
-                                cornerPicker(
-                                    wp: wp,
-                                    button: button,
-                                    clickCount: clickCount,
-                                    modifiers: modifiers,
-                                    strategy: strategy,
-                                    elementTarget: elementTarget,
-                                    screenPoint: screenPoint,
-                                    originalWindowSize: originalWindowSize
-                                )
-                            }
-                            clicksPicker
-                        }
-                    }
-                }
-            }
+            systemClickEditor(
+                button: button,
+                clickCount: clickCount,
+                modifiers: modifiers,
+                strategy: strategy,
+                elementTarget: elementTarget,
+                windowRelative: windowRelative,
+                screenPoint: screenPoint,
+                originalWindowSize: originalWindowSize
+            )
 
         case .menuItemClick(let path):
             LabeledFieldRow(
@@ -397,10 +343,9 @@ public struct ActionRowView: View, Equatable {
                 TextField(
                     "File > Save As...",
                     text: Binding(
-                        get: { path.joined(separator: " > ") },
+                        get: { MacroActionKind.formatMenuPath(path) },
                         set: { raw in
-                            let parts = raw.components(separatedBy: ">").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-                            updateKind(.menuItemClick(menuPath: parts))
+                            updateKind(.menuItemClick(menuPath: MacroActionKind.parseMenuPath(raw)))
                         }
                     )
                 )
@@ -409,39 +354,59 @@ public struct ActionRowView: View, Equatable {
             }
 
         case .menuBarItemSelect(let itemTitle, let path):
-            LabeledFieldRow(
-                "Status item:",
-                labelFont: KeylooTypography.callout,
-                labelColor: .secondary,
-                spacing: metrics.compactSpacing
-            ) {
-                TextField(
-                    "Menu bar title",
-                    text: Binding(
-                        get: { itemTitle },
-                        set: { updateKind(.menuBarItemSelect(itemTitle: $0, menuPath: path)) }
+            VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+                LabeledFieldRow(
+                    "Status item:",
+                    labelFont: KeylooTypography.callout,
+                    labelColor: .secondary,
+                    spacing: metrics.compactSpacing
+                ) {
+                    TextField(
+                        "Menu bar title",
+                        text: Binding(
+                            get: { itemTitle },
+                            set: { updateKind(.menuBarItemSelect(itemTitle: $0, menuPath: path)) }
+                        )
                     )
-                )
-                .textFieldStyle(.roundedBorder)
-                .font(KeylooTypography.callout)
+                    .textFieldStyle(.roundedBorder)
+                    .font(KeylooTypography.callout)
+                }
+
+                LabeledFieldRow(
+                    "Menu path:",
+                    labelFont: KeylooTypography.callout,
+                    labelColor: .secondary,
+                    spacing: metrics.compactSpacing
+                ) {
+                    TextField(
+                        "Item > Subitem",
+                        text: Binding(
+                            get: { MacroActionKind.formatMenuPath(path) },
+                            set: { raw in
+                                updateKind(
+                                    .menuBarItemSelect(
+                                        itemTitle: itemTitle,
+                                        menuPath: MacroActionKind.parseMenuPath(raw)
+                                    )
+                                )
+                            }
+                        )
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .font(KeylooTypography.callout)
+                }
             }
 
         case .dockItemClick(let itemName, let targetBundleID):
-            LabeledFieldRow(
-                "Dock icon:",
-                labelFont: KeylooTypography.callout,
-                labelColor: .secondary,
-                spacing: metrics.compactSpacing
-            ) {
-                TextField(
-                    "App name",
-                    text: Binding(
-                        get: { itemName },
-                        set: { updateKind(.dockItemClick(itemName: $0, targetBundleID: targetBundleID)) }
-                    )
-                )
-                .textFieldStyle(.roundedBorder)
-                .font(KeylooTypography.callout)
+            DockItemPickerView(
+                itemName: itemName,
+                targetBundleID: targetBundleID
+            ) { newName, newBundleID in
+                if let bundleID = newBundleID {
+                    updateKind(.dockItemSelectingApp(name: newName, bundleID: bundleID))
+                } else {
+                    updateKind(.dockItemCustom(name: newName))
+                }
             }
 
         case .activateApp(let app, let windowTitle):
@@ -689,6 +654,476 @@ public struct ActionRowView: View, Equatable {
         }
     }
 
+    private func formattedWaitBadge(_ seconds: Double) -> String {
+        "\(seconds.formatted(.number.precision(.fractionLength(0...2))))s wait"
+    }
+
+    private var optionsAccessibilityValue: String {
+        var parts: [String] = []
+        if action.waitBeforeSeconds > 0 {
+            parts.append(formattedWaitBadge(action.waitBeforeSeconds))
+        }
+        if action.shouldAutoLaunchApp {
+            parts.append("Auto-launch enabled")
+        }
+        return parts.isEmpty ? "Default options" : parts.joined(separator: ", ")
+    }
+
+    private var stepOptionsDrawer: some View {
+        let waitField = TextField(
+            "0",
+            value: Binding(
+                get: { action.waitBeforeSeconds },
+                set: { newSeconds in
+                    updateAction { $0 = $0.updatingWaitBeforeSeconds(newSeconds) }
+                }
+            ),
+            format: .number.precision(.fractionLength(0...2))
+        )
+        .textFieldStyle(.roundedBorder)
+        .font(KeylooTypography.callout)
+        .frame(
+            minWidth: metrics.numericFieldWidth * 0.85,
+            idealWidth: metrics.numericFieldWidth,
+            maxWidth: metrics.numericFieldWidth * 1.3
+        )
+        .accessibilityLabel("Wait before step (seconds)")
+        .accessibilityValue("\(action.waitBeforeSeconds.formatted(.number.precision(.fractionLength(0...2)))) seconds")
+
+        let waitStepper = AccessibleLabeledStepper(
+            label: "Wait before step (seconds)",
+            value: Binding(
+                get: { action.waitBeforeSeconds },
+                set: { newSeconds in
+                    let rounded = (newSeconds * 10).rounded() / 10
+                    updateAction { $0 = $0.updatingWaitBeforeSeconds(rounded) }
+                }
+            ),
+            in: 0...MacroLimits.maxWaitSeconds,
+            step: 0.5
+        ) { currentSeconds in
+            String(format: "%.1f seconds", currentSeconds)
+        }
+
+        return VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+            Divider()
+
+            ViewThatFits(in: .horizontal) {
+                LabeledFieldRow(
+                    "Wait before:",
+                    labelFont: KeylooTypography.footnote,
+                    labelColor: .secondary,
+                    spacing: metrics.controlSpacing
+                ) {
+                    HStack(spacing: metrics.compactSpacing) {
+                        waitField
+                        waitStepper
+                        Text("seconds")
+                            .font(KeylooTypography.footnote)
+                            .foregroundColor(.secondary)
+                            .accessibilityHidden(true)
+                    }
+                }
+                LabeledFieldRow(
+                    "Wait before (seconds):",
+                    labelFont: KeylooTypography.footnote,
+                    labelColor: .secondary,
+                    axis: .vertical,
+                    spacing: metrics.compactSpacing
+                ) {
+                    HStack(spacing: metrics.compactSpacing) {
+                        waitField
+                        waitStepper
+                    }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Toggle(
+                    "Auto-launch app",
+                    isOn: Binding(
+                        get: { action.shouldAutoLaunchApp },
+                        set: { enabled in
+                            updateAction { $0 = $0.updatingAutoLaunchApp(enabled) }
+                        }
+                    )
+                )
+                .font(KeylooTypography.footnote)
+                .disabled(action.appScope == nil)
+
+                if action.appScope == nil {
+                    Text("Available when this step targets a specific app.")
+                        .font(KeylooTypography.caption)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(.top, 2)
+    }
+
+    private func systemClickEditor(
+        button: MouseButtonType,
+        clickCount: Int,
+        modifiers: ModifierFlags,
+        strategy: ClickTargetStrategy,
+        elementTarget: AXElementTarget?,
+        windowRelative: RelativePoint?,
+        screenPoint: CodablePoint?,
+        originalWindowSize: CodableSize?
+    ) -> some View {
+        let strategyPicker = Picker("Strategy", selection: Binding(
+            get: { strategy },
+            set: { newStrategy in
+                updateKind(action.kind.updatingClickStrategy(newStrategy))
+            }
+        )) {
+            ForEach(ClickTargetStrategy.allCases, id: \.self) { st in
+                Text(st.displayName).tag(st)
+            }
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .font(KeylooTypography.callout)
+        .frame(maxWidth: metrics.wideControlMaxWidth)
+
+        let buttonPicker = Picker("Mouse button", selection: Binding(
+            get: { button },
+            set: { newButton in
+                updateKind(
+                    .systemClick(
+                        button: newButton,
+                        clickCount: clickCount,
+                        modifiers: modifiers,
+                        strategy: strategy,
+                        elementTarget: elementTarget,
+                        windowRelative: windowRelative,
+                        screenPoint: screenPoint,
+                        originalWindowSize: originalWindowSize
+                    )
+                )
+            }
+        )) {
+            ForEach(MouseButtonType.allCases, id: \.self) { mouseButton in
+                Text(mouseButton.displayName).tag(mouseButton)
+            }
+        }
+        .labelsHidden()
+        .font(KeylooTypography.callout)
+        .frame(minWidth: metrics.mediumPickerWidth * 0.85, maxWidth: metrics.mediumPickerWidth * 1.2)
+        .accessibilityLabel("Mouse button")
+
+        let clicksPicker = Picker("Clicks", selection: Binding(
+            get: { clickCount },
+            set: { newCount in
+                updateKind(
+                    .systemClick(
+                        button: button,
+                        clickCount: newCount,
+                        modifiers: modifiers,
+                        strategy: strategy,
+                        elementTarget: elementTarget,
+                        windowRelative: windowRelative,
+                        screenPoint: screenPoint,
+                        originalWindowSize: originalWindowSize
+                    )
+                )
+            }
+        )) {
+            Text("1×").tag(1)
+            Text("2×").tag(2)
+            Text("3×").tag(3)
+        }
+        .labelsHidden()
+        .font(KeylooTypography.callout)
+        .frame(minWidth: metrics.compactPickerWidth, maxWidth: metrics.compactPickerWidth * 1.4)
+        .accessibilityLabel("Click count")
+
+        return VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: metrics.controlSpacing) {
+                    Text(action.summary)
+                        .font(KeylooTypography.calloutMedium)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer()
+                    Button("Re-pick") {
+                        onRepickClickElement()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .frame(minHeight: 24)
+                }
+                VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+                    Text(action.summary)
+                        .font(KeylooTypography.calloutMedium)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Re-pick") {
+                        onRepickClickElement()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .frame(minHeight: 24)
+                }
+            }
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: metrics.controlSpacing) {
+                    strategyPicker
+                    buttonPicker
+                    clicksPicker
+                }
+                VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+                    strategyPicker
+                    HStack(spacing: metrics.controlSpacing) {
+                        buttonPicker
+                        clicksPicker
+                    }
+                }
+            }
+
+            if strategy == .windowRelative {
+                let wp = windowRelative ?? ClickCoordinateDefaults.windowRelative
+                let xField = clickCoordinateField(
+                    label: "X",
+                    accessibilityLabel: "Window X coordinate",
+                    value: Binding(
+                        get: { wp.x },
+                        set: { newX in
+                            guard newX.isFinite else { return }
+                            let updated = RelativePoint(x: newX, y: wp.y, baseCorner: wp.baseCorner)
+                            updateKind(
+                                .systemClick(
+                                    button: button,
+                                    clickCount: clickCount,
+                                    modifiers: modifiers,
+                                    strategy: strategy,
+                                    elementTarget: elementTarget,
+                                    windowRelative: updated,
+                                    screenPoint: screenPoint,
+                                    originalWindowSize: originalWindowSize
+                                )
+                            )
+                        }
+                    )
+                )
+                let yField = clickCoordinateField(
+                    label: "Y",
+                    accessibilityLabel: "Window Y coordinate",
+                    value: Binding(
+                        get: { wp.y },
+                        set: { newY in
+                            guard newY.isFinite else { return }
+                            let updated = RelativePoint(x: wp.x, y: newY, baseCorner: wp.baseCorner)
+                            updateKind(
+                                .systemClick(
+                                    button: button,
+                                    clickCount: clickCount,
+                                    modifiers: modifiers,
+                                    strategy: strategy,
+                                    elementTarget: elementTarget,
+                                    windowRelative: updated,
+                                    screenPoint: screenPoint,
+                                    originalWindowSize: originalWindowSize
+                                )
+                            )
+                        }
+                    )
+                )
+                let corner = cornerPicker(
+                    wp: wp,
+                    button: button,
+                    clickCount: clickCount,
+                    modifiers: modifiers,
+                    strategy: strategy,
+                    elementTarget: elementTarget,
+                    screenPoint: screenPoint,
+                    originalWindowSize: originalWindowSize
+                )
+
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: metrics.controlSpacing) {
+                        corner
+                        xField
+                        yField
+                    }
+                    VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+                        corner
+                        HStack(spacing: metrics.controlSpacing) {
+                            xField
+                            yField
+                        }
+                    }
+                }
+            } else if strategy == .screenRelative {
+                let sp = screenPoint ?? ClickCoordinateDefaults.screenPoint
+                HStack(spacing: metrics.controlSpacing) {
+                    clickCoordinateField(
+                        label: "X",
+                        accessibilityLabel: "Screen X coordinate",
+                        value: Binding(
+                            get: { sp.x },
+                            set: { newX in
+                                guard newX.isFinite else { return }
+                                let updated = CodablePoint(x: newX, y: sp.y)
+                                updateKind(
+                                    .systemClick(
+                                        button: button,
+                                        clickCount: clickCount,
+                                        modifiers: modifiers,
+                                        strategy: strategy,
+                                        elementTarget: elementTarget,
+                                        windowRelative: windowRelative,
+                                        screenPoint: updated,
+                                        originalWindowSize: originalWindowSize
+                                    )
+                                )
+                            }
+                        )
+                    )
+                    clickCoordinateField(
+                        label: "Y",
+                        accessibilityLabel: "Screen Y coordinate",
+                        value: Binding(
+                            get: { sp.y },
+                            set: { newY in
+                                guard newY.isFinite else { return }
+                                let updated = CodablePoint(x: sp.x, y: newY)
+                                updateKind(
+                                    .systemClick(
+                                        button: button,
+                                        clickCount: clickCount,
+                                        modifiers: modifiers,
+                                        strategy: strategy,
+                                        elementTarget: elementTarget,
+                                        windowRelative: windowRelative,
+                                        screenPoint: updated,
+                                        originalWindowSize: originalWindowSize
+                                    )
+                                )
+                            }
+                        )
+                    )
+                }
+            }
+
+            clickModifiersRow(
+                modifiers: modifiers,
+                button: button,
+                clickCount: clickCount,
+                strategy: strategy,
+                elementTarget: elementTarget,
+                windowRelative: windowRelative,
+                screenPoint: screenPoint,
+                originalWindowSize: originalWindowSize
+            )
+        }
+    }
+
+    private func clickCoordinateField(
+        label: String,
+        accessibilityLabel: String,
+        value: Binding<Double>
+    ) -> some View {
+        LabeledFieldRow(
+            "\(label):",
+            labelFont: KeylooTypography.footnote,
+            labelColor: .secondary,
+            spacing: 4
+        ) {
+            TextField(
+                label,
+                value: value,
+                format: .number.precision(.fractionLength(0...1))
+            )
+            .textFieldStyle(.roundedBorder)
+            .font(KeylooTypography.callout)
+            .frame(
+                minWidth: metrics.numericFieldWidth * 0.8,
+                idealWidth: metrics.numericFieldWidth,
+                maxWidth: metrics.numericFieldWidth * 1.25
+            )
+            .accessibilityLabel(accessibilityLabel)
+        }
+    }
+
+    private struct ClickModifierOption: Identifiable {
+        let flag: ModifierFlags
+        let symbol: String
+        let name: String
+        var id: String { symbol }
+    }
+
+    private func clickModifiersRow(
+        modifiers: ModifierFlags,
+        button: MouseButtonType,
+        clickCount: Int,
+        strategy: ClickTargetStrategy,
+        elementTarget: AXElementTarget?,
+        windowRelative: RelativePoint?,
+        screenPoint: CodablePoint?,
+        originalWindowSize: CodableSize?
+    ) -> some View {
+        let modifierOptions: [ClickModifierOption] = [
+            ClickModifierOption(flag: .control, symbol: "⌃", name: "Control"),
+            ClickModifierOption(flag: .option, symbol: "⌥", name: "Option"),
+            ClickModifierOption(flag: .shift, symbol: "⇧", name: "Shift"),
+            ClickModifierOption(flag: .command, symbol: "⌘", name: "Command")
+        ]
+
+        return LabeledFieldRow(
+            "Modifiers:",
+            labelFont: KeylooTypography.footnote,
+            labelColor: .secondary,
+            spacing: metrics.compactSpacing
+        ) {
+            HStack(spacing: 4) {
+                ForEach(modifierOptions) { option in
+                    let isSelected = modifiers.contains(option.flag)
+                    Button {
+                        var updatedModifiers = modifiers
+                        if isSelected {
+                            updatedModifiers.remove(option.flag)
+                        } else {
+                            updatedModifiers.insert(option.flag)
+                        }
+                        updateKind(
+                            .systemClick(
+                                button: button,
+                                clickCount: clickCount,
+                                modifiers: updatedModifiers,
+                                strategy: strategy,
+                                elementTarget: elementTarget,
+                                windowRelative: windowRelative,
+                                screenPoint: screenPoint,
+                                originalWindowSize: originalWindowSize
+                            )
+                        )
+                    } label: {
+                        Text(option.symbol)
+                            .font(KeylooTypography.calloutRoundedSemibold)
+                            .foregroundColor(isSelected ? KeylooTheme.accentText : .secondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(
+                                RoundedRectangle(cornerRadius: 5)
+                                    .fill(
+                                        isSelected
+                                            ? KeylooTheme.accentSubtleFill
+                                            : Color(NSColor.controlBackgroundColor)
+                                    )
+                            )
+                            .keylooInputBorder(cornerRadius: 5, isHighlighted: isSelected)
+                    }
+                    .buttonStyle(.accessibleIcon(cornerRadius: 5))
+                    .accessibilityLabel("\(option.name) modifier")
+                    .accessibilityValue(isSelected ? "On" : "Off")
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .help(option.name)
+                }
+            }
+        }
+    }
+
     private func cornerPicker(
         wp: RelativePoint,
         button: MouseButtonType,
@@ -788,6 +1223,96 @@ public struct ActionRowView: View, Equatable {
                     "AppleScript compile error: \(message)",
                     priority: .high
                 )
+            }
+        }
+    }
+}
+
+@MainActor
+private struct DockItemPickerView: View {
+    private static let customModeTag = "__keyloo_custom_dock_item__"
+
+    @ObservedObject private var runningAppsStore: RunningAppsStore
+    let itemName: String
+    let targetBundleID: String?
+    let onChange: @MainActor (String, String?) -> Void
+    private var metrics = KeylooScaledMetrics()
+
+    init(
+        itemName: String,
+        targetBundleID: String?,
+        runningAppsStore: RunningAppsStore? = nil,
+        onChange: @escaping @MainActor (String, String?) -> Void
+    ) {
+        self.itemName = itemName
+        self.targetBundleID = targetBundleID
+        self._runningAppsStore = ObservedObject(wrappedValue: runningAppsStore ?? .shared)
+        self.onChange = onChange
+    }
+
+    var body: some View {
+        let apps = runningAppsStore.installedApps()
+        let trimmedBundleID = targetBundleID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let matchedApp = trimmedBundleID.isEmpty
+            ? nil
+            : apps.first(where: { $0.bundleID.caseInsensitiveCompare(trimmedBundleID) == .orderedSame })
+        let isCustomMode = trimmedBundleID.isEmpty
+        let selectionTag = isCustomMode
+            ? Self.customModeTag
+            : (matchedApp?.bundleID ?? trimmedBundleID)
+
+        VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+            LabeledFieldRow(
+                "Dock icon:",
+                labelFont: KeylooTypography.callout,
+                labelColor: .secondary,
+                spacing: metrics.compactSpacing
+            ) {
+                Picker("Dock item", selection: Binding(
+                    get: { selectionTag },
+                    set: { newTag in
+                        if newTag == Self.customModeTag {
+                            onChange(itemName, nil)
+                        } else if let selectedApp = apps.first(where: { $0.bundleID == newTag }) {
+                            onChange(selectedApp.name, selectedApp.bundleID)
+                        } else {
+                            let fallbackName = itemName.isEmpty ? newTag : itemName
+                            onChange(fallbackName, newTag)
+                        }
+                    }
+                )) {
+                    if !isCustomMode && matchedApp == nil {
+                        Text(itemName.isEmpty ? trimmedBundleID : itemName).tag(trimmedBundleID)
+                    }
+                    ForEach(apps, id: \.bundleID) { app in
+                        Text(app.name).tag(app.bundleID)
+                    }
+                    Divider()
+                    Text("Custom Dock Item…").tag(Self.customModeTag)
+                }
+                .labelsHidden()
+                .font(KeylooTypography.callout)
+                .frame(maxWidth: metrics.wideControlMaxWidth)
+                .accessibilityLabel("Dock item target")
+            }
+
+            if isCustomMode {
+                LabeledFieldRow(
+                    "Item name:",
+                    labelFont: KeylooTypography.footnote,
+                    labelColor: .secondary,
+                    spacing: metrics.compactSpacing
+                ) {
+                    TextField(
+                        "Dock item name (e.g. Downloads)",
+                        text: Binding(
+                            get: { itemName },
+                            set: { onChange($0, nil) }
+                        )
+                    )
+                    .textFieldStyle(.roundedBorder)
+                    .font(KeylooTypography.callout)
+                }
             }
         }
     }
