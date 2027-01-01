@@ -10,22 +10,22 @@ public struct DateFormatEditorPopover: View {
         self._spec = spec
     }
 
-    private let tokenOptions: [(label: String, part: DateFormatPart)] = [
-        ("YYYY", .yearFull),
-        ("YY", .yearTwoDigit),
-        ("MM", .monthPadded),
-        ("M", .monthNumeric),
-        ("Dec", .monthShort),
-        ("December", .monthFull),
-        ("DD", .dayPadded),
-        ("D", .dayNumeric),
-        ("Mon", .weekdayShort),
-        ("Monday", .weekdayFull),
-        ("HH", .hour24),
-        ("h", .hour12),
-        ("mm", .minute),
-        ("ss", .second),
-        ("AM/PM", .amPm)
+    private let tokenOptions: [DateFormatPart] = [
+        .yearFull,
+        .yearTwoDigit,
+        .monthPadded,
+        .monthNumeric,
+        .monthShort,
+        .monthFull,
+        .dayPadded,
+        .dayNumeric,
+        .weekdayShort,
+        .weekdayFull,
+        .hour24,
+        .hour12,
+        .minute,
+        .second,
+        .amPm
     ]
 
     public var body: some View {
@@ -123,9 +123,9 @@ public struct DateFormatEditorPopover: View {
                         columns: [GridItem(.adaptive(minimum: metrics.tokenGridMinimum), spacing: 6)],
                         spacing: 6
                     ) {
-                        ForEach(tokenOptions, id: \.label) { opt in
-                            Button(opt.label) {
-                                spec.parts.append(opt.part)
+                        ForEach(tokenOptions, id: \.self) { part in
+                            Button(part.displayLabel) {
+                                spec.parts.append(part)
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
