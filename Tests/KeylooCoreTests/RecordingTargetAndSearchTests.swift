@@ -1,9 +1,35 @@
+import CoreGraphics
 import Foundation
 import Keyloo
 import KeylooCore
 import XCTest
 
 @testable import KeylooEngine
+
+private final class StubEventTapHandle: EventTapHandle {
+    func setEnabled(_ enabled: Bool) {}
+    func invalidate() {}
+}
+
+private final class StubEventTapBackend: EventTapBackend {
+    let trusted: Bool
+
+    init(trusted: Bool) {
+        self.trusted = trusted
+    }
+
+    func isAccessibilityTrusted() -> Bool {
+        trusted
+    }
+
+    func createTap(
+        options: CGEventTapOptions,
+        eventsOfInterest: CGEventMask,
+        callback: @escaping (_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>?
+    ) -> EventTapHandle? {
+        trusted ? StubEventTapHandle() : nil
+    }
+}
 
 @MainActor
 final class RecordingTargetAndSearchTests: XCTestCase {
@@ -20,10 +46,12 @@ final class RecordingTargetAndSearchTests: XCTestCase {
             promptTrustProvider: { isAccessibilityTrusted },
             notificationCenter: NotificationCenter()
         )
+        let eventMonitor = SystemEventMonitor(backend: StubEventTapBackend(trusted: isAccessibilityTrusted))
         let appState = AppState(
             persistence: persistence,
             persistenceDebounceInterval: 60.0,
-            permissions: permissions
+            permissions: permissions,
+            eventMonitor: eventMonitor
         )
         appState.undoRedo.clear()
         appState.persistenceWriter.cancelPendingSave()
