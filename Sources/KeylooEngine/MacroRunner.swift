@@ -57,18 +57,217 @@ public protocol MacroActionExecutor: Sendable {
     ) async throws
 }
 
+private final class CancellationFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    var isCancelled: Bool {
+        lock.withLock { cancelled }
+    }
+
+    func cancel() {
+        lock.withLock { cancelled = true }
+    }
+}
+
 public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Sendable {
-    public init() {}
+    struct ReadinessConfig: Sendable {
+        var elementTimeout: TimeInterval = 2.0
+        var menuTimeout: TimeInterval = 1.5
+        var dockTimeout: TimeInterval = 1.5
+        var appActivationTimeout: TimeInterval = 2.0
+        var appLaunchTimeout: TimeInterval = 4.0
+        var windowResizeSettleTimeout: TimeInterval = 0.6
+        var windowResizeTolerance: CGFloat = 2.0
+        var initialPollInterval: TimeInterval = 0.02
+        var maxPollInterval: TimeInterval = 0.10
+        var backoffMultiplier: Double = 1.5
+
+        static let `default` = ReadinessConfig()
+    }
+
+    enum ElementClickResolution: Sendable, Equatable {
+        case pressed
+        case resolvedPoint(CGPoint)
+        case notFound
+        case aborted
+    }
+
+    struct AppActivationHandle: Sendable {
+        let pid: pid_t?
+        let isColdLaunch: Bool
+    }
+
+    struct Dependencies: Sendable {
+        var isAccessibilityTrusted: @Sendable () -> Bool
+        var now: @Sendable () -> TimeInterval
+        var sleep: @Sendable (TimeInterval) async throws -> Void
+        var targetPID: @Sendable (AppReference?) -> pid_t?
+        var menuBarTargetPID: @Sendable (AppReference?) -> pid_t?
+        var frontWindowFrame: @Sendable (pid_t) -> CGRect?
+        var resizeFrontWindow: @Sendable (pid_t, CGSize) -> Void
+        var resolveElementClick: @Sendable (
+            AXElementTarget,
+            pid_t,
+            MouseButtonType,
+            Int,
+            ModifierFlags,
+            @escaping @Sendable () -> Bool
+        ) -> ElementClickResolution
+        var postMouseClick: @Sendable (CGPoint, MouseButtonType, Int, ModifierFlags) -> Void
+        var postKeystroke: @Sendable (Keystroke) -> Void
+        var clickMenuItem: @Sendable ([String], pid_t) -> Bool
+        var clickMenuBarStatusItem: @Sendable (String, pid_t) -> Bool
+        var clickDockItem: @Sendable (String) -> Bool
+        var activateOrLaunchApp: @Sendable (AppReference) async throws -> AppActivationHandle
+        var isAppFrontmost: @Sendable (AppReference) -> Bool
+        var enableEnhancedAX: @Sendable (AppReference) -> Void
+
+        static var live: Dependencies {
+            Dependencies(
+                isAccessibilityTrusted: {
+                    AXIsProcessTrusted()
+                },
+                now: {
+                    ProcessInfo.processInfo.systemUptime
+                },
+                sleep: { seconds in
+                    let nanoseconds = UInt64(max(0, seconds) * 1_000_000_000)
+                    try await Task.sleep(nanoseconds: nanoseconds)
+                },
+                targetPID: { appScope in
+                    if let bundleID = appScope?.bundleID,
+                       let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
+                        return app.processIdentifier
+                    }
+                    return NSWorkspace.shared.frontmostApplication?.processIdentifier
+                },
+                menuBarTargetPID: { appScope in
+                    if let bundleID = appScope?.bundleID,
+                       let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
+                        return app.processIdentifier
+                    }
+                    return NSWorkspace.shared.frontmostApplication?.processIdentifier
+                        ?? NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systemuiserver").first?.processIdentifier
+                },
+                frontWindowFrame: { pid in
+                    AXElementInspector.frontWindowFrame(pid: pid)
+                },
+                resizeFrontWindow: { pid, size in
+                    AXElementInspector.resizeFrontWindow(pid: pid, to: size)
+                },
+                resolveElementClick: { target, pid, button, clickCount, modifiers, shouldAbort in
+                    if shouldAbort() { return .aborted }
+                    guard let element = AXElementInspector.findElement(
+                        matching: target,
+                        in: pid,
+                        shouldAbort: shouldAbort
+                    ) else {
+                        return shouldAbort() ? .aborted : .notFound
+                    }
+                    if shouldAbort() { return .aborted }
+                    if clickCount == 1 && button == .left && modifiers.isEmpty && AXElementInspector.performPress(on: element) {
+                        return .pressed
+                    }
+                    if shouldAbort() { return .aborted }
+                    if let point = AXElementInspector.centerPoint(of: element) {
+                        return .resolvedPoint(point)
+                    }
+                    return shouldAbort() ? .aborted : .notFound
+                },
+                postMouseClick: { point, button, clickCount, modifiers in
+                    LiveMacroActionExecutor.postLiveMouseClick(
+                        at: point,
+                        button: button,
+                        clickCount: clickCount,
+                        modifiers: modifiers
+                    )
+                },
+                postKeystroke: { keystroke in
+                    LiveMacroActionExecutor.postLiveKeystroke(keystroke)
+                },
+                clickMenuItem: { path, pid in
+                    AXElementInspector.clickMenuItem(path: path, in: pid)
+                },
+                clickMenuBarStatusItem: { title, pid in
+                    AXElementInspector.clickMenuBarStatusItem(title: title, in: pid)
+                },
+                clickDockItem: { name in
+                    AXElementInspector.clickDockItem(named: name)
+                },
+                activateOrLaunchApp: { app in
+                    if let running = NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID).first {
+                        running.activate(options: [.activateIgnoringOtherApps])
+                        EnhancedAXModeManager().enableIfAppropriate(for: running)
+                        return AppActivationHandle(pid: running.processIdentifier, isColdLaunch: false)
+                    }
+                    guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleID) else {
+                        throw MacroRunnerError.appNotFound(app.name)
+                    }
+                    let config = NSWorkspace.OpenConfiguration()
+                    config.activates = true
+                    let launched = try await NSWorkspace.shared.openApplication(at: url, configuration: config)
+                    EnhancedAXModeManager().enableIfAppropriate(for: launched)
+                    return AppActivationHandle(pid: launched.processIdentifier, isColdLaunch: true)
+                },
+                isAppFrontmost: { app in
+                    NSWorkspace.shared.frontmostApplication?.bundleIdentifier == app.bundleID
+                },
+                enableEnhancedAX: { app in
+                    if let running = NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID).first {
+                        EnhancedAXModeManager().enableIfAppropriate(for: running)
+                    } else if let front = NSWorkspace.shared.frontmostApplication,
+                              front.bundleIdentifier == app.bundleID {
+                        EnhancedAXModeManager().enableIfAppropriate(for: front)
+                    }
+                }
+            )
+        }
+    }
+
+    private let readinessConfig: ReadinessConfig
+    private let pasteboard: NSPasteboard
+    private let pastePreDelaySeconds: TimeInterval
+    private let pastePostDelaySeconds: TimeInterval
+    private let dependencies: Dependencies
+    private let axQueue = DispatchQueue(
+        label: "app.keyloo.MacroRunner.axSearch",
+        qos: .userInitiated
+    )
+
+    public convenience init() {
+        self.init(
+            readinessConfig: .default,
+            pasteboard: .general,
+            pastePreDelaySeconds: 0.04,
+            pastePostDelaySeconds: 0.16,
+            dependencies: .live
+        )
+    }
+
+    init(
+        readinessConfig: ReadinessConfig = .default,
+        pasteboard: NSPasteboard = .general,
+        pastePreDelaySeconds: TimeInterval = 0.04,
+        pastePostDelaySeconds: TimeInterval = 0.16,
+        dependencies: Dependencies = .live
+    ) {
+        self.readinessConfig = readinessConfig
+        self.pasteboard = pasteboard
+        self.pastePreDelaySeconds = pastePreDelaySeconds
+        self.pastePostDelaySeconds = pastePostDelaySeconds
+        self.dependencies = dependencies
+    }
 
     public func execute(
         action: MacroAction,
         in macro: Macro,
         isAborted: @Sendable () -> Bool
     ) async throws {
-        if isAborted() { throw MacroRunnerError.aborted }
+        if isAborted() || Task.isCancelled { throw MacroRunnerError.aborted }
 
         if action.shouldAutoLaunchApp, let app = action.appScope {
-            try await activateOrLaunch(app: app)
+            try await activateOrLaunch(app: app, isAborted: isAborted)
         }
 
         if action.waitBeforeSeconds > 0 {
@@ -78,7 +277,7 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
         switch action.kind {
         case .systemKeystroke(let keystroke):
             try ensureAccessibility()
-            postKeystroke(keystroke)
+            dependencies.postKeystroke(keystroke)
 
         case .typedText(let text):
             try ensureAccessibility()
@@ -86,7 +285,7 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
 
         case .pasteText(let text, let strategy):
             try ensureAccessibility()
-            try await paste(text: text, strategy: strategy)
+            try await paste(text: text, strategy: strategy, isAborted: isAborted)
 
         case .systemClick(
             let button,
@@ -99,7 +298,7 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
             let originalWindowSize
         ):
             try ensureAccessibility()
-            try executeClick(
+            try await executeClick(
                 button: button,
                 clickCount: clickCount,
                 modifiers: modifiers,
@@ -109,48 +308,35 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
                 screenPoint: screenPoint,
                 originalWindowSize: originalWindowSize,
                 shouldResizeWindow: macro.shouldResizeWindowsBeforeActions,
-                appScope: action.appScope
+                appScope: action.appScope,
+                isAborted: isAborted
             )
 
         case .menuItemClick(let path):
             try ensureAccessibility()
-            let pid = targetPID(for: action.appScope)
-            guard let pid = pid else {
-                throw MacroRunnerError.appNotFound(action.appScope?.name ?? "active app")
-            }
-            if !AXElementInspector.clickMenuItem(path: path, in: pid) {
-                throw MacroRunnerError.menuItemNotFound(path)
-            }
+            try await executeMenuItemClick(path: path, appScope: action.appScope, isAborted: isAborted)
 
         case .menuBarItemSelect(let itemTitle, let path):
             try ensureAccessibility()
-            let pid = targetPID(for: action.appScope)
-                ?? NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systemuiserver").first?.processIdentifier
-                ?? NSWorkspace.shared.frontmostApplication?.processIdentifier
-            guard let pid = pid else {
-                throw MacroRunnerError.appNotFound(action.appScope?.name ?? "menu bar")
-            }
-            let pressed = AXElementInspector.clickMenuBarStatusItem(title: itemTitle, in: pid)
-            if !pressed {
-                if !path.isEmpty && AXElementInspector.clickMenuItem(path: [itemTitle] + path, in: pid) {
-                    return
-                }
-                throw MacroRunnerError.menuItemNotFound([itemTitle] + path)
-            }
+            try await executeMenuBarItemSelect(
+                itemTitle: itemTitle,
+                path: path,
+                appScope: action.appScope,
+                isAborted: isAborted
+            )
 
         case .dockItemClick(let itemName, let targetBundleID):
+            if isAborted() || Task.isCancelled { throw MacroRunnerError.aborted }
             if let bundleID = targetBundleID,
                let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
                 try await NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
                 return
             }
             try ensureAccessibility()
-            if !AXElementInspector.clickDockItem(named: itemName) {
-                throw MacroRunnerError.dockItemNotFound(itemName)
-            }
+            try await executeDockItemClick(named: itemName, isAborted: isAborted)
 
         case .activateApp(let app, _):
-            try await activateOrLaunch(app: app)
+            try await activateOrLaunch(app: app, isAborted: isAborted)
 
         case .insertDate(let format):
             try ensureAccessibility()
@@ -212,35 +398,110 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
     }
 
     private func ensureAccessibility() throws {
-        guard AXIsProcessTrusted() else {
+        guard dependencies.isAccessibilityTrusted() else {
             throw MacroRunnerError.accessibilityPermissionMissing
         }
     }
 
-    private func targetPID(for appScope: AppReference?) -> pid_t? {
-        if let bundleID = appScope?.bundleID,
-           let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
-            return app.processIdentifier
+    private func runOffCooperativePool<T: Sendable>(
+        isAborted: @Sendable () -> Bool,
+        work: @escaping @Sendable (@escaping @Sendable () -> Bool) -> T
+    ) async throws -> T {
+        if isAborted() || Task.isCancelled {
+            throw MacroRunnerError.aborted
         }
-        return NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let flag = CancellationFlag()
+        let queue = axQueue
+        let result: T = await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<T, Never>) in
+                queue.async {
+                    let value = work { flag.isCancelled }
+                    continuation.resume(returning: value)
+                }
+            }
+        } onCancel: {
+            flag.cancel()
+        }
+        if flag.isCancelled || isAborted() || Task.isCancelled {
+            throw MacroRunnerError.aborted
+        }
+        return result
     }
 
-    private func activateOrLaunch(app: AppReference) async throws {
-        if let running = NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID).first {
-            running.activate(options: [.activateIgnoringOtherApps])
-            try? await Task.sleep(nanoseconds: 120_000_000)
-            return
+    func pollUntilReady<T>(
+        timeout: TimeInterval,
+        isAborted: @Sendable () -> Bool,
+        probe: () async throws -> T?
+    ) async throws -> T? {
+        let clampedTimeout = max(0, timeout)
+        let deadline = dependencies.now() + clampedTimeout
+        var interval = max(0.001, readinessConfig.initialPollInterval)
+        let maxInterval = max(interval, readinessConfig.maxPollInterval)
+        let multiplier = max(1.0, readinessConfig.backoffMultiplier)
+
+        while true {
+            if isAborted() || Task.isCancelled {
+                throw MacroRunnerError.aborted
+            }
+            if let value = try await probe() {
+                if isAborted() || Task.isCancelled {
+                    throw MacroRunnerError.aborted
+                }
+                return value
+            }
+            if isAborted() || Task.isCancelled {
+                throw MacroRunnerError.aborted
+            }
+            let remaining = deadline - dependencies.now()
+            if remaining <= 0 {
+                return nil
+            }
+            let delay = min(interval, remaining)
+            try await sleepCancellable(seconds: delay, isAborted: isAborted)
+            interval = min(maxInterval, interval * multiplier)
         }
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleID) else {
-            throw MacroRunnerError.appNotFound(app.name)
-        }
-        let config = NSWorkspace.OpenConfiguration()
-        config.activates = true
-        _ = try await NSWorkspace.shared.openApplication(at: url, configuration: config)
-        try? await Task.sleep(nanoseconds: 250_000_000)
     }
 
-    private func postKeystroke(_ keystroke: Keystroke) {
+    private func activateOrLaunch(app: AppReference, isAborted: @Sendable () -> Bool) async throws {
+        if isAborted() || Task.isCancelled {
+            throw MacroRunnerError.aborted
+        }
+
+        let handle = try await dependencies.activateOrLaunchApp(app)
+        let timeout = handle.isColdLaunch
+            ? readinessConfig.appLaunchTimeout
+            : readinessConfig.appActivationTimeout
+        var didEnableEnhancedAX = false
+        let deps = dependencies
+
+        _ = try await pollUntilReady(timeout: timeout, isAborted: isAborted) { () async throws -> Bool? in
+            guard deps.isAppFrontmost(app) else {
+                return nil
+            }
+
+            if !didEnableEnhancedAX {
+                deps.enableEnhancedAX(app)
+                didEnableEnhancedAX = true
+            }
+
+            guard deps.isAccessibilityTrusted() else {
+                // Degrade gracefully without hanging when Accessibility permission is not granted.
+                return true
+            }
+
+            let pid = handle.pid ?? deps.targetPID(app)
+            guard let pid else {
+                return nil
+            }
+
+            let frame = try await runOffCooperativePool(isAborted: isAborted) { _ in
+                deps.frontWindowFrame(pid)
+            }
+            return frame != nil ? true : nil
+        }
+    }
+
+    private static func postLiveKeystroke(_ keystroke: Keystroke) {
         let source = CGEventSource(stateID: .hidSystemState)
         let vk = keystroke.key.virtualKeyCode
         let flags = keystroke.modifiers.cgEventFlags
@@ -255,99 +516,12 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
         }
     }
 
-    private func typeUnicodeText(_ text: String, isAborted: @Sendable () -> Bool) async throws {
-        let source = CGEventSource(stateID: .hidSystemState)
-        for ch in text {
-            if isAborted() { throw MacroRunnerError.aborted }
-            let utf16 = Array(String(ch).utf16)
-            if let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true) {
-                down.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
-                down.post(tap: .cghidEventTap)
-            }
-            if let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) {
-                up.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
-                up.post(tap: .cghidEventTap)
-            }
-            try? await Task.sleep(nanoseconds: 8_000_000)
-        }
-    }
-
-    private func paste(text: String, strategy: PasteStrategy) async throws {
-        let pasteboard = NSPasteboard.general
-        let previousString = pasteboard.string(forType: .string)
-
-        if strategy == .customText {
-            pasteboard.clearContents()
-            pasteboard.setString(text, forType: .string)
-            try? await Task.sleep(nanoseconds: 40_000_000)
-        }
-
-        postKeystroke(Keystroke(key: .v, modifiers: [.command]))
-
-        if strategy == .customText {
-            try? await Task.sleep(nanoseconds: 160_000_000)
-            pasteboard.clearContents()
-            if let previousString = previousString {
-                pasteboard.setString(previousString, forType: .string)
-            }
-        }
-    }
-
-    private func executeClick(
+    private static func postLiveMouseClick(
+        at point: CGPoint,
         button: MouseButtonType,
         clickCount: Int,
-        modifiers: ModifierFlags,
-        strategy: ClickTargetStrategy,
-        elementTarget: AXElementTarget?,
-        windowRelative: RelativePoint?,
-        screenPoint: CodablePoint?,
-        originalWindowSize: CodableSize?,
-        shouldResizeWindow: Bool,
-        appScope: AppReference?
-    ) throws {
-        let pid = targetPID(for: appScope)
-
-        if shouldResizeWindow, let pid = pid, let size = originalWindowSize {
-            AXElementInspector.resizeFrontWindow(pid: pid, to: size.cgSize)
-        }
-
-        var resolvedPoint: CGPoint?
-        switch strategy {
-        case .element:
-            if let target = elementTarget, let pid = pid,
-               let element = AXElementInspector.findElement(matching: target, in: pid) {
-                if clickCount == 1 && button == .left && modifiers.isEmpty && AXElementInspector.performPress(on: element) {
-                    return
-                }
-                resolvedPoint = AXElementInspector.centerPoint(of: element)
-            }
-            if resolvedPoint == nil, let wp = windowRelative, let pid = pid,
-               let frame = AXElementInspector.frontWindowFrame(pid: pid) {
-                resolvedPoint = wp.resolveScreenPoint(windowFrame: frame)
-            }
-            if resolvedPoint == nil {
-                resolvedPoint = screenPoint?.cgPoint
-            }
-            if resolvedPoint == nil {
-                throw MacroRunnerError.elementNotFound(elementTarget?.displayLabel ?? "element")
-            }
-
-        case .windowRelative:
-            if let wp = windowRelative, let pid = pid,
-               let frame = AXElementInspector.frontWindowFrame(pid: pid) {
-                resolvedPoint = wp.resolveScreenPoint(windowFrame: frame)
-            } else {
-                resolvedPoint = screenPoint?.cgPoint
-            }
-
-        case .screenRelative:
-            resolvedPoint = screenPoint?.cgPoint
-        }
-
-        guard let point = resolvedPoint else {
-            throw MacroRunnerError.elementNotFound("target coordinates")
-        }
-
+        modifiers: ModifierFlags
+    ) {
         let source = CGEventSource(stateID: .hidSystemState)
         let cgButton: CGMouseButton
         let downType: CGEventType
@@ -376,18 +550,275 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
         }
     }
 
+    private func typeUnicodeText(_ text: String, isAborted: @Sendable () -> Bool) async throws {
+        let source = CGEventSource(stateID: .hidSystemState)
+        for ch in text {
+            if isAborted() || Task.isCancelled { throw MacroRunnerError.aborted }
+            let utf16 = Array(String(ch).utf16)
+            if let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true) {
+                down.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
+                down.post(tap: .cghidEventTap)
+            }
+            if let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) {
+                up.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
+                up.post(tap: .cghidEventTap)
+            }
+            try await sleepCancellable(seconds: 0.008, isAborted: isAborted)
+        }
+    }
+
+    private func paste(
+        text: String,
+        strategy: PasteStrategy,
+        isAborted: @Sendable () -> Bool
+    ) async throws {
+        if isAborted() || Task.isCancelled {
+            throw MacroRunnerError.aborted
+        }
+
+        if strategy == .currentClipboard {
+            dependencies.postKeystroke(Keystroke(key: .v, modifiers: [.command]))
+            return
+        }
+
+        let targetPasteboard = pasteboard
+        let snapshot = PasteboardSnapshot.capture(from: targetPasteboard)
+        let writtenChangeCount = PasteboardSnapshot.writeTransientString(text, to: targetPasteboard)
+
+        defer {
+            snapshot.restore(to: targetPasteboard, expectedChangeCount: writtenChangeCount)
+        }
+
+        try await sleepCancellable(seconds: pastePreDelaySeconds, isAborted: isAborted)
+        if isAborted() || Task.isCancelled {
+            throw MacroRunnerError.aborted
+        }
+
+        dependencies.postKeystroke(Keystroke(key: .v, modifiers: [.command]))
+        try await sleepCancellable(seconds: pastePostDelaySeconds, isAborted: isAborted)
+    }
+
+    private func executeMenuItemClick(
+        path: [String],
+        appScope: AppReference?,
+        isAborted: @Sendable () -> Bool
+    ) async throws {
+        let deps = dependencies
+        var sawPID = false
+
+        let succeeded = try await pollUntilReady(timeout: readinessConfig.menuTimeout, isAborted: isAborted) { () async throws -> Bool? in
+            guard let pid = deps.targetPID(appScope) else {
+                return nil
+            }
+            sawPID = true
+            let clicked = try await runOffCooperativePool(isAborted: isAborted) { _ in
+                deps.clickMenuItem(path, pid)
+            }
+            return clicked ? true : nil
+        }
+
+        guard succeeded == true else {
+            if !sawPID {
+                throw MacroRunnerError.appNotFound(appScope?.name ?? "active app")
+            }
+            throw MacroRunnerError.menuItemNotFound(path)
+        }
+    }
+
+    private func executeMenuBarItemSelect(
+        itemTitle: String,
+        path: [String],
+        appScope: AppReference?,
+        isAborted: @Sendable () -> Bool
+    ) async throws {
+        let deps = dependencies
+        var sawPID = false
+
+        let succeeded = try await pollUntilReady(timeout: readinessConfig.menuTimeout, isAborted: isAborted) { () async throws -> Bool? in
+            guard let pid = deps.menuBarTargetPID(appScope) else {
+                return nil
+            }
+            sawPID = true
+            let clicked = try await runOffCooperativePool(isAborted: isAborted) { _ in
+                if deps.clickMenuBarStatusItem(itemTitle, pid) {
+                    return true
+                }
+                if !path.isEmpty && deps.clickMenuItem([itemTitle] + path, pid) {
+                    return true
+                }
+                return false
+            }
+            return clicked ? true : nil
+        }
+
+        guard succeeded == true else {
+            if !sawPID {
+                throw MacroRunnerError.appNotFound(appScope?.name ?? "menu bar")
+            }
+            throw MacroRunnerError.menuItemNotFound([itemTitle] + path)
+        }
+    }
+
+    private func executeDockItemClick(
+        named itemName: String,
+        isAborted: @Sendable () -> Bool
+    ) async throws {
+        let deps = dependencies
+        let succeeded = try await pollUntilReady(timeout: readinessConfig.dockTimeout, isAborted: isAborted) { () async throws -> Bool? in
+            let clicked = try await runOffCooperativePool(isAborted: isAborted) { _ in
+                deps.clickDockItem(itemName)
+            }
+            return clicked ? true : nil
+        }
+
+        guard succeeded == true else {
+            throw MacroRunnerError.dockItemNotFound(itemName)
+        }
+    }
+
+    private func waitForWindowResizeSettle(
+        pid: pid_t,
+        targetSize: CGSize,
+        isAborted: @Sendable () -> Bool
+    ) async throws {
+        let deps = dependencies
+        let tolerance = readinessConfig.windowResizeTolerance
+        _ = try await pollUntilReady(
+            timeout: readinessConfig.windowResizeSettleTimeout,
+            isAborted: isAborted
+        ) { () async throws -> CGRect? in
+            let frame = try await runOffCooperativePool(isAborted: isAborted) { _ in
+                deps.frontWindowFrame(pid)
+            }
+            guard let frame else { return nil }
+            let widthDelta = abs(frame.width - targetSize.width)
+            let heightDelta = abs(frame.height - targetSize.height)
+            if widthDelta <= tolerance && heightDelta <= tolerance {
+                return frame
+            }
+            return nil
+        }
+    }
+
+    private func executeClick(
+        button: MouseButtonType,
+        clickCount: Int,
+        modifiers: ModifierFlags,
+        strategy: ClickTargetStrategy,
+        elementTarget: AXElementTarget?,
+        windowRelative: RelativePoint?,
+        screenPoint: CodablePoint?,
+        originalWindowSize: CodableSize?,
+        shouldResizeWindow: Bool,
+        appScope: AppReference?,
+        isAborted: @Sendable () -> Bool
+    ) async throws {
+        if isAborted() || Task.isCancelled {
+            throw MacroRunnerError.aborted
+        }
+
+        let deps = dependencies
+        let pid = deps.targetPID(appScope)
+
+        if shouldResizeWindow, let pid = pid, let size = originalWindowSize {
+            try await runOffCooperativePool(isAborted: isAborted) { _ in
+                deps.resizeFrontWindow(pid, size.cgSize)
+            }
+            try await waitForWindowResizeSettle(pid: pid, targetSize: size.cgSize, isAborted: isAborted)
+        }
+
+        var resolvedPoint: CGPoint?
+        switch strategy {
+        case .element:
+            if let target = elementTarget, let pid = pid {
+                let resolution = try await pollUntilReady(
+                    timeout: readinessConfig.elementTimeout,
+                    isAborted: isAborted
+                ) { () async throws -> ElementClickResolution? in
+                    let outcome = try await runOffCooperativePool(isAborted: isAborted) { shouldAbort in
+                        deps.resolveElementClick(target, pid, button, clickCount, modifiers, shouldAbort)
+                    }
+                    switch outcome {
+                    case .pressed, .resolvedPoint:
+                        return outcome
+                    case .aborted:
+                        throw MacroRunnerError.aborted
+                    case .notFound:
+                        return nil
+                    }
+                }
+
+                if case .pressed = resolution {
+                    return
+                }
+                if case .resolvedPoint(let point) = resolution {
+                    resolvedPoint = point
+                }
+            }
+            if isAborted() || Task.isCancelled {
+                throw MacroRunnerError.aborted
+            }
+            if resolvedPoint == nil, let wp = windowRelative, let pid = pid {
+                let frame = try await runOffCooperativePool(isAborted: isAborted) { _ in
+                    deps.frontWindowFrame(pid)
+                }
+                if let frame {
+                    resolvedPoint = wp.resolveScreenPoint(windowFrame: frame)
+                }
+            }
+            if resolvedPoint == nil {
+                resolvedPoint = screenPoint?.cgPoint
+            }
+            if resolvedPoint == nil {
+                throw MacroRunnerError.elementNotFound(elementTarget?.displayLabel ?? "element")
+            }
+
+        case .windowRelative:
+            if let wp = windowRelative, let pid = pid {
+                let frame = try await runOffCooperativePool(isAborted: isAborted) { _ in
+                    deps.frontWindowFrame(pid)
+                }
+                if let frame {
+                    resolvedPoint = wp.resolveScreenPoint(windowFrame: frame)
+                } else {
+                    resolvedPoint = screenPoint?.cgPoint
+                }
+            } else {
+                resolvedPoint = screenPoint?.cgPoint
+            }
+
+        case .screenRelative:
+            resolvedPoint = screenPoint?.cgPoint
+        }
+
+        if isAborted() || Task.isCancelled {
+            throw MacroRunnerError.aborted
+        }
+
+        guard let point = resolvedPoint else {
+            throw MacroRunnerError.elementNotFound("target coordinates")
+        }
+
+        deps.postMouseClick(point, button, clickCount, modifiers)
+    }
+
     private func sleepCancellable(seconds: Double, isAborted: @Sendable () -> Bool) async throws {
         let clamped = MacroLimits.clampWaitSeconds(seconds)
         guard clamped > 0 else { return }
-        let deadline = Date().addingTimeInterval(clamped)
+        let deadline = dependencies.now() + clamped
         let slice: TimeInterval = 0.05
         while true {
-            if isAborted() { throw MacroRunnerError.aborted }
-            let remaining = deadline.timeIntervalSinceNow
+            if isAborted() || Task.isCancelled { throw MacroRunnerError.aborted }
+            let remaining = deadline - dependencies.now()
             if remaining <= 0 { break }
             let step = min(slice, remaining)
-            try await Task.sleep(nanoseconds: UInt64(step * 1_000_000_000))
+            do {
+                try await dependencies.sleep(step)
+            } catch is CancellationError {
+                throw MacroRunnerError.aborted
+            }
         }
+        if isAborted() || Task.isCancelled { throw MacroRunnerError.aborted }
     }
 }
 
