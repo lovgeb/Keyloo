@@ -63,48 +63,48 @@ public struct MacroListSidebar: View {
                         isSelected: selectionStore.selectedMacroID == macro.id,
                         conflicts: conflicts
                     )
-                        .tag(macro.id)
-                        .accessibilityAction(named: Text("Move Up")) {
-                            if canMoveUp {
-                                moveMacro(macro, offset: -1)
-                            }
+                    .tag(macro.id)
+                    .accessibilityAction(named: Text("Move Up")) {
+                        if canMoveUp {
+                            moveMacro(macro, offset: -1)
                         }
-                        .accessibilityAction(named: Text("Move Down")) {
-                            if canMoveDown {
-                                moveMacro(macro, offset: 1)
-                            }
+                    }
+                    .accessibilityAction(named: Text("Move Down")) {
+                        if canMoveDown {
+                            moveMacro(macro, offset: 1)
                         }
-                        .contextMenu {
-                            Button("Run Macro") {
-                                appState.runMacro(macro)
-                            }
-                            Button("Repeat…") {
-                                appState.promptRepeatMacro(macro)
-                            }
-                            Divider()
-                            Button("Move Up") {
-                                moveMacro(macro, offset: -1)
-                            }
-                            .disabled(!canMoveUp)
-                            Button("Move Down") {
-                                moveMacro(macro, offset: 1)
-                            }
-                            .disabled(!canMoveDown)
-                            Divider()
-                            Button("Duplicate") {
-                                appState.duplicateMacro(macro)
-                            }
-                            Button("Copy Run URL") {
-                                appState.copyRunURL(for: macro)
-                            }
-                            Button("Export…") {
-                                appState.exportMacros([macro], suggestedName: macro.name)
-                            }
-                            Divider()
-                            Button("Delete", role: .destructive) {
-                                appState.deleteMacro(macro)
-                            }
+                    }
+                    .contextMenu {
+                        Button("Run Macro") {
+                            appState.runMacro(macro)
                         }
+                        Button("Repeat…") {
+                            appState.promptRepeatMacro(macro)
+                        }
+                        Divider()
+                        Button("Move Up") {
+                            moveMacro(macro, offset: -1)
+                        }
+                        .disabled(!canMoveUp)
+                        Button("Move Down") {
+                            moveMacro(macro, offset: 1)
+                        }
+                        .disabled(!canMoveDown)
+                        Divider()
+                        Button("Duplicate") {
+                            appState.duplicateMacro(macro)
+                        }
+                        Button("Copy Run URL") {
+                            appState.copyRunURL(for: macro)
+                        }
+                        Button("Export…") {
+                            appState.exportMacros([macro], suggestedName: macro.name)
+                        }
+                        Divider()
+                        Button("Delete", role: .destructive) {
+                            appState.deleteMacro(macro)
+                        }
+                    }
                 }
                 .onMove { source, destination in
                     if searchStore.searchQuery.isEmpty {

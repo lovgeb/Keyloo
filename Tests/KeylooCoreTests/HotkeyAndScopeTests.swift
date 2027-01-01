@@ -582,9 +582,11 @@ final class HotkeyAndScopeTests: XCTestCase {
         let shortcut = Keystroke(key: .k, modifiers: [.control, .option])
         let global1 = Macro(name: "Global One", keyboardShortcut: shortcut, keyboardShortcutScope: .global)
         let global2 = Macro(name: "Global Two", keyboardShortcut: shortcut, keyboardShortcutScope: .global)
-        let chrome1 = Macro(name: "Chrome Bold", keyboardShortcut: shortcut, keyboardShortcutScope: .app(bundleID: "com.google.Chrome", appName: "Chrome"))
-        let chrome2 = Macro(name: "Chrome Italic", keyboardShortcut: shortcut, keyboardShortcutScope: .app(bundleID: "com.google.Chrome", appName: "Chrome"))
-        let githubOnly = Macro(name: "GitHub Only", keyboardShortcut: shortcut, keyboardShortcutScope: .website(host: "github.com"))
+        let chromeScope = ShortcutScope.app(bundleID: "com.google.Chrome", appName: "Chrome")
+        let chrome1 = Macro(name: "Chrome Bold", keyboardShortcut: shortcut, keyboardShortcutScope: chromeScope)
+        let chrome2 = Macro(name: "Chrome Italic", keyboardShortcut: shortcut, keyboardShortcutScope: chromeScope)
+        let githubOnly = Macro(
+            name: "GitHub Only", keyboardShortcut: shortcut, keyboardShortcutScope: .website(host: "github.com"))
 
         let macros = [global1, global2, chrome1, chrome2, githubOnly]
 
@@ -699,7 +701,7 @@ final class HotkeyAndScopeTests: XCTestCase {
         let manyEntries = ConflictPaletteAllocator.assignTriggerKeys(to: manyMacros)
         let assignedKeys = manyEntries.compactMap(\.triggerKey)
         XCTAssertEqual(Set(assignedKeys).count, assignedKeys.count)
-        XCTAssertEqual(assignedKeys.count, 10) // "X" + "1"..."9"
+        XCTAssertEqual(assignedKeys.count, 10)  // "X" + "1"..."9"
         XCTAssertNil(manyEntries[10].triggerKey)
     }
 

@@ -221,7 +221,9 @@ private struct ConflictPaletteView: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
 
-                Text("\(entry.macro.actions.count) \(entry.macro.actions.count == 1 ? "step" : "steps") · \(entry.macro.keyboardShortcutScope.displayName)")
+                let stepCount = entry.macro.actions.count
+                let stepLabel = stepCount == 1 ? "step" : "steps"
+                Text("\(stepCount) \(stepLabel) · \(entry.macro.keyboardShortcutScope.displayName)")
                     .font(KeylooTypography.footnote)
                     .foregroundColor(isSelected ? KeylooTheme.selectedRowSubtitle : .secondary)
                     .lineLimit(1)
@@ -240,8 +242,9 @@ private struct ConflictPaletteView: View {
     private func highlightedNameText(for entry: ConflictPaletteEntry, isSelected: Bool) -> Text {
         let chars = Array(entry.macro.name)
         guard let offset = entry.highlightedCharacterOffset,
-              offset >= 0,
-              offset < chars.count else {
+            offset >= 0,
+            offset < chars.count
+        else {
             return Text(entry.macro.name)
         }
         let prefix = String(chars[0..<offset])
@@ -249,15 +252,15 @@ private struct ConflictPaletteView: View {
         let suffix = offset + 1 < chars.count ? String(chars[(offset + 1)...]) : ""
         return Text(prefix)
             + Text(match)
-                .bold()
-                .underline()
-                .foregroundColor(isSelected ? KeylooTheme.onAccentText : KeylooTheme.accentText)
+            .bold()
+            .underline()
+            .foregroundColor(isSelected ? KeylooTheme.onAccentText : KeylooTheme.accentText)
             + Text(suffix)
     }
 
     private func handleKeyDown(_ event: NSEvent) -> Bool {
         let blockedModifiers: NSEvent.ModifierFlags = [.command, .control, .option]
-        let hasBlockedModifier = !event.modifierFlags.intersection(blockedModifiers).isEmpty
+        let hasBlockedModifier = !blockedModifiers.isDisjoint(with: event.modifierFlags)
 
         switch event.keyCode {
         case KeyCode.escape.virtualKeyCode:
@@ -289,10 +292,12 @@ private struct ConflictPaletteView: View {
             return true
         default:
             guard !hasBlockedModifier else { return false }
-            let character = KeyCode(keyCode: event.keyCode)?.character(withShift: false)
+            let character =
+                KeyCode(keyCode: event.keyCode)?.character(withShift: false)
                 ?? event.charactersIgnoringModifiers
             guard let character, !character.isEmpty,
-                  let matched = ConflictPaletteAllocator.entry(matchingCharacter: character, in: store.entries) else {
+                let matched = ConflictPaletteAllocator.entry(matchingCharacter: character, in: store.entries)
+            else {
                 return false
             }
             appState.runMacroFromConflictPalette(matched.macro)
@@ -312,8 +317,9 @@ private struct ConflictPaletteView: View {
 
     private func announceSelection(at index: Int) {
         guard store.isVisible,
-              index >= 0,
-              index < store.entries.count else {
+            index >= 0,
+            index < store.entries.count
+        else {
             return
         }
         let message = accessibilityRowLabel(for: store.entries[index], index: index)

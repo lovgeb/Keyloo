@@ -48,7 +48,8 @@ public enum ConflictPaletteAllocator {
         matchingCharacter rawCharacter: String,
         in entries: [ConflictPaletteEntry]
     ) -> ConflictPaletteEntry? {
-        let normalized = rawCharacter
+        let normalized =
+            rawCharacter
             .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: posixLocale)
             .uppercased()
         guard normalized.count == 1 else { return nil }
@@ -77,8 +78,9 @@ public enum ConflictPaletteAllocator {
         for (offset, ch) in characters.enumerated() {
             let isWordStart = offset == 0 || isWordBoundary(characters[offset - 1])
             guard isWordStart,
-                  let letter = normalizedASCIILetter(from: ch),
-                  !usedKeys.contains(letter) else {
+                let letter = normalizedASCIILetter(from: ch),
+                !usedKeys.contains(letter)
+            else {
                 continue
             }
             usedKeys.insert(letter)
@@ -88,7 +90,8 @@ public enum ConflictPaletteAllocator {
         // Pass 2: Any remaining unused ASCII letter in the macro name in left-to-right order.
         for (offset, ch) in characters.enumerated() {
             guard let letter = normalizedASCIILetter(from: ch),
-                  !usedKeys.contains(letter) else {
+                !usedKeys.contains(letter)
+            else {
                 continue
             }
             usedKeys.insert(letter)
@@ -114,7 +117,7 @@ public enum ConflictPaletteAllocator {
             .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: posixLocale)
             .uppercased()
         for scalar in folded.unicodeScalars {
-            if scalar.value >= 65 && scalar.value <= 90 { // 'A'...'Z'
+            if scalar.value >= 65 && scalar.value <= 90 {  // 'A'...'Z'
                 return String(scalar)
             }
         }

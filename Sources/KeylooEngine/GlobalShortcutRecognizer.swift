@@ -294,7 +294,13 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
             handler()
             return true
 
-        case .resolveScopedMacro(let bucket, let provider, let cachedBundleID, let onMacroTriggered, let onMacroConflictTriggered):
+        case .resolveScopedMacro(
+            let bucket,
+            let provider,
+            let cachedBundleID,
+            let onMacroTriggered,
+            let onMacroConflictTriggered
+        ):
             let activeAppID: String?
             if bucket.hasAppOrWebsiteScope {
                 activeAppID = provider != nil ? provider?() : cachedBundleID
