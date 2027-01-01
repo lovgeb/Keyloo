@@ -22,6 +22,31 @@ final class DateFormatAndURLTests: XCTestCase {
         XCTAssertEqual(DateFormatSpec.timestamp.format(date, timeZone: utc), "2026-12-30 14:05")
     }
 
+    func testDateFormatSpecPresetEqualityMatching() {
+        let presets = DateFormatSpec.presets
+        XCTAssertFalse(presets.isEmpty)
+
+        // Each preset matches its own static spec and an equivalent freshly constructed spec
+        let customISO = DateFormatSpec(parts: [
+            .yearFull, .literal("-"), .monthPadded, .literal("-"), .dayPadded
+        ])
+        XCTAssertEqual(customISO, DateFormatSpec.isoDate)
+        XCTAssertEqual(presets.filter { $0.spec == customISO }.count, 1)
+
+        for preset in presets {
+            let matches = presets.filter { $0.spec == preset.spec }
+            XCTAssertEqual(matches.count, 1, "Expected exactly one preset match for \(preset.name)")
+            XCTAssertEqual(matches.first?.name, preset.name)
+        }
+
+        // Custom or empty specs must not match any preset
+        let customSpec = DateFormatSpec(parts: [.weekdayFull, .literal(", "), .monthFull, .literal(" "), .dayNumeric])
+        XCTAssertTrue(presets.allSatisfy { $0.spec != customSpec })
+
+        let emptySpec = DateFormatSpec(parts: [])
+        XCTAssertTrue(presets.allSatisfy { $0.spec != emptySpec })
+    }
+
     func testDateFormatPartDisplayLabels() {
         XCTAssertEqual(DateFormatPart.weekdayShort.displayLabel, "Mon")
         XCTAssertEqual(DateFormatPart.weekdayFull.displayLabel, "Monday")

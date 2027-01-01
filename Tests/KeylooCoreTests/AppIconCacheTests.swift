@@ -874,4 +874,40 @@ final class AppIconCacheTests: XCTestCase {
             ]
         )
     }
+
+    func testRunningAppsStoreFilterAppsCaseInsensitiveAndFallbacks() {
+        let apps = [
+            RunningAppInfo(bundleID: "com.apple.Safari", name: "Safari", isRunning: true),
+            RunningAppInfo(bundleID: "com.google.Chrome", name: "Google Chrome", isRunning: true),
+            RunningAppInfo(bundleID: "com.tinyspeck.slackmacgap", name: "Slack", isRunning: false),
+            RunningAppInfo(bundleID: "com.figma.Desktop", name: "Figma", isRunning: false)
+        ]
+
+        // Empty and whitespace-only queries return the full unmodified list
+        XCTAssertEqual(RunningAppsStore.filterApps(apps, query: ""), apps)
+        XCTAssertEqual(RunningAppsStore.filterApps(apps, query: "   \t\n "), apps)
+
+        // Case-insensitive match against app name (with surrounding whitespace trimmed)
+        XCTAssertEqual(
+            RunningAppsStore.filterApps(apps, query: "  SAFARI ").map(\.bundleID),
+            ["com.apple.Safari"]
+        )
+        XCTAssertEqual(
+            RunningAppsStore.filterApps(apps, query: "cHrOmE").map(\.bundleID),
+            ["com.google.Chrome"]
+        )
+
+        // Case-insensitive match against bundle identifier
+        XCTAssertEqual(
+            RunningAppsStore.filterApps(apps, query: "TINYSPECK").map(\.bundleID),
+            ["com.tinyspeck.slackmacgap"]
+        )
+        XCTAssertEqual(
+            RunningAppsStore.filterApps(apps, query: "com.FIGMA.desktop").map(\.bundleID),
+            ["com.figma.Desktop"]
+        )
+
+        // Unmatched query returns empty array
+        XCTAssertTrue(RunningAppsStore.filterApps(apps, query: "nonexistent-app-xyz").isEmpty)
+    }
 }

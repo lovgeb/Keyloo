@@ -28,7 +28,7 @@ public struct KeylooScaledMetrics: DynamicProperty {
 
     // MARK: - Adaptive Grids & Editors
 
-    @ScaledMetric(relativeTo: .caption) public var tokenGridMinimum: CGFloat = 60
+    @ScaledMetric(relativeTo: .caption) public var tokenGridMinimum: CGFloat = 84
     @ScaledMetric(relativeTo: .footnote) public var presetGridMinimum: CGFloat = 128
     @ScaledMetric(relativeTo: .body) public var textEditorMinHeight: CGFloat = 58
     @ScaledMetric(relativeTo: .body) public var textEditorMaxHeight: CGFloat = 140
@@ -82,8 +82,8 @@ public enum KeylooLayoutBounds {
     public static let importSheetListMaxHeight: CGFloat = 380
 
     // MARK: - Popovers
-    public static let datePopoverMinWidth: CGFloat = 320
-    public static let datePopoverIdealWidth: CGFloat = 360
+    public static let datePopoverMinWidth: CGFloat = 340
+    public static let datePopoverIdealWidth: CGFloat = 380
     public static let datePopoverMaxWidth: CGFloat = 480
     public static let datePopoverMinHeight: CGFloat = 280
     public static let datePopoverIdealHeight: CGFloat = 360
