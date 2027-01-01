@@ -25,32 +25,27 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Check shell script syntax
         run: bash -n scripts/*.sh .githooks/*
       - name: Run ShellCheck
         run: shellcheck -S warning scripts/*.sh .githooks/*
       - name: Validate plist files (Linux)
-        run: |
-          python3 -c 'import plistlib, sys
-          for path in sys.argv[1:]:
-              with open(path, "rb") as f:
-                  plistlib.load(f)
-              print(f"OK: {path}")' Resources/Info.plist Resources/Keyloo.entitlements
+        run: bash scripts/validate.sh plist
 
   build-and-test:
     name: Build and test (macOS)
     runs-on: ${{ inputs.macos_runner || vars.MACOS_RUNNER || 'macos-15-intel' }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Record Swift version
         id: swift-version
         run: |
           SWIFT_HASH="$(swift --version | shasum -a 256 | awk '{print $1}')"
           echo "hash=${SWIFT_HASH}" >> "$GITHUB_OUTPUT"
       - name: Cache SwiftPM .build
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: .build
           key: swift-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-version.outputs.hash }}-${{ hashFiles('Package.swift') }}-${{ hashFiles('Sources/**/*.swift', 'Tests/**/*.swift') }}
@@ -58,9 +53,7 @@ jobs:
             swift-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-version.outputs.hash }}-${{ hashFiles('Package.swift') }}-
             swift-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.swift-version.outputs.hash }}-
       - name: Validate Info.plist and entitlements
-        run: |
-          plutil -lint Resources/Info.plist
-          plutil -lint Resources/Keyloo.entitlements
+        run: bash scripts/validate.sh plist
       - name: Build debug
         run: swift build -j 4
       - name: Run tests
@@ -68,10 +61,6 @@ jobs:
       - name: Package app bundle
         run: make bundle
       - name: Verify Hardened Runtime and entitlements
-        run: |
-          codesign_info="$(codesign -dvv .build/Keyloo.app 2>&1)"
-          grep -E 'flags=.*runtime' <<< "$codesign_info"
-          entitlements="$(codesign -d --entitlements - .build/Keyloo.app 2>/dev/null)"
-          grep -q 'com.apple.security.automation.apple-events' <<< "$entitlements"
+        run: bash scripts/validate.sh bundle .build/Keyloo.app
       - name: Prune packaged bundle outputs before cache save
         run: rm -rf .build/Keyloo.app .build/AppIcon.icns

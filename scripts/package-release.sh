@@ -12,15 +12,12 @@ RELEASE_DIR="$BUILD_DIR/release"
 bash scripts/package-app.sh
 
 if [[ -n "${RELEASE_VERSION:-}" ]]; then
-  VERSION="${RELEASE_VERSION#v}"
+  RAW_VERSION="$RELEASE_VERSION"
 else
-  VERSION="$(plutil -extract CFBundleShortVersionString raw -o - "$APP_DIR/Contents/Info.plist")"
+  RAW_VERSION="$(plutil -extract CFBundleShortVersionString raw -o - "$APP_DIR/Contents/Info.plist")"
 fi
 
-if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
-  echo "Error: invalid version string: $VERSION" >&2
-  exit 1
-fi
+VERSION="$(bash scripts/validate.sh semver "$RAW_VERSION")"
 
 ARCH="$(uname -m)"
 ARCHIVE_NAME="${APP_NAME}-${VERSION}-macos-${ARCH}.zip"

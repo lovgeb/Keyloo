@@ -35,11 +35,7 @@ cp "$ICON_PATH" "$RESOURCES_DIR/AppIcon.icns"
 printf 'APPL????' > "$CONTENTS_DIR/PkgInfo"
 
 if [[ -n "${RELEASE_VERSION:-}" ]]; then
-  VERSION_CLEAN="${RELEASE_VERSION#v}"
-  if [[ ! "$VERSION_CLEAN" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
-    echo "Error: invalid RELEASE_VERSION: $RELEASE_VERSION" >&2
-    exit 1
-  fi
+  VERSION_CLEAN="$(bash scripts/validate.sh semver "$RELEASE_VERSION")"
   echo "==> Stamping CFBundleShortVersionString=$VERSION_CLEAN"
   plutil -replace CFBundleShortVersionString -string "$VERSION_CLEAN" "$CONTENTS_DIR/Info.plist"
 fi
@@ -54,8 +50,7 @@ if [[ -n "${RELEASE_BUILD:-}" ]]; then
 fi
 
 echo "==> Validating Info.plist and entitlements"
-plutil -lint "$CONTENTS_DIR/Info.plist"
-plutil -lint "$ENTITLEMENTS_PATH"
+bash scripts/validate.sh plist "$CONTENTS_DIR/Info.plist" "$ENTITLEMENTS_PATH"
 
 echo "==> Signing $APP_DIR with Hardened Runtime (identity: $CODESIGN_IDENTITY)"
 codesign_args=(
@@ -69,12 +64,7 @@ if [[ "$CODESIGN_IDENTITY" != "-" ]]; then
 fi
 codesign "${codesign_args[@]}" "$APP_DIR"
 
-echo "==> Verifying signature and Hardened Runtime"
-codesign --verify --deep --strict "$APP_DIR"
-codesign_info="$(codesign -dvv "$APP_DIR" 2>&1)"
-if ! grep -Eq 'flags=.*runtime' <<< "$codesign_info"; then
-  echo "Error: Hardened Runtime flag missing from signed bundle $APP_DIR" >&2
-  exit 1
-fi
+echo "==> Verifying signature, Hardened Runtime, and entitlements"
+bash scripts/validate.sh bundle "$APP_DIR"
 
 echo "==> Packaged successfully: $ROOT_DIR/$APP_DIR"

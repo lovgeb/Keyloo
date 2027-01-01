@@ -25,13 +25,7 @@ lint:
 	else \
 		echo "Notice: shellcheck not found; install via 'brew install shellcheck' and run 'make lint-shell'."; \
 	fi
-	@if command -v plutil >/dev/null 2>&1; then \
-		plutil -lint Resources/Info.plist; \
-		plutil -lint Resources/Keyloo.entitlements; \
-	else \
-		echo "Notice: plutil not available (non-macOS); skipping macOS-only plutil and validating plists with python3 plistlib."; \
-		python3 -c 'import plistlib, sys; [plistlib.load(open(p, "rb")) for p in sys.argv[1:]]' Resources/Info.plist Resources/Keyloo.entitlements; \
-	fi
+	bash scripts/validate.sh plist
 
 bundle:
 	bash scripts/package-app.sh
