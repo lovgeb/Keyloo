@@ -515,9 +515,7 @@ public final class AppState {
             storeCorruptionBackupURL = result.quarantineBackupURL
             storeSkippedEntryCount = result.skippedEntryCount
         } else {
-            storeCorruptionMessage = nil
-            storeCorruptionBackupURL = nil
-            storeSkippedEntryCount = 0
+            clearStoreCorruptionState()
         }
     }
 
@@ -561,10 +559,14 @@ public final class AppState {
         }
     }
 
-    public func acceptRecoveryAndResumeSaving() {
+    private func clearStoreCorruptionState() {
         storeCorruptionMessage = nil
         storeCorruptionBackupURL = nil
         storeSkippedEntryCount = 0
+    }
+
+    public func acceptRecoveryAndResumeSaving() {
+        clearStoreCorruptionState()
         persistMacrosImmediately()
         showToast("Resumed saving macro library")
     }
@@ -573,9 +575,7 @@ public final class AppState {
         macros = StarterMacros.defaults()
         selectedMacroID = macros.first?.id
         undoRedo.clear()
-        storeCorruptionMessage = nil
-        storeCorruptionBackupURL = nil
-        storeSkippedEntryCount = 0
+        clearStoreCorruptionState()
         persistMacrosImmediately()
         showToast("Reset macro library to starter defaults")
     }
@@ -590,6 +590,25 @@ public final class AppState {
             }
             macros = next
             persistMacros()
+        }
+    }
+
+    private func mutateMacro(id macroID: UUID, recordUndo: Bool = true, _ block: (inout Macro) -> Void) {
+        mutateMacros(recordUndo: recordUndo) { list in
+            guard let idx = list.firstIndex(where: { $0.id == macroID }) else { return }
+            block(&list[idx])
+        }
+    }
+
+    private func mutateAction(
+        id actionID: UUID,
+        in macroID: UUID,
+        recordUndo: Bool = true,
+        _ block: (inout [MacroAction], Int) -> Void
+    ) {
+        mutateMacro(id: macroID, recordUndo: recordUndo) { macro in
+            guard let idx = macro.actions.firstIndex(where: { $0.id == actionID }) else { return }
+            block(&macro.actions, idx)
         }
     }
 
@@ -798,24 +817,20 @@ public final class AppState {
     // MARK: - Action Editing
 
     public func addAction(_ kind: MacroActionKind, to macroID: UUID) {
-        mutateMacros { list in
-            guard let idx = list.firstIndex(where: { $0.id == macroID }) else { return }
-            list[idx].actions.append(MacroAction(kind: kind))
+        mutateMacro(id: macroID) { macro in
+            macro.actions.append(MacroAction(kind: kind))
         }
     }
 
     public func updateAction(_ action: MacroAction, in macroID: UUID) {
-        mutateMacros { list in
-            guard let mIdx = list.firstIndex(where: { $0.id == macroID }),
-                  let aIdx = list[mIdx].actions.firstIndex(where: { $0.id == action.id }) else { return }
-            list[mIdx].actions[aIdx] = action
+        mutateAction(id: action.id, in: macroID) { actions, idx in
+            actions[idx] = action
         }
     }
 
     public func deleteAction(id actionID: UUID, from macroID: UUID) {
-        mutateMacros { list in
-            guard let idx = list.firstIndex(where: { $0.id == macroID }) else { return }
-            list[idx].actions.removeAll { $0.id == actionID }
+        mutateMacro(id: macroID) { macro in
+            macro.actions.removeAll { $0.id == actionID }
         }
         if focusedActionID == actionID {
             focusedActionID = nil
@@ -823,9 +838,8 @@ public final class AppState {
     }
 
     public func moveActions(in macroID: UUID, from source: IndexSet, to destination: Int) {
-        mutateMacros { list in
-            guard let idx = list.firstIndex(where: { $0.id == macroID }) else { return }
-            list[idx].actions.move(fromOffsets: source, toOffset: destination)
+        mutateMacro(id: macroID) { macro in
+            macro.actions.move(fromOffsets: source, toOffset: destination)
         }
     }
 
@@ -895,30 +909,24 @@ public final class AppState {
     }
 
     public func convertTypedTextToPaste(actionID: UUID, in macroID: UUID) {
-        mutateMacros { list in
-            guard let mIdx = list.firstIndex(where: { $0.id == macroID }),
-                  let aIdx = list[mIdx].actions.firstIndex(where: { $0.id == actionID }),
-                  let converted = list[mIdx].actions[aIdx].convertedTypedTextToPaste() else { return }
-            list[mIdx].actions[aIdx] = converted
+        mutateAction(id: actionID, in: macroID) { actions, idx in
+            guard let converted = actions[idx].convertedTypedTextToPaste() else { return }
+            actions[idx] = converted
         }
     }
 
     public func convertTypedTextToKeystrokes(actionID: UUID, in macroID: UUID) {
-        mutateMacros { list in
-            guard let mIdx = list.firstIndex(where: { $0.id == macroID }),
-                  let aIdx = list[mIdx].actions.firstIndex(where: { $0.id == actionID }),
-                  let expanded = list[mIdx].actions[aIdx].convertedTypedTextToKeystrokes() else { return }
-            list[mIdx].actions.remove(at: aIdx)
-            list[mIdx].actions.insert(contentsOf: expanded, at: aIdx)
+        mutateAction(id: actionID, in: macroID) { actions, idx in
+            guard let expanded = actions[idx].convertedTypedTextToKeystrokes() else { return }
+            actions.remove(at: idx)
+            actions.insert(contentsOf: expanded, at: idx)
         }
     }
 
     public func convertClickToCoordinate(actionID: UUID, in macroID: UUID) {
-        mutateMacros { list in
-            guard let mIdx = list.firstIndex(where: { $0.id == macroID }),
-                  let aIdx = list[mIdx].actions.firstIndex(where: { $0.id == actionID }),
-                  let converted = list[mIdx].actions[aIdx].convertedClickToCoordinate() else { return }
-            list[mIdx].actions[aIdx] = converted
+        mutateAction(id: actionID, in: macroID) { actions, idx in
+            guard let converted = actions[idx].convertedClickToCoordinate() else { return }
+            actions[idx] = converted
         }
     }
 
@@ -934,10 +942,8 @@ public final class AppState {
         showToast("Click the new target UI element (Esc × 2 to cancel)")
         recorder.startElementPicking { [weak self] newKind in
             guard let self = self, let newKind = newKind else { return }
-            self.mutateMacros { list in
-                guard let mIdx = list.firstIndex(where: { $0.id == macroID }),
-                      let aIdx = list[mIdx].actions.firstIndex(where: { $0.id == actionID }) else { return }
-                list[mIdx].actions[aIdx].kind = newKind
+            self.mutateAction(id: actionID, in: macroID) { actions, idx in
+                actions[idx].kind = newKind
             }
             self.showToast("Updated click target")
         }
@@ -1019,12 +1025,17 @@ public final class AppState {
         runner.launchInBackground(macro: macro, repeatCount: repeatCount, allMacros: macros)
     }
 
-    public func runLastRecordedMacro() {
+    private func resolveLastRecordedMacro() -> Macro? {
         guard let id = lastRecordedMacroID,
               let macro = macros.first(where: { $0.id == id }) else {
             showToast("No recorded macro yet")
-            return
+            return nil
         }
+        return macro
+    }
+
+    public func runLastRecordedMacro() {
+        guard let macro = resolveLastRecordedMacro() else { return }
         runMacro(macro)
     }
 
@@ -1071,11 +1082,7 @@ public final class AppState {
     }
 
     public func promptRepeatLastRecordedMacro() {
-        guard let id = lastRecordedMacroID,
-              let macro = macros.first(where: { $0.id == id }) else {
-            showToast("No recorded macro yet")
-            return
-        }
+        guard let macro = resolveLastRecordedMacro() else { return }
         promptRepeatMacro(macro)
     }
 
