@@ -1685,6 +1685,46 @@ public final class AppState {
 
     // MARK: - Alerts, Toasts & HUD
 
+    public func updateHUDVisibility() {
+        let shouldShow = BackgroundModePolicy.shouldShowFloatingHUD(
+            isRecording: recorder.isRecording,
+            isRunning: runner.isRunning,
+            isWaitingForCyborg: runner.isWaitingForCyborg,
+            hasFailure: runner.lastFailure != nil,
+            hasStatusMessage: feedbackStore.statusMessage != nil,
+            isMainWindowKey: isMainWindowKey?() ?? false
+        )
+        if shouldShow {
+            onShowHUD?()
+        } else {
+            onHideHUD?()
+        }
+    }
+
+    public func showToast(_ message: String, priority: NSAccessibilityPriorityLevel = .medium) {
+        toastTask?.cancel()
+        statusMessage = message
+        updateHUDVisibility()
+        AccessibilityAnnouncer.shared.announce(message, priority: priority)
+        toastTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_600_000_000)
+            if !Task.isCancelled {
+                self.statusMessage = nil
+                self.updateHUDVisibility()
+            }
+        }
+    }
+
+    public func showAlert(title: String, message: String) {
+        alertTitle = title
+        alertMessage = message
+        AccessibilityAnnouncer.shared.announce("\(title). \(message)", priority: .high)
+        onPresentAlert?(title, message)
+    }
+}
+
+@MainActor
+extension AppState {
     public func dismissRunFailure() {
         errorHUDDismissTask?.cancel()
         errorHUDDismissTask = nil
@@ -1710,9 +1750,10 @@ public final class AppState {
         errorHUDDismissTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: delayNanoseconds)
             guard let self,
-                  !Task.isCancelled,
-                  !self.isHoveringErrorHUD,
-                  self.runner.lastFailure?.id == failureID else {
+                !Task.isCancelled,
+                !self.isHoveringErrorHUD,
+                self.runner.lastFailure?.id == failureID
+            else {
                 return
             }
             self.dismissRunFailure()
@@ -1721,9 +1762,10 @@ public final class AppState {
 
     public func canRepickFailedAction(for failure: MacroRunFailure) -> Bool {
         guard failure.errorKind == .elementNotFound,
-              let actionID = failure.failedActionID,
-              let macro = macros.first(where: { $0.id == failure.macroID }),
-              let action = macro.actions.first(where: { $0.id == actionID }) else {
+            let actionID = failure.failedActionID,
+            let macro = macros.first(where: { $0.id == failure.macroID }),
+            let action = macro.actions.first(where: { $0.id == actionID })
+        else {
             return false
         }
         if case .systemClick = action.kind {
@@ -1760,7 +1802,8 @@ public final class AppState {
 
     public func repickFailedElement(_ failure: MacroRunFailure) {
         guard let actionID = failure.failedActionID,
-              canRepickFailedAction(for: failure) else {
+            canRepickFailedAction(for: failure)
+        else {
             inspectFailure(failure)
             return
         }
@@ -1768,42 +1811,5 @@ public final class AppState {
         selectedMacroID = failure.macroID
         selectionStore.highlightAction(actionID)
         repickClickElement(actionID: actionID, in: failure.macroID)
-    }
-
-    public func updateHUDVisibility() {
-        let shouldShow = BackgroundModePolicy.shouldShowFloatingHUD(
-            isRecording: recorder.isRecording,
-            isRunning: runner.isRunning,
-            isWaitingForCyborg: runner.isWaitingForCyborg,
-            hasFailure: runner.lastFailure != nil,
-            hasStatusMessage: feedbackStore.statusMessage != nil,
-            isMainWindowKey: isMainWindowKey?() ?? false
-        )
-        if shouldShow {
-            onShowHUD?()
-        } else {
-            onHideHUD?()
-        }
-    }
-
-    public func showToast(_ message: String, priority: NSAccessibilityPriorityLevel = .medium) {
-        toastTask?.cancel()
-        statusMessage = message
-        updateHUDVisibility()
-        AccessibilityAnnouncer.shared.announce(message, priority: priority)
-        toastTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 2_600_000_000)
-            if !Task.isCancelled {
-                self.statusMessage = nil
-                self.updateHUDVisibility()
-            }
-        }
-    }
-
-    public func showAlert(title: String, message: String) {
-        alertTitle = title
-        alertMessage = message
-        AccessibilityAnnouncer.shared.announce("\(title). \(message)", priority: .high)
-        onPresentAlert?(title, message)
     }
 }

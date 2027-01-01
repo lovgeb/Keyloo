@@ -277,8 +277,9 @@ public struct MacroDetailView: View {
 
                 let latestFailedLog: MacroRunLog? = {
                     guard let latest = macro.runLogs.first,
-                          !latest.succeeded,
-                          !latest.aborted else {
+                        !latest.succeeded,
+                        !latest.aborted
+                    else {
                         return nil
                     }
                     return latest
@@ -301,7 +302,8 @@ public struct MacroDetailView: View {
                             }()
                             let stepFailureInfo: ActionStepFailureInfo? = {
                                 guard let failedLog = latestFailedLog,
-                                      failedLog.failedActionID == action.id else {
+                                    failedLog.failedActionID == action.id
+                                else {
                                     return nil
                                 }
                                 return ActionStepFailureInfo(
@@ -327,12 +329,14 @@ public struct MacroDetailView: View {
                                 },
                                 onMoveUp: {
                                     if appState.moveAction(id: action.id, in: macro.id, offset: -1) {
-                                        AccessibilityAnnouncer.shared.announce("Moved step \(index + 1) up", priority: .medium)
+                                        AccessibilityAnnouncer.shared.announce(
+                                            "Moved step \(index + 1) up", priority: .medium)
                                     }
                                 },
                                 onMoveDown: {
                                     if appState.moveAction(id: action.id, in: macro.id, offset: 1) {
-                                        AccessibilityAnnouncer.shared.announce("Moved step \(index + 1) down", priority: .medium)
+                                        AccessibilityAnnouncer.shared.announce(
+                                            "Moved step \(index + 1) down", priority: .medium)
                                     }
                                 },
                                 onConvertTypedTextToPaste: {
@@ -376,14 +380,16 @@ public struct MacroDetailView: View {
                     .padding(.vertical, 6)
                     .onAppear {
                         if let targetID = selectionStore.highlightedActionID,
-                           macro.actions.contains(where: { $0.id == targetID }) {
+                            macro.actions.contains(where: { $0.id == targetID })
+                        {
                             scrollProxy.scrollTo(targetID, anchor: .center)
                             focusedActionID = targetID
                         }
                     }
                     .onChange(of: selectionStore.highlightRevision) { _ in
                         guard let targetID = selectionStore.highlightedActionID,
-                              macro.actions.contains(where: { $0.id == targetID }) else {
+                            macro.actions.contains(where: { $0.id == targetID })
+                        else {
                             return
                         }
                         withAnimation(.easeInOut(duration: 0.2)) {
@@ -601,18 +607,29 @@ public struct MacroDetailView: View {
                         let isFailure = !log.succeeded && !log.aborted
                         let matchingFailedActionID: UUID? = {
                             guard isFailure,
-                                  let failedID = log.failedActionID,
-                                  macro.actions.contains(where: { $0.id == failedID }) else {
+                                let failedID = log.failedActionID,
+                                macro.actions.contains(where: { $0.id == failedID })
+                            else {
                                 return nil
                             }
                             return failedID
                         }()
 
+                        let detailText =
+                            log.errorMessage
+                            ?? "\(log.executedActionCount) steps · \(String(format: "%.2fs", log.durationSeconds))"
                         let logSummary = HStack(alignment: .top, spacing: 8) {
-                            Image(systemName: log.succeeded ? "checkmark.circle.fill" : (log.aborted ? "stop.circle.fill" : "xmark.circle.fill"))
-                                .foregroundColor(log.succeeded ? Color.keylooStatusSuccess : (log.aborted ? Color.keylooStatusWarning : Color.keylooRecordIcon))
-                                .font(KeylooTypography.controlIcon)
-                                .accessibilityHidden(true)
+                            Image(
+                                systemName: log.succeeded
+                                    ? "checkmark.circle.fill" : (log.aborted ? "stop.circle.fill" : "xmark.circle.fill")
+                            )
+                            .foregroundColor(
+                                log.succeeded
+                                    ? Color.keylooStatusSuccess
+                                    : (log.aborted ? Color.keylooStatusWarning : Color.keylooRecordIcon)
+                            )
+                            .font(KeylooTypography.controlIcon)
+                            .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 6) {
                                     Text(log.startedAt, style: .time)
@@ -626,7 +643,7 @@ public struct MacroDetailView: View {
                                             .background(Capsule().fill(KeylooTheme.destructiveSubtleFill))
                                     }
                                 }
-                                Text(log.errorMessage ?? "\(log.executedActionCount) steps · \(String(format: "%.2fs", log.durationSeconds))")
+                                Text(detailText)
                                     .font(KeylooTypography.caption)
                                     .foregroundColor(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)

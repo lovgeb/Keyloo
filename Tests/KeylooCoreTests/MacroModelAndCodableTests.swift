@@ -952,16 +952,16 @@ final class MacroModelAndCodableTests: XCTestCase {
 
         // 1. Legacy JSON without failedActionID, failedStepIndex, or errorKind decodes cleanly
         let legacyJSON = """
-        {
-          "id": "\(logID.uuidString)",
-          "startedAt": "2027-01-01T12:00:00Z",
-          "durationSeconds": 1.25,
-          "succeeded": false,
-          "aborted": false,
-          "errorMessage": "Legacy error message",
-          "executedActionCount": 2
-        }
-        """
+            {
+              "id": "\(logID.uuidString)",
+              "startedAt": "2027-01-01T12:00:00Z",
+              "durationSeconds": 1.25,
+              "succeeded": false,
+              "aborted": false,
+              "errorMessage": "Legacy error message",
+              "executedActionCount": 2
+            }
+            """
 
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -1000,19 +1000,19 @@ final class MacroModelAndCodableTests: XCTestCase {
 
         // 3. Unknown future errorKind string falls back to .unknown
         let futureJSON = """
-        {
-          "id": "\(logID.uuidString)",
-          "startedAt": "2027-01-01T12:00:00Z",
-          "durationSeconds": 0.1,
-          "succeeded": false,
-          "aborted": false,
-          "errorMessage": "Future error",
-          "executedActionCount": 1,
-          "failedActionID": "\(actionID.uuidString)",
-          "failedStepIndex": 1,
-          "errorKind": "someFutureErrorKind"
-        }
-        """
+            {
+              "id": "\(logID.uuidString)",
+              "startedAt": "2027-01-01T12:00:00Z",
+              "durationSeconds": 0.1,
+              "succeeded": false,
+              "aborted": false,
+              "errorMessage": "Future error",
+              "executedActionCount": 1,
+              "failedActionID": "\(actionID.uuidString)",
+              "failedStepIndex": 1,
+              "errorKind": "someFutureErrorKind"
+            }
+            """
         let futureDecoded = try decoder.decode(MacroRunLog.self, from: Data(futureJSON.utf8))
         XCTAssertEqual(futureDecoded.failedActionID, actionID)
         XCTAssertEqual(futureDecoded.failedStepIndex, 1)
