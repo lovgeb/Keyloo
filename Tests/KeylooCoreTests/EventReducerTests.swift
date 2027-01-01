@@ -414,4 +414,200 @@ final class EventReducerTests: XCTestCase {
         let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000_000.0
         return (latestActions, elapsed)
     }
+
+    func testPrioritizesOSUnicodeForNonUSLayoutsAndCapsLock() {
+        let events: [RecordedRawEvent] = [
+            // German QWERTZ: physical Y key produces "z", physical Z key produces "y"
+            .init(timestamp: 1.0, app: notesApp, payload: .keyDown(keystroke: Keystroke(key: .y), characters: "z", clipboardText: nil)),
+            .init(timestamp: 1.1, app: notesApp, payload: .keyDown(keystroke: Keystroke(key: .z), characters: "y", clipboardText: nil)),
+            // French AZERTY: physical Q key produces "a", physical W key produces "z"
+            .init(timestamp: 1.2, app: notesApp, payload: .keyDown(keystroke: Keystroke(key: .q), characters: "a", clipboardText: nil)),
+            .init(timestamp: 1.3, app: notesApp, payload: .keyDown(keystroke: Keystroke(key: .w), characters: "z", clipboardText: nil)),
+            // Dvorak: physical S key produces "o"
+            .init(timestamp: 1.4, app: notesApp, payload: .keyDown(keystroke: Keystroke(key: .s), characters: "o", clipboardText: nil)),
+            // Caps Lock active (no Shift modifier, uppercase OS Unicode string)
+            .init(timestamp: 1.5, app: notesApp, payload: .keyDown(keystroke: Keystroke(key: .a), characters: "A", clipboardText: nil)),
+            // Nil fallback falls back to KeyCode.character(withShift:)
+            .init(timestamp: 1.6, app: notesApp, payload: .keyDown(keystroke: Keystroke(key: .b, modifiers: [.shift]), characters: nil, clipboardText: nil)),
+            // Control character (Escape) and macOS PUA function key (Up Arrow 0xF700) stay .systemKeystroke
+            .init(timestamp: 1.7, app: notesApp, payload: .keyDown(keystroke: Keystroke(key: .escape), characters: "\u{1B}", clipboardText: nil)),
+            .init(timestamp: 1.8, app: notesApp, payload: .keyDown(keystroke: Keystroke(key: .upArrow), characters: "\u{F700}", clipboardText: nil))
+        ]
+
+        let actions = EventReducer.reduce(events)
+        XCTAssertEqual(actions.count, 3)
+        XCTAssertEqual(actions[0].kind, .typedText(text: "zyazoAB"))
+        XCTAssertEqual(actions[1].kind, .systemKeystroke(Keystroke(key: .escape)))
+        XCTAssertEqual(actions[2].kind, .systemKeystroke(Keystroke(key: .upArrow)))
+    }
+
+    func testOptionComposedCharactersStayInTypedTextWhileOptionNavigationStaysKeystroke() {
+        let events: [RecordedRawEvent] = [
+            .init(timestamp: 1.0, app: notesApp, payload: .keyDown(keystroke: Keystroke(key: .m), characters: "m", clipboardText: nil)),
+            // German QWERTZ Option+L -> "@"
+            .init(timestamp: 1.1, app: notesApp, payload: .keyDown(keystroke: Keystroke(key: .l, modifiers: [.option]), characters: "@", clipboardText: nil)),
+            // Option+Shift+2 -> "€"
+            .init(timestamp: 1.2, app: notesApp, payload: .keyDown(keystroke: Keystroke(key: .two, modifiers: [.option, .shift]), characters: "€", clipboardText: nil)),
+            // Option+LeftArrow (PUA scalar) must flush text and remain .systemKeystroke
+            .init(timestamp: 1.3, app: notesApp, payload: .keyDown(keystroke: Keystroke(key: .leftArrow, modifiers: [.option]), characters: "\u{F702}", clipboardText: nil)),
+            // Option+Delete (control char) must remain .systemKeystroke
+            .init(timestamp: 1.4, app: notesApp, payload: .keyDown(keystroke: Keystroke(key: .delete, modifiers: [.option]), characters: "\u{7F}", clipboardText: nil)),
+            // Option+key with nil characters must remain .systemKeystroke
+            .init(timestamp: 1.5, app: notesApp, payload: .keyDown(keystroke: Keystroke(key: .x, modifiers: [.option]), characters: nil, clipboardText: nil))
+        ]
+
+        let actions = EventReducer.reduce(events)
+        XCTAssertEqual(actions.count, 4)
+        XCTAssertEqual(actions[0].kind, .typedText(text: "m@€"))
+        XCTAssertEqual(actions[1].kind, .systemKeystroke(Keystroke(key: .leftArrow, modifiers: [.option])))
+        XCTAssertEqual(actions[2].kind, .systemKeystroke(Keystroke(key: .delete, modifiers: [.option])))
+        XCTAssertEqual(actions[3].kind, .systemKeystroke(Keystroke(key: .x, modifiers: [.option])))
+    }
+
+    func testMouseDragAboveThresholdAndShortMovementBelowThreshold() {
+        let dragEvents: [RecordedRawEvent] = [
+            .init(timestamp: 1.0, app: notesApp, payload: .mouseClick(button: .left, modifiers: [], screenPoint: CodablePoint(x: 100, y: 100), windowFrame: nil, elementTarget: nil, menuPath: nil, menuBarItemTitle: nil, dockItemName: nil, dockTargetBundleID: nil)),
+            .init(timestamp: 1.05, app: notesApp, payload: .mouseDragged(button: .left, modifiers: [], screenPoint: CodablePoint(x: 140, y: 120))),
+            .init(timestamp: 1.10, app: notesApp, payload: .mouseUp(button: .left, modifiers: [], screenPoint: CodablePoint(x: 200, y: 180))),
+            // Subsequent click near original start point within multiClickInterval must NOT collapse after a drag
+            .init(timestamp: 1.20, app: notesApp, payload: .mouseClick(button: .left, modifiers: [], screenPoint: CodablePoint(x: 100, y: 100), windowFrame: nil, elementTarget: nil, menuPath: nil, menuBarItemTitle: nil, dockItemName: nil, dockTargetBundleID: nil))
+        ]
+
+        let dragResult = EventReducer.reduceWithPointerGestures(dragEvents)
+        XCTAssertEqual(dragResult.pointerGestures.count, 1)
+        XCTAssertEqual(
+            dragResult.pointerGestures[0],
+            .mouseDrag(
+                button: .left,
+                modifiers: [],
+                startPoint: CodablePoint(x: 100, y: 100),
+                endPoint: CodablePoint(x: 200, y: 180),
+                appScope: notesApp
+            )
+        )
+        XCTAssertEqual(dragResult.actions.count, 2)
+
+        // Short movement below threshold (default 8.0 pt) stays a normal click with zero drag gestures
+        let shortEvents: [RecordedRawEvent] = [
+            .init(timestamp: 2.0, app: notesApp, payload: .mouseClick(button: .left, modifiers: [], screenPoint: CodablePoint(x: 50, y: 50), windowFrame: nil, elementTarget: nil, menuPath: nil, menuBarItemTitle: nil, dockItemName: nil, dockTargetBundleID: nil)),
+            .init(timestamp: 2.02, app: notesApp, payload: .mouseDragged(button: .left, modifiers: [], screenPoint: CodablePoint(x: 52, y: 51))),
+            .init(timestamp: 2.04, app: notesApp, payload: .mouseUp(button: .left, modifiers: [], screenPoint: CodablePoint(x: 53, y: 52)))
+        ]
+
+        let shortResult = EventReducer.reduceWithPointerGestures(shortEvents)
+        XCTAssertTrue(shortResult.pointerGestures.isEmpty)
+        XCTAssertEqual(shortResult.actions.count, 1)
+    }
+
+    func testScrollWheelCoalescesSameAppWithinIntervalAndSplitsAcrossAppOrTimeout() {
+        let events: [RecordedRawEvent] = [
+            .init(timestamp: 1.0, app: notesApp, payload: .scrollWheel(deltaX: 0, deltaY: -10, screenPoint: CodablePoint(x: 300, y: 300), modifiers: [])),
+            .init(timestamp: 1.1, app: notesApp, payload: .scrollWheel(deltaX: 2, deltaY: -15, screenPoint: CodablePoint(x: 300, y: 300), modifiers: [])),
+            // Zero delta should be ignored
+            .init(timestamp: 1.15, app: notesApp, payload: .scrollWheel(deltaX: 0, deltaY: 0, screenPoint: CodablePoint(x: 300, y: 300), modifiers: [])),
+            // Timeout (> 0.35s) starts a new scroll gesture
+            .init(timestamp: 2.0, app: notesApp, payload: .scrollWheel(deltaX: 0, deltaY: 8, screenPoint: CodablePoint(x: 300, y: 300), modifiers: [])),
+            // App switch starts a new scroll gesture
+            .init(timestamp: 2.1, app: safariApp, payload: .scrollWheel(deltaX: -4, deltaY: 12, screenPoint: CodablePoint(x: 400, y: 400), modifiers: []))
+        ]
+
+        let result = EventReducer.reduceWithPointerGestures(events)
+        XCTAssertEqual(result.pointerGestures.count, 3)
+        XCTAssertEqual(
+            result.pointerGestures[0],
+            .mouseScroll(deltaX: 2, deltaY: -25, screenPoint: CodablePoint(x: 300, y: 300), modifiers: [], appScope: notesApp)
+        )
+        XCTAssertEqual(
+            result.pointerGestures[1],
+            .mouseScroll(deltaX: 0, deltaY: 8, screenPoint: CodablePoint(x: 300, y: 300), modifiers: [], appScope: notesApp)
+        )
+        XCTAssertEqual(
+            result.pointerGestures[2],
+            .mouseScroll(deltaX: -4, deltaY: 12, screenPoint: CodablePoint(x: 400, y: 400), modifiers: [], appScope: safariApp)
+        )
+    }
+
+    func testRapidClicksWithDifferentMouseButtonsDoNotCollapse() {
+        let events: [RecordedRawEvent] = [
+            .init(timestamp: 1.0, app: notesApp, payload: .mouseClick(button: .left, modifiers: [], screenPoint: CodablePoint(x: 100, y: 200), windowFrame: nil, elementTarget: nil, menuPath: nil, menuBarItemTitle: nil, dockItemName: nil, dockTargetBundleID: nil)),
+            .init(timestamp: 1.1, app: notesApp, payload: .mouseClick(button: .right, modifiers: [], screenPoint: CodablePoint(x: 100, y: 200), windowFrame: nil, elementTarget: nil, menuPath: nil, menuBarItemTitle: nil, dockItemName: nil, dockTargetBundleID: nil))
+        ]
+
+        let actions = EventReducer.reduce(events)
+        XCTAssertEqual(actions.count, 2)
+        if case .systemClick(let firstButton, let firstCount, _, _, _, _, _, _) = actions[0].kind,
+           case .systemClick(let secondButton, let secondCount, _, _, _, _, _, _) = actions[1].kind {
+            XCTAssertEqual(firstButton, .left)
+            XCTAssertEqual(firstCount, 1)
+            XCTAssertEqual(secondButton, .right)
+            XCTAssertEqual(secondCount, 1)
+        } else {
+            XCTFail("Expected two separate systemClick actions")
+        }
+    }
+
+    func testCheckpointMakeAndRestoreMatchesBatchReduceAcrossComplexEvents() {
+        let options = ReducerOptions(insertWaitThresholdSeconds: 2.0)
+        let prefixEvents: [RecordedRawEvent] = [
+            .init(timestamp: 1.0, app: notesApp, payload: .appActivated(app: notesApp, windowTitle: "Note")),
+            .init(timestamp: 1.1, app: notesApp, payload: .mouseClick(button: .left, modifiers: [], screenPoint: CodablePoint(x: 100, y: 100), windowFrame: nil, elementTarget: nil, menuPath: nil, menuBarItemTitle: nil, dockItemName: nil, dockTargetBundleID: nil)),
+            .init(timestamp: 1.2, app: notesApp, payload: .keyDown(keystroke: Keystroke(key: .a), characters: "a", clipboardText: nil)),
+            .init(timestamp: 1.3, app: notesApp, payload: .keyDown(keystroke: Keystroke(key: .b), characters: "b", clipboardText: nil)),
+            .init(timestamp: 1.4, app: notesApp, payload: .scrollWheel(deltaX: 0, deltaY: -5, screenPoint: CodablePoint(x: 100, y: 100), modifiers: []))
+        ]
+
+        // Suffix 1 mutates lastAction (multi-click), Backspace buffer, wait insertion, and scroll coalescing
+        let suffixA: [RecordedRawEvent] = [
+            .init(timestamp: 1.5, app: notesApp, payload: .scrollWheel(deltaX: 0, deltaY: -10, screenPoint: CodablePoint(x: 100, y: 100), modifiers: [])),
+            .init(timestamp: 4.0, app: notesApp, payload: .mouseClick(button: .left, modifiers: [], screenPoint: CodablePoint(x: 200, y: 200), windowFrame: nil, elementTarget: nil, menuPath: nil, menuBarItemTitle: nil, dockItemName: nil, dockTargetBundleID: nil)),
+            .init(timestamp: 4.1, app: notesApp, payload: .mouseClick(button: .left, modifiers: [], screenPoint: CodablePoint(x: 200, y: 200), windowFrame: nil, elementTarget: nil, menuPath: nil, menuBarItemTitle: nil, dockItemName: nil, dockTargetBundleID: nil))
+        ]
+
+        // Suffix 2 is an alternative branch replayed after restoring the checkpoint
+        let suffixB: [RecordedRawEvent] = [
+            .init(timestamp: 1.6, app: safariApp, payload: .appActivated(app: safariApp, windowTitle: "Tab")),
+            .init(timestamp: 1.7, app: safariApp, payload: .keyDown(keystroke: Keystroke(key: .c), characters: "c", clipboardText: nil)),
+            .init(timestamp: 1.8, app: safariApp, payload: .keyDown(keystroke: Keystroke(key: .delete), characters: nil, clipboardText: nil)),
+            .init(timestamp: 1.9, app: safariApp, payload: .keyDown(keystroke: Keystroke(key: .d), characters: "d", clipboardText: nil))
+        ]
+
+        var reducer = IncrementalEventReducer(options: options)
+        for event in prefixEvents {
+            reducer.append(event)
+        }
+        let checkpoint = reducer.makeCheckpoint()
+
+        // Mutate forward with suffixA, including a multi-click collapse
+        for event in suffixA {
+            reducer.append(event)
+        }
+
+        // Restore checkpoint and replay suffixB
+        reducer.restore(checkpoint)
+        for event in suffixB {
+            reducer.append(event)
+        }
+
+        let restoredActions = reducer.finalize()
+        let restoredGestures = reducer.pointerGestures
+        let expected = EventReducer.reduceWithPointerGestures(prefixEvents + suffixB, options: options)
+        assertActionsEquivalent(restoredActions, expected.actions)
+        XCTAssertEqual(restoredGestures, expected.pointerGestures)
+
+        // Also test checkpoint restore right after a single click that was later collapsed to double-click
+        var clickReducer = IncrementalEventReducer()
+        let firstClick = RecordedRawEvent(timestamp: 10.0, app: notesApp, payload: .mouseClick(button: .left, modifiers: [], screenPoint: CodablePoint(x: 50, y: 50), windowFrame: nil, elementTarget: nil, menuPath: nil, menuBarItemTitle: nil, dockItemName: nil, dockTargetBundleID: nil))
+        let secondClick = RecordedRawEvent(timestamp: 10.1, app: notesApp, payload: .mouseClick(button: .left, modifiers: [], screenPoint: CodablePoint(x: 50, y: 50), windowFrame: nil, elementTarget: nil, menuPath: nil, menuBarItemTitle: nil, dockItemName: nil, dockTargetBundleID: nil))
+        clickReducer.append(firstClick)
+        let clickCheckpoint = clickReducer.makeCheckpoint()
+        clickReducer.append(secondClick)
+        clickReducer.restore(clickCheckpoint)
+        let afterClickRestore = clickReducer.finalize()
+        XCTAssertEqual(afterClickRestore.count, 1)
+        if case .systemClick(_, let clickCount, _, _, _, _, _, _) = afterClickRestore[0].kind {
+            XCTAssertEqual(clickCount, 1, "Restoring checkpoint must revert in-place multi-click count mutation")
+        } else {
+            XCTFail("Expected systemClick action")
+        }
+    }
 }

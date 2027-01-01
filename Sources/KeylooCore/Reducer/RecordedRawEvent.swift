@@ -18,6 +18,22 @@ public struct RecordedRawEvent: Equatable, Sendable {
             dockItemName: String?,
             dockTargetBundleID: String?
         )
+        case mouseDragged(
+            button: MouseButtonType,
+            modifiers: ModifierFlags,
+            screenPoint: CodablePoint
+        )
+        case mouseUp(
+            button: MouseButtonType,
+            modifiers: ModifierFlags,
+            screenPoint: CodablePoint
+        )
+        case scrollWheel(
+            deltaX: Double,
+            deltaY: Double,
+            screenPoint: CodablePoint,
+            modifiers: ModifierFlags
+        )
         case appActivated(
             app: AppReference,
             windowTitle: String?
@@ -33,6 +49,24 @@ public struct RecordedRawEvent: Equatable, Sendable {
         self.app = app
         self.payload = payload
     }
+}
+
+/// Reduced drag and scroll gestures extracted alongside `MacroAction` steps during recording.
+public enum RecordedPointerGesture: Codable, Hashable, Sendable {
+    case mouseDrag(
+        button: MouseButtonType,
+        modifiers: ModifierFlags,
+        startPoint: CodablePoint,
+        endPoint: CodablePoint,
+        appScope: AppReference?
+    )
+    case mouseScroll(
+        deltaX: Double,
+        deltaY: Double,
+        screenPoint: CodablePoint,
+        modifiers: ModifierFlags,
+        appScope: AppReference?
+    )
 }
 
 public struct CodableRect: Codable, Hashable, Sendable {
