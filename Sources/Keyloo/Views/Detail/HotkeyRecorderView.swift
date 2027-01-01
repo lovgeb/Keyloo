@@ -72,15 +72,8 @@ public struct HotkeyRecorderView: View {
                             lineWidth: isCapturing ? 1.5 : 0.8
                         )
                 )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 9)
-                        .stroke(Color.accentColor, lineWidth: 2.5)
-                        .padding(-3)
-                        .opacity(focusedControl == .recorder ? 1 : 0)
-                        .allowsHitTesting(false)
-                )
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.accessibleIcon(cornerRadius: 7, isFocused: focusedControl == .recorder))
             .focused($focusedControl, equals: .recorder)
             .accessibilityLabel("Hotkey recorder")
             .accessibilityValue(accessibilityValueText)
@@ -95,15 +88,8 @@ public struct HotkeyRecorderView: View {
                         .foregroundColor(.secondary)
                         .padding(2)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.accessibleIcon(cornerRadius: 12, isFocused: focusedControl == .clear))
                 .focused($focusedControl, equals: .clear)
-                .overlay(
-                    Circle()
-                        .stroke(Color.accentColor, lineWidth: 2)
-                        .padding(-2)
-                        .opacity(focusedControl == .clear ? 1 : 0)
-                        .allowsHitTesting(false)
-                )
                 .help("Clear hotkey")
                 .accessibilityLabel("Clear hotkey")
             }

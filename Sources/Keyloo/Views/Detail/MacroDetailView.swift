@@ -8,15 +8,18 @@ public struct MacroDetailView: View {
     private let appState: AppState
     @ObservedObject private var libraryStore: MacroLibraryStore
     @ObservedObject private var preferencesStore: PreferencesStore
+    @ObservedObject private var searchStore: MacroSearchStore
     public let macroID: UUID
 
     @State private var showScopePicker = false
     @State private var showRunHistory = false
+    @FocusState private var focusedActionID: UUID?
 
     public init(appState: AppState, macroID: UUID) {
         self.appState = appState
         self._libraryStore = ObservedObject(wrappedValue: appState.libraryStore)
         self._preferencesStore = ObservedObject(wrappedValue: appState.preferencesStore)
+        self._searchStore = ObservedObject(wrappedValue: appState.searchStore)
         self.macroID = macroID
     }
 
@@ -56,6 +59,16 @@ public struct MacroDetailView: View {
                     "Hotkey conflict: \(summary)",
                     priority: hasSevere ? .high : .medium
                 )
+            }
+            .onChange(of: focusedActionID) { newValue in
+                appState.focusedActionID = newValue
+            }
+            .onChange(of: macroID) { _ in
+                focusedActionID = nil
+                appState.focusedActionID = nil
+            }
+            .onDisappear {
+                appState.focusedActionID = nil
             }
         } else {
             Text("Macro not found")
@@ -109,6 +122,19 @@ public struct MacroDetailView: View {
                         appState.duplicateMacro(macro)
                     }
                     Divider()
+                    Button("Move Up") {
+                        if appState.moveMacro(id: macro.id, offset: -1) {
+                            AccessibilityAnnouncer.shared.announce("Moved \(macro.name) up", priority: .medium)
+                        }
+                    }
+                    .disabled(!appState.canMoveMacro(id: macro.id, offset: -1))
+                    Button("Move Down") {
+                        if appState.moveMacro(id: macro.id, offset: 1) {
+                            AccessibilityAnnouncer.shared.announce("Moved \(macro.name) down", priority: .medium)
+                        }
+                    }
+                    .disabled(!appState.canMoveMacro(id: macro.id, offset: 1))
+                    Divider()
                     Toggle(
                         "Resize Windows Before Coordinate Clicks",
                         isOn: binding.shouldResizeWindowsBeforeActions
@@ -126,7 +152,8 @@ public struct MacroDetailView: View {
                         .font(.system(size: 16))
                 }
                 .menuStyle(.borderlessButton)
-                .frame(width: 28)
+                .frame(minWidth: 28, minHeight: 24)
+                .accessibilityLabel("Macro actions")
             }
 
             HStack(spacing: 10) {
@@ -159,7 +186,7 @@ public struct MacroDetailView: View {
                     .background(RoundedRectangle(cornerRadius: 7).fill(Color(NSColor.controlBackgroundColor)))
                     .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color(NSColor.separatorColor), lineWidth: 0.8))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.accessibleIcon(cornerRadius: 7))
                 .popover(isPresented: $showScopePicker, arrowEdge: .bottom) {
                     ScopePickerPopover(scope: binding.keyboardShortcutScope)
                 }
@@ -176,8 +203,9 @@ public struct MacroDetailView: View {
                         }
                         .font(.system(size: 11, weight: .medium))
                         .foregroundColor(.secondary)
+                        .padding(.horizontal, 6)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.accessibleIcon(cornerRadius: 6))
                     .popover(isPresented: $showRunHistory, arrowEdge: .bottom) {
                         runHistoryPopover(logs: macro.runLogs)
                     }
@@ -253,6 +281,7 @@ public struct MacroDetailView: View {
 
                         ActionRowView(
                             index: index,
+                            totalCount: macro.actions.count,
                             action: action,
                             availableShortcuts: rowShortcuts,
                             otherMacros: rowOtherMacros,
@@ -261,6 +290,16 @@ public struct MacroDetailView: View {
                             },
                             onDelete: {
                                 appState.deleteAction(id: action.id, from: macro.id)
+                            },
+                            onMoveUp: {
+                                if appState.moveAction(id: action.id, in: macro.id, offset: -1) {
+                                    AccessibilityAnnouncer.shared.announce("Moved step \(index + 1) up", priority: .medium)
+                                }
+                            },
+                            onMoveDown: {
+                                if appState.moveAction(id: action.id, in: macro.id, offset: 1) {
+                                    AccessibilityAnnouncer.shared.announce("Moved step \(index + 1) down", priority: .medium)
+                                }
                             },
                             onConvertTypedTextToPaste: {
                                 appState.convertTypedTextToPaste(actionID: action.id, in: macro.id)
@@ -282,6 +321,7 @@ public struct MacroDetailView: View {
                             }
                         )
                         .equatable()
+                        .focused($focusedActionID, equals: action.id)
                         .listRowSeparator(.hidden)
                         .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
                         .listRowBackground(Color.clear)

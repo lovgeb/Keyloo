@@ -36,11 +36,14 @@ public struct MacroListSidebar: View {
                             .font(.system(size: 11))
                             .foregroundColor(.secondary)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.accessibleIcon(cornerRadius: 6))
+                    .help("Clear search")
+                    .accessibilityLabel("Clear search")
                 }
             }
+            .frame(minHeight: 24)
             .padding(.horizontal, 9)
-            .padding(.vertical, 6)
+            .padding(.vertical, 4)
             .background(RoundedRectangle(cornerRadius: 8).fill(Color(NSColor.controlBackgroundColor)))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(NSColor.separatorColor), lineWidth: 0.5))
             .padding(.horizontal, 12)
@@ -49,8 +52,21 @@ public struct MacroListSidebar: View {
 
             List(selection: $selectionStore.selectedMacroID) {
                 ForEach(filteredMacros) { macro in
+                    let canMoveUp = appState.canMoveMacro(id: macro.id, offset: -1)
+                    let canMoveDown = appState.canMoveMacro(id: macro.id, offset: 1)
+
                     MacroSidebarRow(macro: macro, isSelected: selectionStore.selectedMacroID == macro.id)
                         .tag(macro.id)
+                        .accessibilityAction(named: Text("Move Up")) {
+                            if canMoveUp {
+                                moveMacro(macro, offset: -1)
+                            }
+                        }
+                        .accessibilityAction(named: Text("Move Down")) {
+                            if canMoveDown {
+                                moveMacro(macro, offset: 1)
+                            }
+                        }
                         .contextMenu {
                             Button("Run Macro") {
                                 appState.runMacro(macro)
@@ -58,6 +74,15 @@ public struct MacroListSidebar: View {
                             Button("Repeat…") {
                                 appState.promptRepeatMacro(macro)
                             }
+                            Divider()
+                            Button("Move Up") {
+                                moveMacro(macro, offset: -1)
+                            }
+                            .disabled(!canMoveUp)
+                            Button("Move Down") {
+                                moveMacro(macro, offset: 1)
+                            }
+                            .disabled(!canMoveDown)
                             Divider()
                             Button("Duplicate") {
                                 appState.duplicateMacro(macro)
@@ -103,6 +128,13 @@ public struct MacroListSidebar: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             .background(Color(NSColor.controlBackgroundColor).opacity(0.6))
+        }
+    }
+
+    private func moveMacro(_ macro: Macro, offset: Int) {
+        if appState.moveMacro(id: macro.id, offset: offset) {
+            let direction = offset < 0 ? "up" : "down"
+            AccessibilityAnnouncer.shared.announce("Moved \(macro.name) \(direction)", priority: .medium)
         }
     }
 }
