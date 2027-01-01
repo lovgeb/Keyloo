@@ -76,9 +76,12 @@ private struct RepeatMacroPanelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Repeat \"\(macro.name)\"")
-                    .font(KeylooTypography.popoverTitle)
-                    .fixedSize(horizontal: false, vertical: true)
+                SectionHeading(
+                    "Repeat \"\(macro.name)\"",
+                    font: KeylooTypography.popoverTitle,
+                    level: .h1
+                )
+                .fixedSize(horizontal: false, vertical: true)
 
                 if let targetApp = targetApp {
                     HStack(spacing: 5) {
@@ -92,57 +95,58 @@ private struct RepeatMacroPanelView: View {
                 }
             }
 
+            let countField = TextField("Count", value: $count, format: .number)
+                .textFieldStyle(.roundedBorder)
+                .font(KeylooTypography.body)
+                .frame(
+                    minWidth: metrics.numericFieldWidth,
+                    idealWidth: metrics.numericFieldWidth,
+                    maxWidth: metrics.numericFieldWidth * 1.4
+                )
+                .focused($isCountFocused)
+                .accessibilityLabel("Run count (times)")
+                .accessibilityValue("\(count) \(count == 1 ? "time" : "times")")
+                .onSubmit {
+                    runRepeated()
+                }
+
+            let countStepper = AccessibleLabeledStepper(
+                label: "Run count (times)",
+                value: $count,
+                in: 1...500
+            ) { currentCount in
+                "\(currentCount) \(currentCount == 1 ? "time" : "times")"
+            }
+
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: metrics.controlSpacing) {
-                    Text("Run")
-                        .font(KeylooTypography.body)
-                    TextField("Count", value: $count, format: .number)
-                        .textFieldStyle(.roundedBorder)
-                        .font(KeylooTypography.body)
-                        .frame(
-                            minWidth: metrics.numericFieldWidth,
-                            idealWidth: metrics.numericFieldWidth,
-                            maxWidth: metrics.numericFieldWidth * 1.4
-                        )
-                        .focused($isCountFocused)
-                        .onSubmit {
-                            runRepeated()
+                    LabeledFieldRow(
+                        "Run",
+                        labelFont: KeylooTypography.body,
+                        labelColor: nil,
+                        spacing: metrics.controlSpacing
+                    ) {
+                        HStack(spacing: metrics.controlSpacing) {
+                            countField
+                            countStepper
+                            Text("times")
+                                .font(KeylooTypography.body)
+                                .accessibilityHidden(true)
                         }
-                    AccessibleLabeledStepper(
-                        label: "Repeat count",
-                        value: $count,
-                        in: 1...500
-                    ) { currentCount in
-                        "\(currentCount) \(currentCount == 1 ? "time" : "times")"
                     }
-                    Text("times")
-                        .font(KeylooTypography.body)
                     Spacer()
                 }
 
-                VStack(alignment: .leading, spacing: metrics.controlSpacing) {
-                    Text("Run times")
-                        .font(KeylooTypography.body)
+                LabeledFieldRow(
+                    "Run times",
+                    labelFont: KeylooTypography.body,
+                    labelColor: nil,
+                    axis: .vertical,
+                    spacing: metrics.controlSpacing
+                ) {
                     HStack(spacing: metrics.controlSpacing) {
-                        TextField("Count", value: $count, format: .number)
-                            .textFieldStyle(.roundedBorder)
-                            .font(KeylooTypography.body)
-                            .frame(
-                                minWidth: metrics.numericFieldWidth,
-                                idealWidth: metrics.numericFieldWidth,
-                                maxWidth: metrics.numericFieldWidth * 1.4
-                            )
-                            .focused($isCountFocused)
-                            .onSubmit {
-                                runRepeated()
-                            }
-                        AccessibleLabeledStepper(
-                            label: "Repeat count",
-                            value: $count,
-                            in: 1...500
-                        ) { currentCount in
-                            "\(currentCount) \(currentCount == 1 ? "time" : "times")"
-                        }
+                        countField
+                        countStepper
                     }
                 }
             }

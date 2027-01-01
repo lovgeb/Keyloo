@@ -197,9 +197,12 @@ public struct ActionRowView: View, Equatable {
     private var editorBody: some View {
         switch action.kind {
         case .systemKeystroke(let keystroke):
-            HStack(spacing: metrics.controlSpacing) {
-                Text("Press")
-                    .font(KeylooTypography.body)
+            LabeledFieldRow(
+                "Press",
+                labelFont: KeylooTypography.body,
+                labelColor: nil,
+                spacing: metrics.controlSpacing
+            ) {
                 HotkeyRecorderView(
                     keystroke: Binding(
                         get: { keystroke },
@@ -385,10 +388,12 @@ public struct ActionRowView: View, Equatable {
             }
 
         case .menuItemClick(let path):
-            HStack(spacing: metrics.compactSpacing) {
-                Text("Menu path:")
-                    .font(KeylooTypography.callout)
-                    .foregroundColor(.secondary)
+            LabeledFieldRow(
+                "Menu path:",
+                labelFont: KeylooTypography.callout,
+                labelColor: .secondary,
+                spacing: metrics.compactSpacing
+            ) {
                 TextField(
                     "File > Save As...",
                     text: Binding(
@@ -404,10 +409,12 @@ public struct ActionRowView: View, Equatable {
             }
 
         case .menuBarItemSelect(let itemTitle, let path):
-            HStack(spacing: metrics.compactSpacing) {
-                Text("Status item:")
-                    .font(KeylooTypography.callout)
-                    .foregroundColor(.secondary)
+            LabeledFieldRow(
+                "Status item:",
+                labelFont: KeylooTypography.callout,
+                labelColor: .secondary,
+                spacing: metrics.compactSpacing
+            ) {
                 TextField(
                     "Menu bar title",
                     text: Binding(
@@ -420,10 +427,12 @@ public struct ActionRowView: View, Equatable {
             }
 
         case .dockItemClick(let itemName, let targetBundleID):
-            HStack(spacing: metrics.compactSpacing) {
-                Text("Dock icon:")
-                    .font(KeylooTypography.callout)
-                    .foregroundColor(.secondary)
+            LabeledFieldRow(
+                "Dock icon:",
+                labelFont: KeylooTypography.callout,
+                labelColor: .secondary,
+                spacing: metrics.compactSpacing
+            ) {
                 TextField(
                     "App name",
                     text: Binding(
@@ -442,14 +451,21 @@ public struct ActionRowView: View, Equatable {
 
         case .insertDate(let format):
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: metrics.controlSpacing) {
-                    Text("Type current date as")
-                        .font(KeylooTypography.body)
+                LabeledFieldRow(
+                    "Type current date as",
+                    labelFont: KeylooTypography.body,
+                    labelColor: nil,
+                    spacing: metrics.controlSpacing
+                ) {
                     dateFormatButton(format: format)
                 }
-                VStack(alignment: .leading, spacing: metrics.compactSpacing) {
-                    Text("Type current date as")
-                        .font(KeylooTypography.body)
+                LabeledFieldRow(
+                    "Type current date as",
+                    labelFont: KeylooTypography.body,
+                    labelColor: nil,
+                    axis: .vertical,
+                    spacing: metrics.compactSpacing
+                ) {
                     dateFormatButton(format: format)
                 }
             }
@@ -470,9 +486,11 @@ public struct ActionRowView: View, Equatable {
                 idealWidth: metrics.numericFieldWidth,
                 maxWidth: metrics.numericFieldWidth * 1.4
             )
+            .accessibilityLabel("Wait duration (seconds)")
+            .accessibilityValue("\(seconds.formatted(.number.precision(.fractionLength(0...2)))) seconds")
 
             let waitStepper = AccessibleLabeledStepper(
-                label: "Wait duration",
+                label: "Wait duration (seconds)",
                 value: Binding(
                     get: { seconds },
                     set: { updateKind(.manualWait(seconds: max(0.1, ($0 * 10).rounded() / 10))) }
@@ -484,18 +502,28 @@ public struct ActionRowView: View, Equatable {
             }
 
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: metrics.controlSpacing) {
-                    Text("Wait")
-                        .font(KeylooTypography.body)
-                    waitField
-                    waitStepper
-                    Text("seconds")
-                        .font(KeylooTypography.body)
-                        .foregroundColor(.secondary)
+                LabeledFieldRow(
+                    "Wait",
+                    labelFont: KeylooTypography.body,
+                    labelColor: nil,
+                    spacing: metrics.controlSpacing
+                ) {
+                    HStack(spacing: metrics.controlSpacing) {
+                        waitField
+                        waitStepper
+                        Text("seconds")
+                            .font(KeylooTypography.body)
+                            .foregroundColor(.secondary)
+                            .accessibilityHidden(true)
+                    }
                 }
-                VStack(alignment: .leading, spacing: metrics.compactSpacing) {
-                    Text("Wait (seconds)")
-                        .font(KeylooTypography.body)
+                LabeledFieldRow(
+                    "Wait (seconds)",
+                    labelFont: KeylooTypography.body,
+                    labelColor: nil,
+                    axis: .vertical,
+                    spacing: metrics.compactSpacing
+                ) {
                     HStack(spacing: metrics.controlSpacing) {
                         waitField
                         waitStepper
@@ -715,6 +743,8 @@ public struct ActionRowView: View, Equatable {
             .background(RoundedRectangle(cornerRadius: 6).fill(KeylooTheme.accentSubtleFill))
         }
         .buttonStyle(.accessibleIcon(cornerRadius: 6))
+        .accessibilityLabel("Date format")
+        .accessibilityValue(format.format(Date()))
         .popover(isPresented: $showDatePopover, arrowEdge: .bottom) {
             DateFormatEditorPopover(
                 spec: Binding(
@@ -825,11 +855,12 @@ private struct OpenURLBrowserPickerView: View {
             || browsers.contains(where: { $0.bundleID.caseInsensitiveCompare(trimmedBrowserID) == .orderedSame })
 
         VStack(alignment: .leading, spacing: metrics.compactSpacing) {
-            HStack(spacing: metrics.controlSpacing) {
-                Text("Browser:")
-                    .font(KeylooTypography.footnote)
-                    .foregroundColor(.secondary)
-
+            LabeledFieldRow(
+                "Browser:",
+                labelFont: KeylooTypography.footnote,
+                labelColor: .secondary,
+                spacing: metrics.controlSpacing
+            ) {
                 Picker("Browser", selection: Binding(
                     get: { isKnownBrowser ? trimmedBrowserID : "" },
                     set: { newID in
