@@ -575,4 +575,115 @@ final class MacroModelAndCodableTests: XCTestCase {
         XCTAssertTrue(strippedNames.contains("External Priv Caller"))
         XCTAssertTrue(strippedNames.contains("Unknown External Caller"))
     }
+
+    func testPersistenceAndImportScrubAXElementTargetValuePreview() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("keyloo-value-preview-scrub-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let storeURL = tempDir.appendingPathComponent("macros.json")
+        let exportURL = tempDir.appendingPathComponent("export.keyloo")
+        let legacyURL = tempDir.appendingPathComponent("legacy.json")
+        let store = MacroStorePersistence(fileURL: storeURL)
+
+        let sensitiveTarget = AXElementTarget(
+            role: "AXTextField",
+            title: "API Token",
+            identifier: "api-token-field",
+            valuePreview: "leaked-field-secret",
+            ancestorRoles: ["AXWindow", "AXGroup"],
+            indexInParent: 1,
+            neighborTitles: ["Save"]
+        )
+
+        // 1. MacroAction.init / MacroActionKind.sanitized() strips valuePreview immediately
+        let initAction = MacroAction(
+            kind: .systemClick(
+                button: .left,
+                clickCount: 1,
+                modifiers: [],
+                strategy: .element,
+                elementTarget: sensitiveTarget,
+                windowRelative: nil,
+                screenPoint: nil,
+                originalWindowSize: nil
+            )
+        )
+        if case .systemClick(_, _, _, _, let target, _, _, _) = initAction.kind {
+            XCTAssertNil(target?.valuePreview)
+            XCTAssertEqual(target?.identifier, "api-token-field")
+            XCTAssertEqual(target?.title, "API Token")
+        } else {
+            XCTFail("Expected systemClick action")
+        }
+
+        // Construct an action whose kind was mutated post-init so valuePreview is still populated in memory
+        var unsanitizedAction = MacroAction(kind: .manualWait(seconds: 0))
+        unsanitizedAction.kind = .systemClick(
+            button: .left,
+            clickCount: 1,
+            modifiers: [],
+            strategy: .element,
+            elementTarget: sensitiveTarget,
+            windowRelative: nil,
+            screenPoint: nil,
+            originalWindowSize: nil
+        )
+        let macro = Macro(name: "Token Click", actions: [unsanitizedAction])
+
+        // 2. MacroStorePersistence.sanitizeForPersistence clears valuePreview
+        let sanitizedMacros = MacroStorePersistence.sanitizeForPersistence([macro])
+        if case .systemClick(_, _, _, _, let target, _, _, _) = sanitizedMacros[0].actions[0].kind {
+            XCTAssertNil(target?.valuePreview)
+            XCTAssertEqual(target?.identifier, "api-token-field")
+        } else {
+            XCTFail("Expected systemClick action")
+        }
+
+        // 3. save(_:) omits valuePreview from macros.json
+        try store.save([macro])
+        let rawSaved = try String(contentsOf: storeURL, encoding: .utf8)
+        XCTAssertFalse(rawSaved.contains("leaked-field-secret"))
+        XCTAssertFalse(rawSaved.contains("valuePreview"))
+        XCTAssertTrue(rawSaved.contains("api-token-field"))
+
+        // 4. exportBundle(_:to:) omits valuePreview from .keyloo bundle
+        try store.exportBundle(MacroExportBundle(macros: [macro]), to: exportURL)
+        let rawExported = try String(contentsOf: exportURL, encoding: .utf8)
+        XCTAssertFalse(rawExported.contains("leaked-field-secret"))
+        XCTAssertFalse(rawExported.contains("valuePreview"))
+        XCTAssertTrue(rawExported.contains("api-token-field"))
+
+        // 5. MacroImporter.prepareImport strips valuePreview from imported bundles
+        let importPlan = MacroImporter.prepareImport(
+            bundle: MacroExportBundle(macros: [macro]),
+            existingMacros: [],
+            installedBundleIDs: []
+        )
+        if case .systemClick(_, _, _, _, let importedTarget, _, _, _) = importPlan.importedMacros[0].actions[0].kind {
+            XCTAssertNil(importedTarget?.valuePreview)
+            XCTAssertEqual(importedTarget?.identifier, "api-token-field")
+        } else {
+            XCTFail("Expected systemClick action")
+        }
+
+        // 6. Legacy JSON containing valuePreview decodes cleanly and strips valuePreview
+        let rawEncoder = JSONEncoder()
+        rawEncoder.dateEncodingStrategy = .iso8601
+        let legacyData = try rawEncoder.encode([macro])
+        let legacyJSON = try XCTUnwrap(String(data: legacyData, encoding: .utf8))
+        XCTAssertTrue(legacyJSON.contains("leaked-field-secret"))
+        XCTAssertTrue(legacyJSON.contains("valuePreview"))
+        try legacyData.write(to: legacyURL)
+
+        let legacyStore = MacroStorePersistence(fileURL: legacyURL)
+        let decodedLegacy = try legacyStore.load()
+        if case .systemClick(_, _, _, _, let decodedTarget, _, _, _) = decodedLegacy[0].actions[0].kind {
+            XCTAssertNil(decodedTarget?.valuePreview)
+            XCTAssertEqual(decodedTarget?.identifier, "api-token-field")
+        } else {
+            XCTFail("Expected systemClick action")
+        }
+    }
 }

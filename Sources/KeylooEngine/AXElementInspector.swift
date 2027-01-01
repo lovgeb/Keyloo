@@ -134,6 +134,29 @@ final class SiblingLabelCache {
 public enum AXElementInspector {
     static let maxNeighborCount = 6
 
+    static let sensitiveValueRoles: Set<String> = [
+        "AXSecureTextField",
+        "AXTextField",
+        "AXTextArea",
+        "AXComboBox",
+        "AXSearchField",
+    ]
+
+    static let sensitiveValueSubroles: Set<String> = [
+        "AXSecureTextField",
+        "AXSearchField",
+    ]
+
+    static func isSensitiveValueElement(role: String?, subrole: String? = nil) -> Bool {
+        if let role, sensitiveValueRoles.contains(role) {
+            return true
+        }
+        if let subrole, sensitiveValueSubroles.contains(subrole) {
+            return true
+        }
+        return false
+    }
+
     private static let systemWide = AXUIElementCreateSystemWide()
     private static let systemProvider = SystemAXAttributeProvider()
 
@@ -570,6 +593,7 @@ public enum AXElementInspector {
         siblingLabelCache: SiblingLabelCache? = nil,
         provider: Provider
     ) -> AXElementTarget {
+        let shouldRequestValuePreview = includeValuePreview && !isSensitiveValueElement(role: knownRole)
         var requestedAttributes: [String] = []
         requestedAttributes.reserveCapacity(6)
         if knownRole == nil {
@@ -579,7 +603,7 @@ public enum AXElementInspector {
         requestedAttributes.append(kAXTitleAttribute)
         requestedAttributes.append(kAXDescriptionAttribute)
         requestedAttributes.append(kAXIdentifierAttribute)
-        if includeValuePreview {
+        if shouldRequestValuePreview {
             requestedAttributes.append(kAXValueAttribute)
         }
 
@@ -590,7 +614,7 @@ public enum AXElementInspector {
         let desc = attributes[kAXDescriptionAttribute] as? String
         let identifier = attributes[kAXIdentifierAttribute] as? String
         let valuePreview: String?
-        if includeValuePreview {
+        if shouldRequestValuePreview && !isSensitiveValueElement(role: role, subrole: subrole) {
             valuePreview = (attributes[kAXValueAttribute] as? String).map { String($0.prefix(64)) }
         } else {
             valuePreview = nil

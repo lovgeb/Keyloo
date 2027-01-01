@@ -167,14 +167,40 @@ public struct MacroStorePersistence: Sendable {
         return bundle
     }
 
-    /// Scrubs hidden clipboard text from `.currentClipboard` paste actions before writing to disk or exporting.
+    /// Scrubs hidden clipboard text from `.currentClipboard` paste actions and `AXElementTarget.valuePreview`
+    /// from `.systemClick` actions before writing to disk or exporting.
     public static func sanitizeForPersistence(_ macros: [Macro]) -> [Macro] {
         macros.map { macro in
             var copy = macro
             copy.actions = macro.actions.map { action in
                 var actionCopy = action
-                if case .pasteText(_, .currentClipboard) = actionCopy.kind {
+                switch actionCopy.kind {
+                case .pasteText(_, .currentClipboard):
                     actionCopy.kind = .pasteText(text: "", strategy: .currentClipboard)
+                case .systemClick(
+                    let button,
+                    let clickCount,
+                    let modifiers,
+                    let strategy,
+                    let elementTarget,
+                    let windowRelative,
+                    let screenPoint,
+                    let originalWindowSize
+                ):
+                    var sanitizedTarget = elementTarget
+                    sanitizedTarget?.valuePreview = nil
+                    actionCopy.kind = .systemClick(
+                        button: button,
+                        clickCount: clickCount,
+                        modifiers: modifiers,
+                        strategy: strategy,
+                        elementTarget: sanitizedTarget,
+                        windowRelative: windowRelative,
+                        screenPoint: screenPoint,
+                        originalWindowSize: originalWindowSize
+                    )
+                default:
+                    break
                 }
                 return actionCopy
             }
