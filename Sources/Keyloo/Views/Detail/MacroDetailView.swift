@@ -610,6 +610,17 @@ public struct MacroDetailView: View {
                                             .background(Capsule().fill(KeylooTheme.destructiveSubtleFill))
                                     }
                                 }
+                                if isFailure,
+                                    let actionSummary = log.failedActionSummary?.trimmingCharacters(
+                                        in: .whitespacesAndNewlines
+                                    ),
+                                    !actionSummary.isEmpty
+                                {
+                                    Text(actionSummary)
+                                        .font(KeylooTypography.captionMedium)
+                                        .foregroundColor(.primary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
                                 Text(detailText)
                                     .font(KeylooTypography.caption)
                                     .foregroundColor(.secondary)

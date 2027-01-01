@@ -55,6 +55,11 @@ public class FloatingHostingPanel: NSPanel {
         isContentMounted = true
     }
 
+    public var hostedFittingSize: NSSize {
+        hostingController.view.layoutSubtreeIfNeeded()
+        return hostingController.view.fittingSize
+    }
+
     public func layoutHostedViewIfNeeded(resizeToFittingSize: Bool = false) {
         hostingController.view.layoutSubtreeIfNeeded()
         if resizeToFittingSize {

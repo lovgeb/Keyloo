@@ -15,7 +15,7 @@ public final class FloatingHUDPanel: FloatingHostingPanel {
                 height: KeylooLayoutBounds.hudMinHeight
             ),
             styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
-            sizingOptions: [.intrinsicContentSize],
+            sizingOptions: [],
             makePlaceholderContent: {
                 AnyView(
                     EmptyView().frame(
@@ -44,9 +44,6 @@ public final class FloatingHUDPanel: FloatingHostingPanel {
                     onOpenAccessibility: { [weak appState] in
                         appState?.permissions.openAccessibilitySettings()
                     },
-                    onRepickElement: { [weak appState] failure in
-                        appState?.repickFailedElement(failure)
-                    },
                     onRetryFailure: { [weak appState] failure in
                         appState?.retryFailedMacro(failure)
                     },
@@ -59,22 +56,98 @@ public final class FloatingHUDPanel: FloatingHostingPanel {
                     onErrorHUDHoverChanged: { [weak appState] hovering in
                         appState?.setErrorHUDHovering(hovering)
                     },
-                    canRepickElement: { [weak appState] failure in
-                        appState?.canRepickFailedAction(for: failure) ?? false
+                    onContentSizeChanged: { [weak self] size in
+                        self?.handleContentSizeChanged(size)
                     }
                 )
             )
         }
-        layoutHostedViewIfNeeded(resizeToFittingSize: true)
+        let fittingSize = hostedFittingSize
         let needsPosition = Self.shouldPositionNearTopCenter(
             hasPositioned: hasPositioned,
             frame: frame,
             visibleFrames: NSScreen.screens.map(\.visibleFrame)
         )
         if needsPosition {
+            if fittingSize.width > 0 && fittingSize.height > 0 {
+                setContentSize(fittingSize)
+            }
             positionNearTopCenter()
+        } else if fittingSize.width > 0 && fittingSize.height > 0 {
+            resizeKeepingTopAnchored(to: fittingSize)
         }
         orderFrontRegardless()
+    }
+
+    private func handleContentSizeChanged(_ size: CGSize) {
+        guard isContentMounted, size.width > 0, size.height > 0 else { return }
+        let targetSize = NSSize(
+            width: min(max(ceil(size.width), KeylooLayoutBounds.hudMinWidth), KeylooLayoutBounds.hudMaxWidth),
+            height: ceil(size.height)
+        )
+        Task { @MainActor [weak self] in
+            self?.resizeKeepingTopAnchored(to: targetSize)
+        }
+    }
+
+    private func resizeKeepingTopAnchored(to newSize: NSSize) {
+        guard newSize.width > 0, newSize.height > 0 else { return }
+        let visibleFrame = (screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame
+        let updatedFrame = Self.topAnchoredFrame(from: frame, to: newSize, within: visibleFrame)
+        let widthChanged = abs(updatedFrame.width - frame.width) > 0.5
+        let heightChanged = abs(updatedFrame.height - frame.height) > 0.5
+        let originChanged =
+            abs(updatedFrame.origin.x - frame.origin.x) > 0.5
+            || abs(updatedFrame.origin.y - frame.origin.y) > 0.5
+        guard widthChanged || heightChanged || originChanged else { return }
+        setFrame(updatedFrame, display: true)
+    }
+
+    public nonisolated static func topAnchoredFrame(
+        from currentFrame: NSRect,
+        to newSize: NSSize,
+        within visibleFrame: NSRect? = nil
+    ) -> NSRect {
+        let clampedWidth = max(1, ceil(newSize.width))
+        let clampedHeight = max(1, ceil(newSize.height))
+        var originX = round(currentFrame.midX - clampedWidth / 2)
+        var originY = round(currentFrame.maxY - clampedHeight)
+
+        if let visible = visibleFrame, !visible.isEmpty {
+            let maxX = max(visible.minX, visible.maxX - clampedWidth)
+            originX = min(max(originX, visible.minX), maxX)
+            if clampedHeight <= visible.height {
+                let maxY = visible.maxY - clampedHeight
+                originY = min(max(originY, visible.minY), maxY)
+            } else {
+                originY = visible.minY
+            }
+        }
+
+        return NSRect(x: originX, y: originY, width: clampedWidth, height: clampedHeight)
+    }
+
+    public nonisolated static func failureStepSubtitle(for failure: MacroRunFailure) -> String {
+        let summary = failure.failedActionSummary?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasSummary = summary.map { !$0.isEmpty } ?? false
+
+        if let stepIndex = failure.failedStepIndex {
+            let stepPart: String
+            if let totalSteps = failure.totalSteps, totalSteps >= stepIndex {
+                stepPart = "Step \(stepIndex) of \(totalSteps)"
+            } else {
+                stepPart = "Step \(stepIndex)"
+            }
+            if hasSummary, let summary {
+                return "\(stepPart) · \(summary)"
+            }
+            return "\(stepPart) failed"
+        }
+
+        if hasSummary, let summary {
+            return summary
+        }
+        return "Macro failed"
     }
 
     public nonisolated static func isFrameVisible(_ frame: NSRect, on visibleFrames: [NSRect]) -> Bool {
@@ -99,10 +172,18 @@ public final class FloatingHUDPanel: FloatingHostingPanel {
     public func positionNearTopCenter() {
         guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
         let visible = screen.visibleFrame
-        let x = visible.midX - frame.width / 2
-        let y = visible.maxY - frame.height - 28
+        let x = round(visible.midX - frame.width / 2)
+        let y = round(visible.maxY - frame.height - 28)
         setFrameOrigin(NSPoint(x: x, y: y))
         hasPositioned = true
+    }
+}
+
+private struct HUDContentSizePreferenceKey: PreferenceKey {
+    static var defaultValue: CGSize = .zero
+
+    static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
+        value = nextValue()
     }
 }
 
@@ -114,12 +195,12 @@ private struct FloatingHUDView: View {
     @ObservedObject var feedbackStore: FeedbackStore
     let onStopRecording: @MainActor () -> Void
     let onOpenAccessibility: @MainActor () -> Void
-    let onRepickElement: @MainActor (MacroRunFailure) -> Void
     let onRetryFailure: @MainActor (MacroRunFailure) -> Void
     let onInspectFailure: @MainActor (MacroRunFailure) -> Void
     let onDismissFailure: @MainActor () -> Void
     let onErrorHUDHoverChanged: @MainActor (Bool) -> Void
-    let canRepickElement: @MainActor (MacroRunFailure) -> Bool
+    let onContentSizeChanged: @MainActor (CGSize) -> Void
+    @State private var isHoveringErrorHUD: Bool = false
     private var metrics = KeylooScaledMetrics()
 
     private var isShowingFailure: Bool {
@@ -141,11 +222,12 @@ private struct FloatingHUDView: View {
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.vertical, 14)
         .frame(
             minWidth: KeylooLayoutBounds.hudMinWidth,
             idealWidth: KeylooLayoutBounds.hudIdealWidth,
-            maxWidth: KeylooLayoutBounds.hudMaxWidth
+            maxWidth: KeylooLayoutBounds.hudMaxWidth,
+            alignment: .leading
         )
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -158,66 +240,56 @@ private struct FloatingHUDView: View {
                     lineWidth: isShowingFailure ? 1.2 : 0.8
                 )
         )
+        .background(
+            GeometryReader { proxy in
+                Color.clear
+                    .preference(key: HUDContentSizePreferenceKey.self, value: proxy.size)
+            }
+        )
+        .onPreferenceChange(HUDContentSizePreferenceKey.self) { size in
+            onContentSizeChanged(size)
+        }
     }
 
     private func errorContent(_ failure: MacroRunFailure) -> some View {
-        let stepBadge = failure.failedStepIndex.map { "Step \($0) failed" } ?? "Macro failed"
-        let showRepick = canRepickElement(failure)
+        let stepSubtitle = FloatingHUDPanel.failureStepSubtitle(for: failure)
+        let hoverHint = Text(isHoveringErrorHUD ? "Kept open while hovering" : "Hover to keep open")
+            .font(KeylooTypography.caption)
+            .foregroundColor(.secondary)
+            .lineLimit(1)
 
         let actionButtons = HStack(spacing: metrics.compactSpacing) {
-            if failure.errorKind == .accessibilityPermissionMissing {
-                Button("Open Accessibility") {
-                    onOpenAccessibility()
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(KeylooTheme.accentFill)
-                .controlSize(.small)
-
-                Button("Retry") {
-                    onRetryFailure(failure)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            } else if showRepick {
-                Button("Re-pick Element") {
-                    onRepickElement(failure)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(KeylooTheme.accentFill)
-                .controlSize(.small)
-
-                Button("Inspect") {
-                    onInspectFailure(failure)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-
-                Button("Retry") {
-                    onRetryFailure(failure)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            } else {
-                Button("Retry") {
-                    onRetryFailure(failure)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(KeylooTheme.accentFill)
-                .controlSize(.small)
-
-                Button("Inspect") {
-                    onInspectFailure(failure)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            }
-
             Button("Dismiss") {
                 onDismissFailure()
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
             .accessibilityLabel("Dismiss macro error")
+
+            if failure.errorKind == .accessibilityPermissionMissing {
+                Button("Open Settings") {
+                    onOpenAccessibility()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(KeylooTheme.accentFill)
+                .controlSize(.small)
+                .accessibilityLabel("Open Accessibility Settings")
+            } else {
+                Button("Open Macro") {
+                    onInspectFailure(failure)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .accessibilityLabel("Open \(failure.macroName) in editor")
+
+                Button("Retry") {
+                    onRetryFailure(failure)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(KeylooTheme.accentFill)
+                .controlSize(.small)
+                .accessibilityLabel("Retry \(failure.macroName)")
+            }
         }
 
         return VStack(alignment: .leading, spacing: metrics.controlSpacing) {
@@ -229,33 +301,47 @@ private struct FloatingHUDView: View {
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: metrics.compactSpacing) {
-                        Text(failure.macroName)
-                            .font(KeylooTypography.bodySemibold)
-                            .lineLimit(1)
-                        Text(stepBadge)
-                            .font(KeylooTypography.footnoteSemibold)
-                            .foregroundColor(KeylooTheme.recordText)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1)
-                            .background(Capsule().fill(KeylooTheme.destructiveSubtleFill))
-                    }
-                    Text(failure.message)
+                    Text(failure.macroName)
+                        .font(KeylooTypography.bodySemibold)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(stepSubtitle)
                         .font(KeylooTypography.footnote)
                         .foregroundColor(.secondary)
-                        .lineLimit(3)
+                        .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
             }
 
-            HStack {
-                Spacer(minLength: 0)
-                actionButtons
+            Text(failure.message)
+                .font(KeylooTypography.callout)
+                .foregroundColor(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 30)
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: metrics.controlSpacing) {
+                    hoverHint
+                    Spacer(minLength: metrics.compactSpacing)
+                    actionButtons
+                }
+                VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+                    hoverHint
+                    HStack {
+                        Spacer(minLength: 0)
+                        actionButtons
+                    }
+                }
             }
+            .padding(.top, 2)
         }
         .onHover { hovering in
+            isHoveringErrorHUD = hovering
             onErrorHUDHoverChanged(hovering)
+        }
+        .onDisappear {
+            isHoveringErrorHUD = false
         }
     }
 

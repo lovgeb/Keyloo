@@ -384,6 +384,9 @@ public final class AppState {
             self.onStatusIconStateChanged?()
 
             if !prevRec && isRec {
+                if self.runner.lastFailure != nil {
+                    self.dismissRunFailure()
+                }
                 AccessibilityAnnouncer.shared.announce("Recording started", priority: .medium)
             } else if prevRec && !isRec {
                 AccessibilityAnnouncer.shared.announce("Recording stopped", priority: .medium)
@@ -1087,6 +1090,9 @@ public final class AppState {
         }
         if !eventMonitor.start() {
             permissions.refresh()
+        }
+        if runner.lastFailure != nil {
+            dismissRunFailure()
         }
         recordingStore.activeTarget = macroID.map { .appendToMacro($0) } ?? .newMacro
         recorder.startRecording()
