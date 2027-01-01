@@ -763,7 +763,7 @@ final class ActiveBrowserHostCacheTests: XCTestCase {
     }
 }
 
-final class BrowserMockAXNode {
+private final class BrowserMockAXNode {
     let id = UUID()
     var attributes: [String: AnyObject]
     var children: [BrowserMockAXNode]
@@ -774,7 +774,7 @@ final class BrowserMockAXNode {
     }
 }
 
-struct BrowserMockAXProvider: AXAttributeProvider {
+private struct BrowserMockAXProvider: AXAttributeProvider {
     typealias Element = BrowserMockAXNode
     let visitedIDs: LockedBox<Set<UUID>>
 
