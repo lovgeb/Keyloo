@@ -14,15 +14,5 @@ else
   echo "Notice: shellcheck not found; skipping static analysis (install via 'brew install shellcheck' or run 'make lint-shell')."
 fi
 
-if command -v plutil >/dev/null 2>&1; then
-  echo "==> [pre-commit] Validating plist files with plutil"
-  plutil -lint Resources/Info.plist
-  plutil -lint Resources/Keyloo.entitlements
-else
-  echo "Notice: plutil not available (non-macOS); skipping macOS-only plutil and validating plists with python3 plistlib."
-  python3 -c 'import plistlib, sys
-for path in sys.argv[1:]:
-    with open(path, "rb") as f:
-        plistlib.load(f)
-    print(f"OK: {path}")' Resources/Info.plist Resources/Keyloo.entitlements
-fi
+echo "==> [pre-commit] Validating plist files"
+bash scripts/validate.sh plist
