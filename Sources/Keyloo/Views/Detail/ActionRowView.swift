@@ -631,7 +631,7 @@ public struct ActionRowView: View, Equatable {
         case .cyborgWait(let prompt, let continueOnEnter):
             VStack(alignment: .leading, spacing: metrics.compactSpacing) {
                 TextField(
-                    "Prompt shown in floating HUD…",
+                    "Message shown in floating prompt…",
                     text: Binding(
                         get: { prompt },
                         set: { updateKind(.cyborgWait(prompt: $0, continueOnEnter: continueOnEnter)) }
