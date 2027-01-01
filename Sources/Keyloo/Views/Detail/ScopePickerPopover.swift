@@ -24,7 +24,7 @@ public struct ScopePickerPopover: View {
             } label: {
                 scopeRow(icon: "globe", title: "Everywhere", subtitle: "Works in all apps", selected: scope.isGlobal)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.accessibleIcon(cornerRadius: 6))
 
             Divider()
 
@@ -81,7 +81,7 @@ public struct ScopePickerPopover: View {
                             .contentShape(Rectangle())
                             .background(RoundedRectangle(cornerRadius: 6).fill(isSelected ? Color.accentColor.opacity(0.12) : Color.clear))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.accessibleIcon(cornerRadius: 6))
                     }
                 }
             }

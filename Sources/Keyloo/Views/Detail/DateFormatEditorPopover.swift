@@ -106,7 +106,8 @@ public struct DateFormatEditorPopover: View {
                             spec.parts.append(opt.part)
                         }
                         .buttonStyle(.bordered)
-                        .controlSize(.mini)
+                        .controlSize(.small)
+                        .frame(minHeight: 24)
                     }
                 }
                 HStack(spacing: 6) {

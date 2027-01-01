@@ -295,9 +295,10 @@ public struct AccessibleTokenChipButton: View {
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 3)
+            .frame(minHeight: 24)
             .background(RoundedRectangle(cornerRadius: 5).fill(Color(NSColor.controlBackgroundColor)))
             .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color(NSColor.separatorColor), lineWidth: 0.6))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.accessibleIcon(cornerRadius: 5))
     }
 }

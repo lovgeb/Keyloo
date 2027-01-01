@@ -37,7 +37,7 @@ let package = Package(
         ),
         .testTarget(
             name: "KeylooCoreTests",
-            dependencies: ["KeylooCore", "KeylooEngine"],
+            dependencies: ["KeylooCore", "KeylooEngine", "Keyloo"],
             path: "Tests/KeylooCoreTests"
         )
     ]

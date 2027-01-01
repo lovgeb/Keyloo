@@ -17,12 +17,15 @@ public struct MacroReference: Equatable, Identifiable, Sendable {
 public struct ActionRowView: View, Equatable {
     @ObservedObject private var iconCache = AppIconCache.shared
     public let index: Int
+    public let totalCount: Int
     public let action: MacroAction
     public let availableShortcuts: [String]
     public let otherMacros: [MacroReference]
 
     private let onUpdate: @MainActor (MacroAction) -> Void
     private let onDelete: @MainActor () -> Void
+    private let onMoveUp: @MainActor () -> Void
+    private let onMoveDown: @MainActor () -> Void
     private let onConvertTypedTextToPaste: @MainActor () -> Void
     private let onConvertTypedTextToKeystrokes: @MainActor () -> Void
     private let onRepickClickElement: @MainActor () -> Void
@@ -35,11 +38,14 @@ public struct ActionRowView: View, Equatable {
 
     public init(
         index: Int,
+        totalCount: Int = 1,
         action: MacroAction,
         availableShortcuts: [String] = [],
         otherMacros: [MacroReference] = [],
         onUpdate: @escaping @MainActor (MacroAction) -> Void,
         onDelete: @escaping @MainActor () -> Void,
+        onMoveUp: @escaping @MainActor () -> Void = {},
+        onMoveDown: @escaping @MainActor () -> Void = {},
         onConvertTypedTextToPaste: @escaping @MainActor () -> Void,
         onConvertTypedTextToKeystrokes: @escaping @MainActor () -> Void,
         onRepickClickElement: @escaping @MainActor () -> Void,
@@ -48,11 +54,14 @@ public struct ActionRowView: View, Equatable {
         onRefreshShortcuts: @escaping @MainActor () -> Void
     ) {
         self.index = index
+        self.totalCount = totalCount
         self.action = action
         self.availableShortcuts = availableShortcuts
         self.otherMacros = otherMacros
         self.onUpdate = onUpdate
         self.onDelete = onDelete
+        self.onMoveUp = onMoveUp
+        self.onMoveDown = onMoveDown
         self.onConvertTypedTextToPaste = onConvertTypedTextToPaste
         self.onConvertTypedTextToKeystrokes = onConvertTypedTextToKeystrokes
         self.onRepickClickElement = onRepickClickElement
@@ -63,6 +72,7 @@ public struct ActionRowView: View, Equatable {
 
     nonisolated public static func == (lhs: ActionRowView, rhs: ActionRowView) -> Bool {
         lhs.index == rhs.index
+            && lhs.totalCount == rhs.totalCount
             && lhs.action == rhs.action
             && lhs.availableShortcuts == rhs.availableShortcuts
             && lhs.otherMacros == rhs.otherMacros
@@ -118,11 +128,20 @@ public struct ActionRowView: View, Equatable {
             // More menu
             AccessibleIconMenu(
                 systemImage: "ellipsis",
-                label: "Step actions",
+                label: "Step \(index + 1) actions",
                 iconFont: .system(size: 13),
                 iconColor: .secondary,
-                iconSize: CGSize(width: 24, height: 22)
+                iconSize: CGSize(width: 24, height: 24)
             ) {
+                Button("Move Up") {
+                    onMoveUp()
+                }
+                .disabled(index <= 0)
+                Button("Move Down") {
+                    onMoveDown()
+                }
+                .disabled(index >= totalCount - 1)
+                Divider()
                 if case .typedText = action.kind {
                     Button("Convert to Paste Action") {
                         onConvertTypedTextToPaste()
@@ -157,6 +176,16 @@ public struct ActionRowView: View, Equatable {
             RoundedRectangle(cornerRadius: 10)
                 .stroke(Color(NSColor.separatorColor).opacity(0.6), lineWidth: 0.7)
         )
+        .accessibilityAction(named: Text("Move Up")) {
+            if index > 0 {
+                onMoveUp()
+            }
+        }
+        .accessibilityAction(named: Text("Move Down")) {
+            if index < totalCount - 1 {
+                onMoveDown()
+            }
+        }
     }
 
     @ViewBuilder
@@ -242,7 +271,8 @@ public struct ActionRowView: View, Equatable {
                         onRepickClickElement()
                     }
                     .buttonStyle(.bordered)
-                    .controlSize(.mini)
+                    .controlSize(.small)
+                    .frame(minHeight: 24)
                 }
 
                 HStack(spacing: 10) {
@@ -412,7 +442,7 @@ public struct ActionRowView: View, Equatable {
                     .padding(.vertical, 4)
                     .background(RoundedRectangle(cornerRadius: 6).fill(KeylooTheme.accentSubtleFill))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.accessibleIcon(cornerRadius: 6))
                 .popover(isPresented: $showDatePopover, arrowEdge: .bottom) {
                     DateFormatEditorPopover(
                         spec: Binding(
@@ -635,7 +665,8 @@ public struct ActionRowView: View, Equatable {
                             updateKind(.openURL(urlString: urlString, browserBundleID: nil))
                         }
                         .buttonStyle(.bordered)
-                        .controlSize(.mini)
+                        .controlSize(.small)
+                        .frame(minHeight: 24)
                     }
                 }
             }

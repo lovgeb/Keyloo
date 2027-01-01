@@ -121,15 +121,8 @@ private struct QuickLauncherView: View {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)
                         .background(RoundedRectangle(cornerRadius: 4).fill(Color(NSColor.separatorColor).opacity(0.3)))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 4)
-                                .strokeBorder(
-                                    focusedField == .closeButton ? Color.keylooAccent : Color.clear,
-                                    lineWidth: 2
-                                )
-                        )
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.accessibleIcon(cornerRadius: 5, isFocused: focusedField == .closeButton))
                 .focused($focusedField, equals: .closeButton)
                 .accessibilityLabel("Close Quick Launcher")
             }

@@ -181,6 +181,23 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         abortItem.target = self
         macroMenu.addItem(abortItem)
         macroMenu.addItem(.separator())
+        let moveUpItem = NSMenuItem(
+            title: "Move Up",
+            action: #selector(menuMoveUp),
+            keyEquivalent: String(UnicodeScalar(NSUpArrowFunctionKey)!)
+        )
+        moveUpItem.keyEquivalentModifierMask = [.option, .command]
+        moveUpItem.target = self
+        macroMenu.addItem(moveUpItem)
+        let moveDownItem = NSMenuItem(
+            title: "Move Down",
+            action: #selector(menuMoveDown),
+            keyEquivalent: String(UnicodeScalar(NSDownArrowFunctionKey)!)
+        )
+        moveDownItem.keyEquivalentModifierMask = [.option, .command]
+        moveDownItem.target = self
+        macroMenu.addItem(moveDownItem)
+        macroMenu.addItem(.separator())
         let exportItem = NSMenuItem(title: "Export All Macros…", action: #selector(menuExportAll), keyEquivalent: "e")
         exportItem.keyEquivalentModifierMask = [.command, .shift]
         exportItem.target = self
@@ -259,6 +276,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             return appState.runner.isRunning || appState.runner.isWaitingForCyborg
         case #selector(menuRunLast), #selector(menuRepeatLast):
             return appState.lastRecordedMacroID != nil
+        case #selector(menuMoveUp):
+            return appState.canMoveSelectedItem(offset: -1)
+        case #selector(menuMoveDown):
+            return appState.canMoveSelectedItem(offset: 1)
         default:
             return true
         }
@@ -374,6 +395,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     @objc private func menuUndo() { appState.undo() }
     @objc private func menuRedo() { appState.redo() }
     @objc private func menuNewMacro() { appState.createMacro() }
+    @objc private func menuMoveUp() { appState.moveSelectedItem(offset: -1) }
+    @objc private func menuMoveDown() { appState.moveSelectedItem(offset: 1) }
     @objc private func menuExportAll() { appState.exportMacros(appState.macros, suggestedName: "Keyloo-Macros") }
     @objc private func menuImport() { appState.promptImportBundle() }
 
