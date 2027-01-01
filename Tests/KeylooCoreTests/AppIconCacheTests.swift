@@ -1,5 +1,8 @@
 import AppKit
+import Combine
 import Foundation
+import Keyloo
+import KeylooCore
 import KeylooEngine
 import XCTest
 
@@ -29,7 +32,6 @@ final class AppIconCacheTests: XCTestCase {
                 lookupCount.withLock { $0 += 1 }
                 return nil
             },
-            runningAppsProvider: { [] },
             notificationCenter: center
         )
 
@@ -77,7 +79,6 @@ final class AppIconCacheTests: XCTestCase {
                 _ = allowLoadFinish.wait(timeout: .now() + 2.0)
                 return NSImage(size: NSSize(width: 32, height: 32))
             },
-            runningAppsProvider: { [] },
             notificationCenter: center
         )
 
@@ -123,7 +124,6 @@ final class AppIconCacheTests: XCTestCase {
                 }
                 return NSImage(size: NSSize(width: 32, height: 32))
             },
-            runningAppsProvider: { [] },
             notificationCenter: center
         )
 
@@ -164,8 +164,7 @@ final class AppIconCacheTests: XCTestCase {
             RunningAppInfo(bundleID: "com.apple.Safari", name: "Safari Duplicate")
         ]
 
-        let cache = AppIconCache(
-            iconLoader: { _ in nil },
+        let store = RunningAppsStore(
             runningAppsProvider: {
                 providerCalls += 1
                 return simulatedApps
@@ -175,7 +174,7 @@ final class AppIconCacheTests: XCTestCase {
 
         XCTAssertEqual(providerCalls, 1)
         XCTAssertEqual(
-            cache.installedApps(),
+            store.installedApps(),
             [
                 RunningAppInfo(bundleID: "com.apple.finder", name: "Finder"),
                 RunningAppInfo(bundleID: "com.apple.Safari", name: "Safari")
@@ -184,7 +183,7 @@ final class AppIconCacheTests: XCTestCase {
 
         // Repeated calls during SwiftUI rendering must not re-query the workspace.
         for _ in 0..<50 {
-            _ = cache.installedApps()
+            _ = store.installedApps()
         }
         XCTAssertEqual(providerCalls, 1)
 
@@ -198,14 +197,14 @@ final class AppIconCacheTests: XCTestCase {
 
         XCTAssertEqual(providerCalls, 2)
         XCTAssertEqual(
-            cache.runningApps,
+            store.runningApps,
             [
                 RunningAppInfo(bundleID: "com.apple.finder", name: "Finder"),
                 RunningAppInfo(bundleID: "com.apple.Notes", name: "Notes"),
                 RunningAppInfo(bundleID: "com.apple.Safari", name: "Safari")
             ]
         )
-        XCTAssertEqual(cache.installedApps(), cache.runningApps)
+        XCTAssertEqual(store.installedApps(), store.runningApps)
 
         // Terminating an app refreshes the cached list.
         simulatedApps.removeAll { $0.bundleID == "com.apple.Safari" }
@@ -216,7 +215,7 @@ final class AppIconCacheTests: XCTestCase {
 
         XCTAssertEqual(providerCalls, 3)
         XCTAssertEqual(
-            cache.runningApps,
+            store.runningApps,
             [
                 RunningAppInfo(bundleID: "com.apple.finder", name: "Finder"),
                 RunningAppInfo(bundleID: "com.apple.Notes", name: "Notes")
@@ -260,14 +259,18 @@ final class AppIconCacheTests: XCTestCase {
         }
         let syncElapsed = CFAbsoluteTimeGetCurrent() - syncStart
 
-        // After: 50 repeated lookups through async AppIconCache on @MainActor.
+        // After: 50 repeated lookups through async AppIconCache and RunningAppsStore on @MainActor.
         let asyncLoaderCalls = LockedBox(0)
         var runningAppsQueries = 0
+        let center = NotificationCenter()
         let cache = AppIconCache(
             iconLoader: { bundleID in
                 asyncLoaderCalls.withLock { $0 += 1 }
                 return slowLoader(bundleID)
             },
+            notificationCenter: center
+        )
+        let runningAppsStore = RunningAppsStore(
             runningAppsProvider: {
                 runningAppsQueries += 1
                 return [
@@ -276,14 +279,14 @@ final class AppIconCacheTests: XCTestCase {
                     RunningAppInfo(bundleID: "com.apple.Terminal", name: "Terminal")
                 ]
             },
-            notificationCenter: NotificationCenter()
+            notificationCenter: center
         )
 
         let coldStart = CFAbsoluteTimeGetCurrent()
         for step in 0..<50 {
             let bundleID = lookupBundleIDs[step % lookupBundleIDs.count]
             _ = cache.icon(forBundleID: bundleID)
-            _ = cache.installedApps()
+            _ = runningAppsStore.installedApps()
         }
         let coldMainThreadElapsed = CFAbsoluteTimeGetCurrent() - coldStart
 
@@ -293,7 +296,7 @@ final class AppIconCacheTests: XCTestCase {
         for step in 0..<50 {
             let bundleID = lookupBundleIDs[step % lookupBundleIDs.count]
             _ = cache.icon(forBundleID: bundleID)
-            _ = cache.installedApps()
+            _ = runningAppsStore.installedApps()
         }
         let warmMainThreadElapsed = CFAbsoluteTimeGetCurrent() - warmStart
 
@@ -318,7 +321,6 @@ final class AppIconCacheTests: XCTestCase {
 
         let cache = AppIconCache(
             iconLoader: { _ in nil },
-            runningAppsProvider: { [] },
             webBrowsersProvider: {
                 providerCalls.withLock { $0 += 1 }
                 ranOnMainThread.withLock { $0 = Thread.isMainThread }
@@ -387,7 +389,6 @@ final class AppIconCacheTests: XCTestCase {
 
         let cache = AppIconCache(
             iconLoader: { _ in nil },
-            runningAppsProvider: { [] },
             webBrowsersProvider: {
                 let callIndex = providerCalls.withLock { count -> Int in
                     count += 1
@@ -467,7 +468,6 @@ final class AppIconCacheTests: XCTestCase {
         let providerCalls = LockedBox(0)
         let cache = AppIconCache(
             iconLoader: { _ in nil },
-            runningAppsProvider: { [] },
             webBrowsersProvider: {
                 providerCalls.withLock { $0 += 1 }
                 return slowBrowserProvider()
@@ -498,5 +498,245 @@ final class AppIconCacheTests: XCTestCase {
         XCTAssertLessThan(warmMainThreadElapsed, syncElapsed)
         XCTAssertLessThan(coldMainThreadElapsed, 0.02)
         XCTAssertLessThan(warmMainThreadElapsed, 0.01)
+    }
+
+    @MainActor
+    func testPerBundleIconUpdatesIsolateSubscribersAndReduceNotificationsFromKNToK() async {
+        let subscriberCount = 20
+        let resolvableCount = 5
+        let resolvableIDs = Set((0..<resolvableCount).map { "com.example.App\($0)" })
+        let center = NotificationCenter()
+
+        let cache = AppIconCache(
+            iconLoader: { bundleID in
+                guard resolvableIDs.contains(bundleID) else { return nil }
+                return NSImage(size: NSSize(width: 32, height: 32))
+            },
+            notificationCenter: center
+        )
+
+        // Regression guard: icon loads must never broadcast objectWillChange on AppIconCache.
+        var objectWillChangeCount = 0
+        let cancellable = cache.objectWillChange.sink {
+            objectWillChangeCount += 1
+        }
+
+        var notificationsPerSubscriber = Array(repeating: 0, count: subscriberCount)
+        var consumerTasks: [Task<Void, Never>] = []
+        consumerTasks.reserveCapacity(subscriberCount)
+
+        // Register all N subscribers synchronously on @MainActor before any background load can complete.
+        for idx in 0..<subscriberCount {
+            let bundleID = "com.example.App\(idx)"
+            let stream = cache.iconUpdates(forBundleID: bundleID)
+            let task = Task { @MainActor in
+                for await _ in stream {
+                    notificationsPerSubscriber[idx] += 1
+                }
+            }
+            consumerTasks.append(task)
+        }
+
+        await cache.waitForPendingIconLoads()
+
+        // The K resolvable icon streams finish deterministically once their icon resolves.
+        for idx in 0..<resolvableCount {
+            await consumerTasks[idx].value
+        }
+
+        // The remaining N - K missing icon streams stay subscribed without firing; cancel cleanly.
+        for idx in resolvableCount..<subscriberCount {
+            consumerTasks[idx].cancel()
+            await consumerTasks[idx].value
+        }
+
+        let legacyBroadcastNotifications = resolvableCount * subscriberCount
+        let totalNotifications = notificationsPerSubscriber.reduce(0, +)
+
+        XCTAssertEqual(totalNotifications, resolvableCount)
+        XCTAssertLessThan(totalNotifications, legacyBroadcastNotifications)
+        XCTAssertEqual(objectWillChangeCount, 0)
+
+        for idx in 0..<resolvableCount {
+            XCTAssertEqual(notificationsPerSubscriber[idx], 1)
+            XCTAssertNotNil(cache.cachedIcon(forBundleID: "com.example.App\(idx)"))
+        }
+        for idx in resolvableCount..<subscriberCount {
+            XCTAssertEqual(notificationsPerSubscriber[idx], 0)
+            XCTAssertEqual(cache.cacheState(forBundleID: "com.example.App\(idx)"), .missing)
+        }
+
+        _ = cancellable
+    }
+
+    @MainActor
+    func testRunningAppsUpdatesDoNotNotifyAppIconSubscribers() async {
+        let center = NotificationCenter()
+        var simulatedApps = [RunningAppInfo(bundleID: "com.apple.Safari", name: "Safari")]
+
+        let runningAppsStore = RunningAppsStore(
+            runningAppsProvider: { simulatedApps },
+            notificationCenter: center
+        )
+        let iconCache = AppIconCache(
+            iconLoader: { _ in nil },
+            notificationCenter: center
+        )
+
+        var runningAppsChangeCount = 0
+        let runningAppsCancellable = runningAppsStore.objectWillChange.sink {
+            runningAppsChangeCount += 1
+        }
+        var iconCacheChangeCount = 0
+        let iconCacheCancellable = iconCache.objectWillChange.sink {
+            iconCacheChangeCount += 1
+        }
+
+        var unrelatedIconNotifications = 0
+        let stream = iconCache.iconUpdates(forBundleID: "com.example.UnrelatedApp")
+        let task = Task { @MainActor in
+            for await _ in stream {
+                unrelatedIconNotifications += 1
+            }
+        }
+
+        await iconCache.waitForPendingIconLoads()
+        XCTAssertEqual(unrelatedIconNotifications, 0)
+
+        // Launch and terminate unrelated apps; only RunningAppsStore should publish updates.
+        simulatedApps.append(RunningAppInfo(bundleID: "com.apple.Notes", name: "Notes"))
+        center.post(
+            name: NSWorkspace.didLaunchApplicationNotification,
+            object: nil,
+            userInfo: [AppIconCache.launchedBundleIDUserInfoKey: "com.apple.Notes"]
+        )
+
+        simulatedApps.removeAll { $0.bundleID == "com.apple.Safari" }
+        center.post(
+            name: NSWorkspace.didTerminateApplicationNotification,
+            object: nil
+        )
+
+        await iconCache.waitForPendingIconLoads()
+
+        task.cancel()
+        await task.value
+
+        XCTAssertEqual(runningAppsChangeCount, 2)
+        XCTAssertEqual(iconCacheChangeCount, 0)
+        XCTAssertEqual(unrelatedIconNotifications, 0)
+        XCTAssertEqual(
+            runningAppsStore.runningApps,
+            [RunningAppInfo(bundleID: "com.apple.Notes", name: "Notes")]
+        )
+
+        _ = runningAppsCancellable
+        _ = iconCacheCancellable
+    }
+
+    @MainActor
+    func testDidLaunchNotificationNotifiesOnlyMatchingMissingBundleSubscriber() async {
+        let installedBundleIDs = LockedBox<Set<String>>([])
+        let center = NotificationCenter()
+
+        let cache = AppIconCache(
+            iconLoader: { bundleID in
+                let isInstalled = installedBundleIDs.withLock {
+                    $0.contains(bundleID.lowercased())
+                }
+                guard isInstalled else { return nil }
+                return NSImage(size: NSSize(width: 32, height: 32))
+            },
+            notificationCenter: center
+        )
+
+        var notificationsA = 0
+        var notificationsB = 0
+
+        let streamA = cache.iconUpdates(forBundleID: "com.example.MissingA")
+        let streamB = cache.iconUpdates(forBundleID: "com.example.MissingB")
+        let taskA = Task { @MainActor in
+            for await _ in streamA {
+                notificationsA += 1
+            }
+        }
+        let taskB = Task { @MainActor in
+            for await _ in streamB {
+                notificationsB += 1
+            }
+        }
+
+        await cache.waitForPendingIconLoads()
+        XCTAssertEqual(cache.cacheState(forBundleID: "com.example.MissingA"), .missing)
+        XCTAssertEqual(cache.cacheState(forBundleID: "com.example.MissingB"), .missing)
+        XCTAssertEqual(notificationsA, 0)
+        XCTAssertEqual(notificationsB, 0)
+
+        // Install and launch MissingA (with different casing); only MissingA's subscriber updates.
+        installedBundleIDs.withLock { _ = $0.insert("com.example.missinga") }
+        center.post(
+            name: NSWorkspace.didLaunchApplicationNotification,
+            object: nil,
+            userInfo: [AppIconCache.launchedBundleIDUserInfoKey: "com.example.missinga"]
+        )
+
+        await cache.waitForPendingIconLoads()
+        await taskA.value
+
+        taskB.cancel()
+        await taskB.value
+
+        XCTAssertEqual(notificationsA, 1)
+        XCTAssertEqual(notificationsB, 0)
+        XCTAssertEqual(cache.cacheState(forBundleID: "com.example.MissingA"), .loaded)
+        XCTAssertEqual(cache.cacheState(forBundleID: "com.example.MissingB"), .missing)
+        XCTAssertNotNil(cache.cachedIcon(forBundleID: "com.example.MissingA"))
+        XCTAssertNil(cache.cachedIcon(forBundleID: "com.example.MissingB"))
+    }
+
+    @MainActor
+    func testActionRowViewContainsNoObservedObjectPropertiesAndPreservesEquatable() {
+        let actionID = UUID()
+        let action = MacroAction(id: actionID, kind: .typedText(text: "Hello"))
+        let modifiedAction = MacroAction(id: actionID, kind: .typedText(text: "Updated"))
+
+        func makeRow(_ macroAction: MacroAction) -> ActionRowView {
+            ActionRowView(
+                index: 0,
+                totalCount: 1,
+                action: macroAction,
+                onUpdate: { _ in },
+                onDelete: {},
+                onConvertTypedTextToPaste: {},
+                onConvertTypedTextToKeystrokes: {},
+                onRepickClickElement: {},
+                onConvertClickToCoordinate: {},
+                onHotkeyRecordingChanged: { _ in },
+                onRefreshShortcuts: {}
+            )
+        }
+
+        let lhs = makeRow(action)
+        let rhs = makeRow(action)
+        let different = makeRow(modifiedAction)
+
+        XCTAssertEqual(lhs, rhs)
+        XCTAssertNotEqual(lhs, different)
+
+        for child in Mirror(reflecting: lhs).children {
+            let typeName = String(describing: type(of: child.value))
+            XCTAssertFalse(
+                typeName.contains("ObservedObject"),
+                "ActionRowView must not own @ObservedObject properties (found \(child.label ?? "<unnamed>"): \(typeName))"
+            )
+            XCTAssertFalse(
+                typeName.contains("AppIconCache"),
+                "ActionRowView must not observe AppIconCache directly (found \(child.label ?? "<unnamed>"): \(typeName))"
+            )
+            XCTAssertFalse(
+                typeName.contains("RunningAppsStore"),
+                "ActionRowView must not observe RunningAppsStore directly (found \(child.label ?? "<unnamed>"): \(typeName))"
+            )
+        }
     }
 }
