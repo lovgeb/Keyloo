@@ -23,6 +23,12 @@ public enum KeylooTheme {
     public static let selectedRowSubtitle = dynamicColor(for: KeylooColorPalette.selectedRowSubtitle)
     public static let selectedRowPillFill = dynamicColor(for: KeylooColorPalette.selectedRowPillFill)
 
+    public static let controlBorder = dynamicColor(for: KeylooColorPalette.controlBorder)
+    public static let recordIcon = dynamicColor(for: KeylooColorPalette.recordIcon)
+    public static let statusSuccess = dynamicColor(for: KeylooColorPalette.statusSuccess)
+    public static let statusWarning = dynamicColor(for: KeylooColorPalette.statusWarning)
+    public static let selectedAccent = dynamicColor(for: KeylooColorPalette.selectedAccent)
+
     public static func dynamicNSColor(for token: DynamicSRGBColor) -> NSColor {
         NSColor(name: nil) { appearance in
             let variant = appearanceVariant(for: appearance)

@@ -243,7 +243,7 @@ public struct AccessibleTextEditor: View {
             .frame(minHeight: minHeight, maxHeight: maxHeight)
             .padding(4)
             .background(RoundedRectangle(cornerRadius: 6).fill(Color(NSColor.textBackgroundColor)))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(NSColor.separatorColor), lineWidth: 0.6))
+            .keylooInputBorder(cornerRadius: 6)
     }
 }
 
@@ -297,7 +297,7 @@ public struct AccessibleTokenChipButton: View {
             .padding(.vertical, 3)
             .frame(minHeight: 24)
             .background(RoundedRectangle(cornerRadius: 5).fill(Color(NSColor.controlBackgroundColor)))
-            .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color(NSColor.separatorColor), lineWidth: 0.6))
+            .keylooInputBorder(cornerRadius: 5)
         }
         .buttonStyle(.accessibleIcon(cornerRadius: 5))
     }

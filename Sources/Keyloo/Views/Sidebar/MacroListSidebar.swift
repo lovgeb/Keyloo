@@ -45,7 +45,7 @@ public struct MacroListSidebar: View {
             .padding(.horizontal, 9)
             .padding(.vertical, 4)
             .background(RoundedRectangle(cornerRadius: 8).fill(Color(NSColor.controlBackgroundColor)))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(NSColor.separatorColor), lineWidth: 0.5))
+            .keylooInputBorder(cornerRadius: 8)
             .padding(.horizontal, 12)
             .padding(.top, 10)
             .padding(.bottom, 8)
@@ -198,7 +198,7 @@ private struct MacroSidebarRow: View {
                         .overlay(
                             Image(systemName: "bolt.fill")
                                 .font(KeylooTypography.smallIconSemibold)
-                                .foregroundColor(isSelected ? KeylooTheme.onAccentText : KeylooTheme.accentText)
+                                .foregroundColor(isSelected ? KeylooTheme.onAccentText : Color.keylooSelectedAccent)
                         )
                 }
             }

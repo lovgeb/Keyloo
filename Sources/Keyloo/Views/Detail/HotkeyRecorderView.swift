@@ -64,15 +64,7 @@ public struct HotkeyRecorderView: View {
                                 : Color(NSColor.controlBackgroundColor)
                         )
                 )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 7)
-                        .stroke(
-                            isCapturing
-                                ? KeylooTheme.accentFill
-                                : Color(NSColor.separatorColor),
-                            lineWidth: isCapturing ? 1.5 : 0.8
-                        )
-                )
+                .keylooInputBorder(cornerRadius: 7, isHighlighted: isCapturing)
             }
             .buttonStyle(.accessibleIcon(cornerRadius: 7, isFocused: focusedControl == .recorder))
             .focused($focusedControl, equals: .recorder)

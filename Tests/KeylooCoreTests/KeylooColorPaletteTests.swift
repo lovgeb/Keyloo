@@ -2,6 +2,7 @@ import KeylooCore
 import XCTest
 
 final class KeylooColorPaletteTests: XCTestCase {
+    private let wcagAANonTextMinimum = 3.0
     private let wcagAANormalTextMinimum = 4.5
     private let wcagAAANormalTextMinimum = 7.0
 
@@ -180,6 +181,107 @@ final class KeylooColorPaletteTests: XCTestCase {
             XCTAssertGreaterThan(fgHC.contrastRatio(against: darkSurface), fgStd.contrastRatio(against: darkSurface))
             XCTAssertGreaterThan(fgHC.contrastRatio(against: bgHC), fgStd.contrastRatio(against: bgStd))
             XCTAssertGreaterThanOrEqual(fgHC.contrastRatio(against: bgHC), wcagAANormalTextMinimum)
+        }
+    }
+
+    func testNonTextContrastTokensMeetWCAG22SC1411InLightAndDarkModes() {
+        let lightSurfaces = [
+            KeylooColorPalette.lightSurface,
+            KeylooColorPalette.lightButtonSurface,
+            KeylooColorPalette.lightControlSurface,
+            KeylooColorPalette.lightWindowSurface
+        ]
+        let darkSurfaces = [
+            KeylooColorPalette.darkWindowSurface,
+            KeylooColorPalette.darkSidebarSurface,
+            KeylooColorPalette.darkSurface
+        ]
+
+        // controlBorder on all neutral Light & Dark control/window surfaces
+        let borderLight = KeylooColorPalette.controlBorder.resolved(for: .light)
+        for surface in lightSurfaces {
+            XCTAssertGreaterThanOrEqual(borderLight.contrastRatio(against: surface), wcagAANonTextMinimum)
+        }
+        let borderDark = KeylooColorPalette.controlBorder.resolved(for: .dark)
+        for surface in darkSurfaces {
+            XCTAssertGreaterThanOrEqual(borderDark.contrastRatio(against: surface), wcagAANonTextMinimum)
+        }
+
+        // recordIcon on bordered button fills and neutral surfaces
+        let recordLight = KeylooColorPalette.recordIcon.resolved(for: .light)
+        XCTAssertGreaterThanOrEqual(recordLight.contrastRatio(against: KeylooColorPalette.lightButtonSurface), wcagAANonTextMinimum)
+        XCTAssertGreaterThanOrEqual(recordLight.contrastRatio(against: KeylooColorPalette.lightSurface), wcagAANonTextMinimum)
+
+        let recordDark = KeylooColorPalette.recordIcon.resolved(for: .dark)
+        XCTAssertGreaterThanOrEqual(recordDark.contrastRatio(against: KeylooColorPalette.darkButtonSurface), wcagAANonTextMinimum)
+        XCTAssertGreaterThanOrEqual(recordDark.contrastRatio(against: KeylooColorPalette.darkWindowSurface), wcagAANonTextMinimum)
+
+        // statusSuccess on neutral Light & Dark surfaces
+        let successLight = KeylooColorPalette.statusSuccess.resolved(for: .light)
+        XCTAssertGreaterThanOrEqual(successLight.contrastRatio(against: KeylooColorPalette.lightSurface), wcagAANonTextMinimum)
+        XCTAssertGreaterThanOrEqual(successLight.contrastRatio(against: KeylooColorPalette.lightWindowSurface), wcagAANonTextMinimum)
+
+        let successDark = KeylooColorPalette.statusSuccess.resolved(for: .dark)
+        XCTAssertGreaterThanOrEqual(successDark.contrastRatio(against: KeylooColorPalette.darkWindowSurface), wcagAANonTextMinimum)
+        XCTAssertGreaterThanOrEqual(successDark.contrastRatio(against: KeylooColorPalette.darkSidebarSurface), wcagAANonTextMinimum)
+
+        // statusWarning on neutral surfaces and tinted warning banners
+        let warningLight = KeylooColorPalette.statusWarning.resolved(for: .light)
+        let warningBannerLight = KeylooColorPalette.warningSubtleFill.resolved(for: .light)
+            .composited(over: KeylooColorPalette.lightWindowSurface)
+        XCTAssertGreaterThanOrEqual(warningLight.contrastRatio(against: KeylooColorPalette.lightSurface), wcagAANonTextMinimum)
+        XCTAssertGreaterThanOrEqual(warningLight.contrastRatio(against: KeylooColorPalette.lightControlSurface), wcagAANonTextMinimum)
+        XCTAssertGreaterThanOrEqual(warningLight.contrastRatio(against: warningBannerLight), wcagAANonTextMinimum)
+
+        let warningDark = KeylooColorPalette.statusWarning.resolved(for: .dark)
+        let warningBannerDark = KeylooColorPalette.warningSubtleFill.resolved(for: .dark)
+            .composited(over: KeylooColorPalette.darkSidebarSurface)
+        XCTAssertGreaterThanOrEqual(warningDark.contrastRatio(against: KeylooColorPalette.darkWindowSurface), wcagAANonTextMinimum)
+        XCTAssertGreaterThanOrEqual(warningDark.contrastRatio(against: warningBannerDark), wcagAANonTextMinimum)
+
+        // selectedAccent on subtle accent-tinted sidebar badges and neutral surfaces
+        let accentLight = KeylooColorPalette.selectedAccent.resolved(for: .light)
+        let accentPillLight = KeylooColorPalette.accentSubtleFill.resolved(for: .light)
+            .composited(over: KeylooColorPalette.lightWindowSurface)
+        XCTAssertGreaterThanOrEqual(accentLight.contrastRatio(against: accentPillLight), wcagAANonTextMinimum)
+
+        let accentDark = KeylooColorPalette.selectedAccent.resolved(for: .dark)
+        let accentPillDark = KeylooColorPalette.accentSubtleFill.resolved(for: .dark)
+            .composited(over: KeylooColorPalette.darkSidebarSurface)
+        XCTAssertGreaterThanOrEqual(accentDark.contrastRatio(against: accentPillDark), wcagAANonTextMinimum)
+    }
+
+    func testNonTextContrastTokensImproveInHighContrastAppearances() {
+        let tokens: [DynamicSRGBColor] = [
+            KeylooColorPalette.controlBorder,
+            KeylooColorPalette.recordIcon,
+            KeylooColorPalette.statusSuccess,
+            KeylooColorPalette.statusWarning,
+            KeylooColorPalette.selectedAccent
+        ]
+
+        for token in tokens {
+            let lightStd = token.resolved(for: .light)
+            let lightHC = token.resolved(for: .lightHighContrast)
+            XCTAssertGreaterThan(
+                lightHC.contrastRatio(against: KeylooColorPalette.lightWindowSurface),
+                lightStd.contrastRatio(against: KeylooColorPalette.lightWindowSurface)
+            )
+            XCTAssertGreaterThanOrEqual(
+                lightHC.contrastRatio(against: KeylooColorPalette.lightWindowSurface),
+                wcagAANonTextMinimum
+            )
+
+            let darkStd = token.resolved(for: .dark)
+            let darkHC = token.resolved(for: .darkHighContrast)
+            XCTAssertGreaterThan(
+                darkHC.contrastRatio(against: KeylooColorPalette.darkSidebarSurface),
+                darkStd.contrastRatio(against: KeylooColorPalette.darkSidebarSurface)
+            )
+            XCTAssertGreaterThanOrEqual(
+                darkHC.contrastRatio(against: KeylooColorPalette.darkSidebarSurface),
+                wcagAANonTextMinimum
+            )
         }
     }
 }

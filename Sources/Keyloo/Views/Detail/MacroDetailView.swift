@@ -184,7 +184,7 @@ public struct MacroDetailView: View {
                     .padding(.horizontal, 9)
                     .padding(.vertical, 5)
                     .background(RoundedRectangle(cornerRadius: 7).fill(Color(NSColor.controlBackgroundColor)))
-                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color(NSColor.separatorColor), lineWidth: 0.8))
+                    .keylooInputBorder(cornerRadius: 7)
                 }
                 .buttonStyle(.accessibleIcon(cornerRadius: 7))
                 .popover(isPresented: $showScopePicker, arrowEdge: .bottom) {
@@ -214,7 +214,7 @@ public struct MacroDetailView: View {
                         HStack(alignment: .top, spacing: 5) {
                             Image(systemName: conflict.isSevere ? "exclamationmark.triangle.fill" : "info.circle.fill")
                                 .font(KeylooTypography.smallIcon)
-                                .foregroundColor(conflict.isSevere ? KeylooTheme.recordText : KeylooTheme.warningText)
+                                .foregroundColor(conflict.isSevere ? Color.keylooRecordIcon : Color.keylooStatusWarning)
                             Text(conflict.message)
                                 .font(KeylooTypography.footnoteMedium)
                                 .foregroundColor(conflict.isSevere ? KeylooTheme.recordText : KeylooTheme.warningText)
@@ -529,7 +529,7 @@ public struct MacroDetailView: View {
                     ForEach(logs) { log in
                         HStack(alignment: .top, spacing: 8) {
                             Image(systemName: log.succeeded ? "checkmark.circle.fill" : (log.aborted ? "stop.circle.fill" : "xmark.circle.fill"))
-                                .foregroundColor(log.succeeded ? KeylooTheme.successText : (log.aborted ? KeylooTheme.warningText : KeylooTheme.recordText))
+                                .foregroundColor(log.succeeded ? Color.keylooStatusSuccess : (log.aborted ? Color.keylooStatusWarning : Color.keylooRecordIcon))
                                 .font(KeylooTypography.controlIcon)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(log.startedAt, style: .time)
@@ -574,10 +574,12 @@ private struct DetailRecordButton: View {
 
     var body: some View {
         Button(action: onToggle) {
-            Label(
-                isRecording ? "Stop" : "Record",
-                systemImage: isRecording ? "stop.fill" : "record.circle"
-            )
+            Label {
+                Text(isRecording ? "Stop" : "Record")
+            } icon: {
+                Image(systemName: isRecording ? "stop.fill" : "record.circle")
+                    .foregroundColor(isRecording ? .white : Color.keylooRecordIcon)
+            }
             .font(KeylooTypography.calloutMedium)
             .foregroundColor(isRecording ? .white : KeylooTheme.recordText)
         }
