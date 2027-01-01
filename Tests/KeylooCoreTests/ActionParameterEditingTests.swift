@@ -429,4 +429,36 @@ final class ActionParameterEditingTests: XCTestCase {
         let nonClearableRecorder = HotkeyRecorderView(keystroke: binding, allowsClear: false)
         XCTAssertFalse(nonClearableRecorder.allowsClear)
     }
+
+    @MainActor
+    func testAccessibleTextEditorPlaceholderVisibility() {
+        let emptyWithPlaceholder = AccessibleTextEditor(
+            label: "Text to paste",
+            text: .constant(""),
+            placeholder: "Text to paste…"
+        )
+        XCTAssertEqual(emptyWithPlaceholder.placeholder, "Text to paste…")
+        XCTAssertTrue(emptyWithPlaceholder.shouldShowPlaceholder)
+
+        let nonEmptyWithPlaceholder = AccessibleTextEditor(
+            label: "Text to paste",
+            text: .constant("Hello"),
+            placeholder: "Text to paste…"
+        )
+        XCTAssertFalse(nonEmptyWithPlaceholder.shouldShowPlaceholder)
+
+        let emptyWithoutPlaceholder = AccessibleTextEditor(
+            label: "Text to paste",
+            text: .constant("")
+        )
+        XCTAssertNil(emptyWithoutPlaceholder.placeholder)
+        XCTAssertFalse(emptyWithoutPlaceholder.shouldShowPlaceholder)
+
+        let emptyBlankPlaceholder = AccessibleTextEditor(
+            label: "Text to paste",
+            text: .constant(""),
+            placeholder: ""
+        )
+        XCTAssertFalse(emptyBlankPlaceholder.shouldShowPlaceholder)
+    }
 }

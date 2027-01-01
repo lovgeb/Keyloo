@@ -526,6 +526,7 @@ public struct ActionRowView: View, Equatable {
                             get: { text },
                             set: { updateKind(.pasteText(text: $0, strategy: strategy), coalescingField: "pasteText") }
                         ),
+                        placeholder: "Text to paste…",
                         font: KeylooTypography.callout,
                         minHeight: metrics.textEditorMinHeight,
                         maxHeight: metrics.textEditorMaxHeight
@@ -755,6 +756,7 @@ public struct ActionRowView: View, Equatable {
                             updateKind(.executeAppleScript(script: $0), coalescingField: "appleScript")
                         }
                     ),
+                    placeholder: "tell application \"Finder\" to activate",
                     font: KeylooTypography.calloutMonospaced,
                     minHeight: metrics.scriptEditorMinHeight,
                     maxHeight: metrics.scriptEditorMaxHeight

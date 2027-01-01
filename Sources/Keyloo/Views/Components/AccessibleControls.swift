@@ -204,19 +204,22 @@ public struct AccessibleLabeledSlider<Value: BinaryFloatingPoint>: View where Va
 }
 
 /// Accessible multiline text editor wrapping native SwiftUI `TextEditor`
-/// with `.accessibilityLabel(...)`, optional `.accessibilityHint(...)`,
-/// and shared rounded border styling.
+/// with `.accessibilityLabel(...)`, optional placeholder text and `.accessibilityHint(...)`,
+/// and shared rounded border and focus ring styling.
 public struct AccessibleTextEditor: View {
     private let label: String
     @Binding private var text: String
+    public let placeholder: String?
     private let hint: String?
     private let font: Font
     private let minHeight: CGFloat
     private let maxHeight: CGFloat
+    @FocusState private var isFocused: Bool
 
     public init(
         label: String,
         text: Binding<String>,
+        placeholder: String? = nil,
         hint: String? = nil,
         font: Font = KeylooTypography.callout,
         minHeight: CGFloat = 54,
@@ -227,33 +230,52 @@ public struct AccessibleTextEditor: View {
             "AccessibleTextEditor requires a non-empty label.")
         self.label = label
         self._text = text
+        self.placeholder = placeholder
         self.hint = hint
         self.font = font
         self.minHeight = minHeight
         self.maxHeight = maxHeight
     }
 
+    public var shouldShowPlaceholder: Bool {
+        text.isEmpty && !(placeholder?.isEmpty ?? true)
+    }
+
     public var body: some View {
-        editorView
-            .accessibilityLabel(label)
+        ZStack(alignment: .topLeading) {
+            editorView
+                .font(font)
+                .scrollContentBackground(.hidden)
+                .focused($isFocused)
+                .frame(minHeight: minHeight, maxHeight: maxHeight)
+
+            if shouldShowPlaceholder, let placeholder {
+                Text(placeholder)
+                    .font(font)
+                    .foregroundColor(Color(NSColor.placeholderTextColor))
+                    .multilineTextAlignment(.leading)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(4)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color(NSColor.textBackgroundColor)))
+        .keylooInputBorder(cornerRadius: 6, isHighlighted: isFocused)
+        .accessibleFocusRing(isFocused: isFocused, cornerRadius: 6)
     }
 
     @ViewBuilder
     private var editorView: some View {
         if let hint {
-            baseEditor.accessibilityHint(hint)
+            TextEditor(text: $text)
+                .accessibilityLabel(label)
+                .accessibilityHint(hint)
         } else {
-            baseEditor
+            TextEditor(text: $text)
+                .accessibilityLabel(label)
         }
-    }
-
-    private var baseEditor: some View {
-        TextEditor(text: $text)
-            .font(font)
-            .frame(minHeight: minHeight, maxHeight: maxHeight)
-            .padding(4)
-            .background(RoundedRectangle(cornerRadius: 6).fill(Color(NSColor.textBackgroundColor)))
-            .keylooInputBorder(cornerRadius: 6)
     }
 }
 
