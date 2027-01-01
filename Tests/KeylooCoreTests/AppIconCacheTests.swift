@@ -755,4 +755,123 @@ final class AppIconCacheTests: XCTestCase {
             )
         }
     }
+
+    @MainActor
+    func testRunningAppsStoreMergesRunningAndInstalledAppsWithSearchAndStatus() async {
+        let center = NotificationCenter()
+        var running = [
+            RunningAppInfo(bundleID: "com.apple.Safari", name: "Safari"),
+            RunningAppInfo(bundleID: "com.apple.Notes", name: "Notes")
+        ]
+        let installedOnDisk = [
+            RunningAppInfo(bundleID: "COM.APPLE.SAFARI", name: "Safari", isRunning: false),
+            RunningAppInfo(bundleID: "com.figma.Desktop", name: "Figma", isRunning: false),
+            RunningAppInfo(bundleID: "com.tinyspeck.slackmacgap", name: "Slack", isRunning: false),
+            RunningAppInfo(bundleID: "com.apple.dt.Xcode", name: "Xcode", isRunning: false)
+        ]
+
+        let store = RunningAppsStore(
+            runningAppsProvider: { running },
+            installedAppsProvider: { installedOnDisk },
+            notificationCenter: center
+        )
+
+        // Initial synchronous call returns running apps immediately and triggers async disk scan.
+        XCTAssertEqual(store.installedApps().map(\.bundleID), ["com.apple.Notes", "com.apple.Safari"])
+        await store.waitForPendingInstalledAppLoads()
+
+        XCTAssertTrue(store.hasLoadedInstalledApps)
+        let merged = store.installedApps()
+        XCTAssertEqual(
+            merged,
+            [
+                RunningAppInfo(bundleID: "com.apple.Notes", name: "Notes", isRunning: true),
+                RunningAppInfo(bundleID: "com.apple.Safari", name: "Safari", isRunning: true),
+                RunningAppInfo(bundleID: "com.figma.Desktop", name: "Figma", isRunning: false),
+                RunningAppInfo(bundleID: "com.tinyspeck.slackmacgap", name: "Slack", isRunning: false),
+                RunningAppInfo(bundleID: "com.apple.dt.Xcode", name: "Xcode", isRunning: false)
+            ]
+        )
+
+        // Search filters by both app name and bundle identifier.
+        XCTAssertEqual(
+            RunningAppsStore.filterApps(merged, query: "figma").map(\.bundleID),
+            ["com.figma.Desktop"]
+        )
+        XCTAssertEqual(
+            RunningAppsStore.filterApps(merged, query: "tinyspeck").map(\.bundleID),
+            ["com.tinyspeck.slackmacgap"]
+        )
+        XCTAssertEqual(RunningAppsStore.filterApps(merged, query: "   "), merged)
+
+        // Launching Figma promotes it to the running section without duplicating it.
+        running.append(RunningAppInfo(bundleID: "com.figma.Desktop", name: "Figma"))
+        center.post(name: NSWorkspace.didLaunchApplicationNotification, object: nil)
+        XCTAssertEqual(
+            store.installedApps(),
+            [
+                RunningAppInfo(bundleID: "com.figma.Desktop", name: "Figma", isRunning: true),
+                RunningAppInfo(bundleID: "com.apple.Notes", name: "Notes", isRunning: true),
+                RunningAppInfo(bundleID: "com.apple.Safari", name: "Safari", isRunning: true),
+                RunningAppInfo(bundleID: "com.tinyspeck.slackmacgap", name: "Slack", isRunning: false),
+                RunningAppInfo(bundleID: "com.apple.dt.Xcode", name: "Xcode", isRunning: false)
+            ]
+        )
+
+        // Terminating Safari moves it to the closed installed section because it exists on disk.
+        running.removeAll { $0.bundleID == "com.apple.Safari" }
+        center.post(name: NSWorkspace.didTerminateApplicationNotification, object: nil)
+        XCTAssertEqual(
+            store.installedApps(),
+            [
+                RunningAppInfo(bundleID: "com.figma.Desktop", name: "Figma", isRunning: true),
+                RunningAppInfo(bundleID: "com.apple.Notes", name: "Notes", isRunning: true),
+                RunningAppInfo(bundleID: "COM.APPLE.SAFARI", name: "Safari", isRunning: false),
+                RunningAppInfo(bundleID: "com.tinyspeck.slackmacgap", name: "Slack", isRunning: false),
+                RunningAppInfo(bundleID: "com.apple.dt.Xcode", name: "Xcode", isRunning: false)
+            ]
+        )
+    }
+
+    func testDefaultDiskInstalledAppsScansMockAppBundles() throws {
+        let fileManager = FileManager.default
+        let tempDir = fileManager.temporaryDirectory.appendingPathComponent(
+            "KeylooInstalledAppsTest-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        try fileManager.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: tempDir) }
+
+        func createMockApp(relativePath: String, bundleID: String?, displayName: String?) throws {
+            let appURL = tempDir.appendingPathComponent(relativePath, isDirectory: true)
+            let contentsURL = appURL.appendingPathComponent("Contents", isDirectory: true)
+            try fileManager.createDirectory(at: contentsURL, withIntermediateDirectories: true)
+            var plist: [String: Any] = ["CFBundlePackageType": "APPL"]
+            if let bundleID = bundleID {
+                plist["CFBundleIdentifier"] = bundleID
+            }
+            if let displayName = displayName {
+                plist["CFBundleDisplayName"] = displayName
+            }
+            let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            try data.write(to: contentsURL.appendingPathComponent("Info.plist"))
+        }
+
+        try createMockApp(relativePath: "Figma.app", bundleID: "com.figma.Desktop", displayName: "Figma")
+        try createMockApp(
+            relativePath: "Setapp/CleanShot.app",
+            bundleID: "pl.maketheweb.cleanshotx",
+            displayName: "CleanShot X"
+        )
+        try createMockApp(relativePath: "NoBundleID.app", bundleID: nil, displayName: "Broken")
+
+        let scanned = RunningAppsStore.defaultDiskInstalledApps(in: [tempDir])
+        XCTAssertEqual(
+            scanned,
+            [
+                RunningAppInfo(bundleID: "pl.maketheweb.cleanshotx", name: "CleanShot X", isRunning: false),
+                RunningAppInfo(bundleID: "com.figma.Desktop", name: "Figma", isRunning: false)
+            ]
+        )
+    }
 }
