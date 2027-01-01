@@ -148,7 +148,7 @@ public final class PermissionsManager: ObservableObject {
             targets = runningScriptable.isEmpty ? defaultAutomationBrowserBundleIDs : runningScriptable
         }
 
-        let statuses: [OSStatus] = targets.compactMap { bundleID in
+        let statuses: [OSStatus] = targets.compactMap { bundleID -> OSStatus? in
             let descriptor = NSAppleEventDescriptor(bundleIdentifier: bundleID)
             guard let aeDesc = descriptor.aeDesc else {
                 return nil
@@ -157,7 +157,7 @@ public final class PermissionsManager: ObservableObject {
                 aeDesc,
                 AEEventClass(typeWildCard),
                 AEEventID(typeWildCard),
-                0
+                false
             )
         }
         return automationStatus(fromOSStatuses: statuses)
