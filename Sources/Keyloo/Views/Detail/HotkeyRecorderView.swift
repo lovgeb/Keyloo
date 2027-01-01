@@ -9,6 +9,7 @@ public struct HotkeyRecorderView: View {
     }
 
     @Binding var keystroke: Keystroke?
+    public var allowsClear: Bool
     var onRecordingStateChanged: ((Bool) -> Void)?
 
     @State private var isCapturing = false
@@ -16,8 +17,13 @@ public struct HotkeyRecorderView: View {
     @FocusState private var focusedControl: FocusTarget?
     private var metrics = KeylooScaledMetrics()
 
-    public init(keystroke: Binding<Keystroke?>, onRecordingStateChanged: ((Bool) -> Void)? = nil) {
+    public init(
+        keystroke: Binding<Keystroke?>,
+        allowsClear: Bool = true,
+        onRecordingStateChanged: ((Bool) -> Void)? = nil
+    ) {
         self._keystroke = keystroke
+        self.allowsClear = allowsClear
         self.onRecordingStateChanged = onRecordingStateChanged
     }
 
@@ -40,7 +46,7 @@ public struct HotkeyRecorderView: View {
                                 Text("Type shortcut…")
                                     .font(KeylooTypography.calloutMedium)
                             }
-                            Text("Esc to cancel, Delete to clear")
+                            Text(allowsClear ? "Esc to cancel, Delete to clear" : "Esc to cancel")
                                 .font(KeylooTypography.caption)
                                 .foregroundColor(.secondary)
                         }
@@ -72,7 +78,7 @@ public struct HotkeyRecorderView: View {
             .accessibilityValue(accessibilityValueText)
             .accessibilityHint(accessibilityHintText)
 
-            if keystroke != nil && !isCapturing {
+            if allowsClear && keystroke != nil && !isCapturing {
                 AccessibleIconButton(
                     systemImage: "xmark.circle.fill",
                     label: "Clear hotkey",
@@ -109,7 +115,9 @@ public struct HotkeyRecorderView: View {
 
     private var accessibilityHintText: String {
         if isCapturing {
-            return "Type a key combination, press Escape or Tab to cancel, or press Delete to clear."
+            return allowsClear
+                ? "Type a key combination, press Escape or Tab to cancel, or press Delete to clear."
+                : "Type a key combination, or press Escape or Tab to cancel."
         } else {
             return "Activate to record a keyboard shortcut."
         }
@@ -124,7 +132,11 @@ public struct HotkeyRecorderView: View {
         stopCapture(announceCancellation: false)
         isCapturing = true
         onRecordingStateChanged?(true)
-        announce("Recording shortcut. Press Escape or Tab to cancel, or Delete to clear.")
+        announce(
+            allowsClear
+                ? "Recording shortcut. Press Escape or Tab to cancel, or Delete to clear."
+                : "Recording shortcut. Press Escape or Tab to cancel."
+        )
 
         eventMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let code = UInt16(event.keyCode)
@@ -139,7 +151,7 @@ public struct HotkeyRecorderView: View {
                 return m
             }()
 
-            switch HotkeyCaptureAction.evaluate(keyCode: code, modifiers: mods) {
+            switch HotkeyCaptureAction.evaluate(keyCode: code, modifiers: mods, allowsClear: allowsClear) {
             case .cancelAndPassThrough:
                 stopCapture(announceCancellation: true)
                 return event

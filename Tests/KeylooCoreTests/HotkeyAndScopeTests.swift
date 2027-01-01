@@ -134,7 +134,7 @@ final class HotkeyAndScopeTests: XCTestCase {
             .record(Keystroke(key: .escape, modifiers: [.command]))
         )
 
-        // Unmodified Delete clears; modified Delete is recordable
+        // Unmodified Delete clears when allowsClear is true; modified Delete is recordable
         XCTAssertEqual(
             HotkeyCaptureAction.evaluate(keyCode: KeyCode.delete.virtualKeyCode, modifiers: []),
             .clear
@@ -142,6 +142,20 @@ final class HotkeyAndScopeTests: XCTestCase {
         XCTAssertEqual(
             HotkeyCaptureAction.evaluate(keyCode: KeyCode.delete.virtualKeyCode, modifiers: [.command]),
             .record(Keystroke(key: .delete, modifiers: [.command]))
+        )
+
+        // When allowsClear is false (e.g. Press Key action step), unmodified Delete records Delete
+        XCTAssertEqual(
+            HotkeyCaptureAction.evaluate(keyCode: KeyCode.delete.virtualKeyCode, modifiers: [], allowsClear: false),
+            .record(Keystroke(key: .delete, modifiers: []))
+        )
+        XCTAssertEqual(
+            HotkeyCaptureAction.evaluate(keyCode: KeyCode.escape.virtualKeyCode, modifiers: [], allowsClear: false),
+            .cancel
+        )
+        XCTAssertEqual(
+            HotkeyCaptureAction.evaluate(keyCode: KeyCode.tab.virtualKeyCode, modifiers: [], allowsClear: false),
+            .cancelAndPassThrough
         )
 
         // Standard modified shortcuts record as expected
