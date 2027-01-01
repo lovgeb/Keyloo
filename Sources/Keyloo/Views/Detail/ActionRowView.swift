@@ -809,14 +809,32 @@ public struct ActionRowView: View, Equatable {
     }
 
     private var stepOptionsDrawer: some View {
+        VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+            Divider()
+            stepWaitBeforeRow
+            stepAutoLaunchRow
+        }
+        .padding(.top, 2)
+    }
+
+    private var stepWaitBeforeRow: some View {
+        let waitBinding = Binding<Double>(
+            get: { action.waitBeforeSeconds },
+            set: { newSeconds in
+                updateAction { $0 = $0.updatingWaitBeforeSeconds(newSeconds) }
+            }
+        )
+        let stepperBinding = Binding<Double>(
+            get: { action.waitBeforeSeconds },
+            set: { newSeconds in
+                let rounded = (newSeconds * 10).rounded() / 10
+                updateAction { $0 = $0.updatingWaitBeforeSeconds(rounded) }
+            }
+        )
+
         let waitField = TextField(
             "0",
-            value: Binding(
-                get: { action.waitBeforeSeconds },
-                set: { newSeconds in
-                    updateAction { $0 = $0.updatingWaitBeforeSeconds(newSeconds) }
-                }
-            ),
+            value: waitBinding,
             format: .number.precision(.fractionLength(0...2))
         )
         .textFieldStyle(.roundedBorder)
@@ -831,74 +849,65 @@ public struct ActionRowView: View, Equatable {
 
         let waitStepper = AccessibleLabeledStepper(
             label: "Wait before step (seconds)",
-            value: Binding(
-                get: { action.waitBeforeSeconds },
-                set: { newSeconds in
-                    let rounded = (newSeconds * 10).rounded() / 10
-                    updateAction { $0 = $0.updatingWaitBeforeSeconds(rounded) }
-                }
-            ),
+            value: stepperBinding,
             in: 0...MacroLimits.maxWaitSeconds,
             step: 0.5
         ) { currentSeconds in
             String(format: "%.1f seconds", currentSeconds)
         }
 
-        return VStack(alignment: .leading, spacing: metrics.compactSpacing) {
-            Divider()
-
-            ViewThatFits(in: .horizontal) {
-                LabeledFieldRow(
-                    "Wait before:",
-                    labelFont: KeylooTypography.footnote,
-                    labelColor: .secondary,
-                    spacing: metrics.controlSpacing
-                ) {
-                    HStack(spacing: metrics.compactSpacing) {
-                        waitField
-                        waitStepper
-                        Text("seconds")
-                            .font(KeylooTypography.footnote)
-                            .foregroundColor(.secondary)
-                            .accessibilityHidden(true)
-                    }
-                }
-                LabeledFieldRow(
-                    "Wait before (seconds):",
-                    labelFont: KeylooTypography.footnote,
-                    labelColor: .secondary,
-                    axis: .vertical,
-                    spacing: metrics.compactSpacing
-                ) {
-                    HStack(spacing: metrics.compactSpacing) {
-                        waitField
-                        waitStepper
-                    }
+        return ViewThatFits(in: .horizontal) {
+            LabeledFieldRow(
+                "Wait before:",
+                labelFont: KeylooTypography.footnote,
+                labelColor: .secondary,
+                spacing: metrics.controlSpacing
+            ) {
+                HStack(spacing: metrics.compactSpacing) {
+                    waitField
+                    waitStepper
+                    Text("seconds")
+                        .font(KeylooTypography.footnote)
+                        .foregroundColor(.secondary)
+                        .accessibilityHidden(true)
                 }
             }
-
-            VStack(alignment: .leading, spacing: 2) {
-                Toggle(
-                    "Auto-launch app",
-                    isOn: Binding(
-                        get: { action.shouldAutoLaunchApp },
-                        set: { enabled in
-                            updateAction { $0 = $0.updatingAutoLaunchApp(enabled) }
-                        }
-                    )
-                )
-                .font(KeylooTypography.footnote)
-                .disabled(action.appScope == nil)
-
-                if action.appScope == nil {
-                    Text("Available when this step targets a specific app.")
-                        .font(KeylooTypography.caption)
-                        .foregroundColor(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+            LabeledFieldRow(
+                "Wait before (seconds):",
+                labelFont: KeylooTypography.footnote,
+                labelColor: .secondary,
+                axis: .vertical,
+                spacing: metrics.compactSpacing
+            ) {
+                HStack(spacing: metrics.compactSpacing) {
+                    waitField
+                    waitStepper
                 }
             }
         }
-        .padding(.top, 2)
+    }
+
+    private var stepAutoLaunchRow: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Toggle(
+                "Auto-launch app",
+                isOn: Binding<Bool>(
+                    get: { action.shouldAutoLaunchApp },
+                    set: { enabled in
+                        updateAction { $0 = $0.updatingAutoLaunchApp(enabled) }
+                    }
+                )
+            )
+            .font(KeylooTypography.footnote)
+            .disabled(action.appScope == nil)
+
+            if action.appScope == nil {
+                Text("Available when this step targets a specific app.")
+                    .font(KeylooTypography.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     private func systemClickEditor(
@@ -911,9 +920,97 @@ public struct ActionRowView: View, Equatable {
         screenPoint: CodablePoint?,
         originalWindowSize: CodableSize?
     ) -> some View {
+        VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+            clickSummaryRow
+            clickPrimaryControlsRow(
+                button: button,
+                clickCount: clickCount,
+                modifiers: modifiers,
+                strategy: strategy,
+                elementTarget: elementTarget,
+                windowRelative: windowRelative,
+                screenPoint: screenPoint,
+                originalWindowSize: originalWindowSize
+            )
+
+            if strategy == .windowRelative {
+                windowRelativeCoordinatesRow(
+                    wp: windowRelative ?? ClickCoordinateDefaults.windowRelative,
+                    button: button,
+                    clickCount: clickCount,
+                    modifiers: modifiers,
+                    strategy: strategy,
+                    elementTarget: elementTarget,
+                    screenPoint: screenPoint,
+                    originalWindowSize: originalWindowSize
+                )
+            } else if strategy == .screenRelative {
+                screenRelativeCoordinatesRow(
+                    sp: screenPoint ?? ClickCoordinateDefaults.screenPoint,
+                    button: button,
+                    clickCount: clickCount,
+                    modifiers: modifiers,
+                    strategy: strategy,
+                    elementTarget: elementTarget,
+                    windowRelative: windowRelative,
+                    originalWindowSize: originalWindowSize
+                )
+            }
+
+            clickModifiersRow(
+                modifiers: modifiers,
+                button: button,
+                clickCount: clickCount,
+                strategy: strategy,
+                elementTarget: elementTarget,
+                windowRelative: windowRelative,
+                screenPoint: screenPoint,
+                originalWindowSize: originalWindowSize
+            )
+        }
+    }
+
+    private var clickSummaryRow: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: metrics.controlSpacing) {
+                Text(action.summary)
+                    .font(KeylooTypography.calloutMedium)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button("Re-pick") {
+                    onRepickClickElement()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .frame(minHeight: 24)
+            }
+            VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+                Text(action.summary)
+                    .font(KeylooTypography.calloutMedium)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Re-pick") {
+                    onRepickClickElement()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .frame(minHeight: 24)
+            }
+        }
+    }
+
+    private func clickPrimaryControlsRow(
+        button: MouseButtonType,
+        clickCount: Int,
+        modifiers: ModifierFlags,
+        strategy: ClickTargetStrategy,
+        elementTarget: AXElementTarget?,
+        windowRelative: RelativePoint?,
+        screenPoint: CodablePoint?,
+        originalWindowSize: CodableSize?
+    ) -> some View {
         let strategyPicker = Picker(
             "Strategy",
-            selection: Binding(
+            selection: Binding<ClickTargetStrategy>(
                 get: { strategy },
                 set: { newStrategy in
                     updateKind(action.kind.updatingClickStrategy(newStrategy))
@@ -931,7 +1028,7 @@ public struct ActionRowView: View, Equatable {
 
         let buttonPicker = Picker(
             "Mouse button",
-            selection: Binding(
+            selection: Binding<MouseButtonType>(
                 get: { button },
                 set: { newButton in
                     updateKind(
@@ -960,7 +1057,7 @@ public struct ActionRowView: View, Equatable {
 
         let clicksPicker = Picker(
             "Clicks",
-            selection: Binding(
+            selection: Binding<Int>(
                 get: { clickCount },
                 set: { newCount in
                     updateKind(
@@ -987,182 +1084,161 @@ public struct ActionRowView: View, Equatable {
         .frame(minWidth: metrics.compactPickerWidth, maxWidth: metrics.compactPickerWidth * 1.4)
         .accessibilityLabel("Click count")
 
-        return VStack(alignment: .leading, spacing: metrics.compactSpacing) {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: metrics.controlSpacing) {
-                    Text(action.summary)
-                        .font(KeylooTypography.calloutMedium)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer()
-                    Button("Re-pick") {
-                        onRepickClickElement()
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .frame(minHeight: 24)
-                }
-                VStack(alignment: .leading, spacing: metrics.compactSpacing) {
-                    Text(action.summary)
-                        .font(KeylooTypography.calloutMedium)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button("Re-pick") {
-                        onRepickClickElement()
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .frame(minHeight: 24)
-                }
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: metrics.controlSpacing) {
+                strategyPicker
+                buttonPicker
+                clicksPicker
             }
-
-            ViewThatFits(in: .horizontal) {
+            VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+                strategyPicker
                 HStack(spacing: metrics.controlSpacing) {
-                    strategyPicker
                     buttonPicker
                     clicksPicker
                 }
-                VStack(alignment: .leading, spacing: metrics.compactSpacing) {
-                    strategyPicker
-                    HStack(spacing: metrics.controlSpacing) {
-                        buttonPicker
-                        clicksPicker
-                    }
-                }
             }
+        }
+    }
 
-            if strategy == .windowRelative {
-                let wp = windowRelative ?? ClickCoordinateDefaults.windowRelative
-                let xField = clickCoordinateField(
-                    label: "X",
-                    accessibilityLabel: "Window X coordinate",
-                    value: Binding(
-                        get: { wp.x },
-                        set: { newX in
-                            guard newX.isFinite else { return }
-                            let updated = RelativePoint(x: newX, y: wp.y, baseCorner: wp.baseCorner)
-                            updateKind(
-                                .systemClick(
-                                    button: button,
-                                    clickCount: clickCount,
-                                    modifiers: modifiers,
-                                    strategy: strategy,
-                                    elementTarget: elementTarget,
-                                    windowRelative: updated,
-                                    screenPoint: screenPoint,
-                                    originalWindowSize: originalWindowSize
-                                )
-                            )
-                        }
+    private func windowRelativeCoordinatesRow(
+        wp: RelativePoint,
+        button: MouseButtonType,
+        clickCount: Int,
+        modifiers: ModifierFlags,
+        strategy: ClickTargetStrategy,
+        elementTarget: AXElementTarget?,
+        screenPoint: CodablePoint?,
+        originalWindowSize: CodableSize?
+    ) -> some View {
+        let xField = clickCoordinateField(
+            label: "X",
+            accessibilityLabel: "Window X coordinate",
+            value: Binding<Double>(
+                get: { wp.x },
+                set: { newX in
+                    guard newX.isFinite else { return }
+                    let updated = RelativePoint(x: newX, y: wp.y, baseCorner: wp.baseCorner)
+                    updateKind(
+                        .systemClick(
+                            button: button,
+                            clickCount: clickCount,
+                            modifiers: modifiers,
+                            strategy: strategy,
+                            elementTarget: elementTarget,
+                            windowRelative: updated,
+                            screenPoint: screenPoint,
+                            originalWindowSize: originalWindowSize
+                        )
                     )
-                )
-                let yField = clickCoordinateField(
-                    label: "Y",
-                    accessibilityLabel: "Window Y coordinate",
-                    value: Binding(
-                        get: { wp.y },
-                        set: { newY in
-                            guard newY.isFinite else { return }
-                            let updated = RelativePoint(x: wp.x, y: newY, baseCorner: wp.baseCorner)
-                            updateKind(
-                                .systemClick(
-                                    button: button,
-                                    clickCount: clickCount,
-                                    modifiers: modifiers,
-                                    strategy: strategy,
-                                    elementTarget: elementTarget,
-                                    windowRelative: updated,
-                                    screenPoint: screenPoint,
-                                    originalWindowSize: originalWindowSize
-                                )
-                            )
-                        }
-                    )
-                )
-                let corner = cornerPicker(
-                    wp: wp,
-                    button: button,
-                    clickCount: clickCount,
-                    modifiers: modifiers,
-                    strategy: strategy,
-                    elementTarget: elementTarget,
-                    screenPoint: screenPoint,
-                    originalWindowSize: originalWindowSize
-                )
-
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: metrics.controlSpacing) {
-                        corner
-                        xField
-                        yField
-                    }
-                    VStack(alignment: .leading, spacing: metrics.compactSpacing) {
-                        corner
-                        HStack(spacing: metrics.controlSpacing) {
-                            xField
-                            yField
-                        }
-                    }
                 }
-            } else if strategy == .screenRelative {
-                let sp = screenPoint ?? ClickCoordinateDefaults.screenPoint
+            )
+        )
+        let yField = clickCoordinateField(
+            label: "Y",
+            accessibilityLabel: "Window Y coordinate",
+            value: Binding<Double>(
+                get: { wp.y },
+                set: { newY in
+                    guard newY.isFinite else { return }
+                    let updated = RelativePoint(x: wp.x, y: newY, baseCorner: wp.baseCorner)
+                    updateKind(
+                        .systemClick(
+                            button: button,
+                            clickCount: clickCount,
+                            modifiers: modifiers,
+                            strategy: strategy,
+                            elementTarget: elementTarget,
+                            windowRelative: updated,
+                            screenPoint: screenPoint,
+                            originalWindowSize: originalWindowSize
+                        )
+                    )
+                }
+            )
+        )
+        let corner = cornerPicker(
+            wp: wp,
+            button: button,
+            clickCount: clickCount,
+            modifiers: modifiers,
+            strategy: strategy,
+            elementTarget: elementTarget,
+            screenPoint: screenPoint,
+            originalWindowSize: originalWindowSize
+        )
+
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: metrics.controlSpacing) {
+                corner
+                xField
+                yField
+            }
+            VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+                corner
                 HStack(spacing: metrics.controlSpacing) {
-                    clickCoordinateField(
-                        label: "X",
-                        accessibilityLabel: "Screen X coordinate",
-                        value: Binding(
-                            get: { sp.x },
-                            set: { newX in
-                                guard newX.isFinite else { return }
-                                let updated = CodablePoint(x: newX, y: sp.y)
-                                updateKind(
-                                    .systemClick(
-                                        button: button,
-                                        clickCount: clickCount,
-                                        modifiers: modifiers,
-                                        strategy: strategy,
-                                        elementTarget: elementTarget,
-                                        windowRelative: windowRelative,
-                                        screenPoint: updated,
-                                        originalWindowSize: originalWindowSize
-                                    )
-                                )
-                            }
-                        )
-                    )
-                    clickCoordinateField(
-                        label: "Y",
-                        accessibilityLabel: "Screen Y coordinate",
-                        value: Binding(
-                            get: { sp.y },
-                            set: { newY in
-                                guard newY.isFinite else { return }
-                                let updated = CodablePoint(x: sp.x, y: newY)
-                                updateKind(
-                                    .systemClick(
-                                        button: button,
-                                        clickCount: clickCount,
-                                        modifiers: modifiers,
-                                        strategy: strategy,
-                                        elementTarget: elementTarget,
-                                        windowRelative: windowRelative,
-                                        screenPoint: updated,
-                                        originalWindowSize: originalWindowSize
-                                    )
-                                )
-                            }
-                        )
-                    )
+                    xField
+                    yField
                 }
             }
+        }
+    }
 
-            clickModifiersRow(
-                modifiers: modifiers,
-                button: button,
-                clickCount: clickCount,
-                strategy: strategy,
-                elementTarget: elementTarget,
-                windowRelative: windowRelative,
-                screenPoint: screenPoint,
-                originalWindowSize: originalWindowSize
+    private func screenRelativeCoordinatesRow(
+        sp: CodablePoint,
+        button: MouseButtonType,
+        clickCount: Int,
+        modifiers: ModifierFlags,
+        strategy: ClickTargetStrategy,
+        elementTarget: AXElementTarget?,
+        windowRelative: RelativePoint?,
+        originalWindowSize: CodableSize?
+    ) -> some View {
+        HStack(spacing: metrics.controlSpacing) {
+            clickCoordinateField(
+                label: "X",
+                accessibilityLabel: "Screen X coordinate",
+                value: Binding<Double>(
+                    get: { sp.x },
+                    set: { newX in
+                        guard newX.isFinite else { return }
+                        let updated = CodablePoint(x: newX, y: sp.y)
+                        updateKind(
+                            .systemClick(
+                                button: button,
+                                clickCount: clickCount,
+                                modifiers: modifiers,
+                                strategy: strategy,
+                                elementTarget: elementTarget,
+                                windowRelative: windowRelative,
+                                screenPoint: updated,
+                                originalWindowSize: originalWindowSize
+                            )
+                        )
+                    }
+                )
+            )
+            clickCoordinateField(
+                label: "Y",
+                accessibilityLabel: "Screen Y coordinate",
+                value: Binding<Double>(
+                    get: { sp.y },
+                    set: { newY in
+                        guard newY.isFinite else { return }
+                        let updated = CodablePoint(x: sp.x, y: newY)
+                        updateKind(
+                            .systemClick(
+                                button: button,
+                                clickCount: clickCount,
+                                modifiers: modifiers,
+                                strategy: strategy,
+                                elementTarget: elementTarget,
+                                windowRelative: windowRelative,
+                                screenPoint: updated,
+                                originalWindowSize: originalWindowSize
+                            )
+                        )
+                    }
+                )
             )
         }
     }
@@ -1192,13 +1268,6 @@ public struct ActionRowView: View, Equatable {
             )
             .accessibilityLabel(accessibilityLabel)
         }
-    }
-
-    private struct ClickModifierOption: Identifiable {
-        let flag: ModifierFlags
-        let symbol: String
-        let name: String
-        var id: String { symbol }
     }
 
     private func clickModifiersRow(
@@ -1379,6 +1448,13 @@ public struct ActionRowView: View, Equatable {
     }
 }
 
+private struct ClickModifierOption: Identifiable, Sendable {
+    let flag: ModifierFlags
+    let symbol: String
+    let name: String
+    var id: String { symbol }
+}
+
 @MainActor
 private struct DockItemPickerView: View {
     private static let customModeTag = "__keyloo_custom_dock_item__"
@@ -1404,12 +1480,12 @@ private struct DockItemPickerView: View {
     var body: some View {
         let apps = runningAppsStore.installedApps()
         let trimmedBundleID = targetBundleID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let matchedApp =
+        let matchedApp: RunningAppInfo? =
             trimmedBundleID.isEmpty
             ? nil
             : apps.first(where: { $0.bundleID.caseInsensitiveCompare(trimmedBundleID) == .orderedSame })
         let isCustomMode = trimmedBundleID.isEmpty
-        let selectionTag =
+        let selectionTag: String =
             isCustomMode
             ? Self.customModeTag
             : (matchedApp?.bundleID ?? trimmedBundleID)
@@ -1423,7 +1499,7 @@ private struct DockItemPickerView: View {
             ) {
                 Picker(
                     "Dock item",
-                    selection: Binding(
+                    selection: Binding<String>(
                         get: { selectionTag },
                         set: { newTag in
                             if newTag == Self.customModeTag {
@@ -1461,7 +1537,7 @@ private struct DockItemPickerView: View {
                 ) {
                     TextField(
                         "Dock item name (e.g. Downloads)",
-                        text: Binding(
+                        text: Binding<String>(
                             get: { itemName },
                             set: { onChange($0, nil) }
                         )
