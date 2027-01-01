@@ -36,6 +36,7 @@ public struct ActionRowView: View, Equatable {
     public let isHighlighted: Bool
 
     private let onUpdate: @MainActor (MacroAction) -> Void
+    private let onCoalescedUpdate: (@MainActor (MacroAction, String?) -> Void)?
     private let onDelete: @MainActor () -> Void
     private let onDuplicate: @MainActor () -> Void
     private let onToggleEnabled: @MainActor () -> Void
@@ -72,6 +73,7 @@ public struct ActionRowView: View, Equatable {
         failureInfo: ActionStepFailureInfo? = nil,
         isHighlighted: Bool = false,
         onUpdate: @escaping @MainActor (MacroAction) -> Void,
+        onCoalescedUpdate: (@MainActor (MacroAction, String?) -> Void)? = nil,
         onDelete: @escaping @MainActor () -> Void,
         onDuplicate: @escaping @MainActor () -> Void = {},
         onToggleEnabled: @escaping @MainActor () -> Void = {},
@@ -99,6 +101,7 @@ public struct ActionRowView: View, Equatable {
         self.failureInfo = failureInfo
         self.isHighlighted = isHighlighted
         self.onUpdate = onUpdate
+        self.onCoalescedUpdate = onCoalescedUpdate
         self.onDelete = onDelete
         self.onDuplicate = onDuplicate
         self.onToggleEnabled = onToggleEnabled
@@ -129,14 +132,19 @@ public struct ActionRowView: View, Equatable {
             && lhs.isHighlighted == rhs.isHighlighted
     }
 
-    private func updateAction(_ mutate: (inout MacroAction) -> Void) {
+    private func updateAction(coalescingField: String? = nil, _ mutate: (inout MacroAction) -> Void) {
         var copy = action
         mutate(&copy)
-        onUpdate(copy)
+        let coalescingKey = coalescingField.map { "action:\(action.id.uuidString):\($0)" }
+        if let onCoalescedUpdate {
+            onCoalescedUpdate(copy, coalescingKey)
+        } else {
+            onUpdate(copy)
+        }
     }
 
-    private func updateKind(_ newKind: MacroActionKind) {
-        updateAction { $0.kind = newKind }
+    private func updateKind(_ newKind: MacroActionKind, coalescingField: String? = nil) {
+        updateAction(coalescingField: coalescingField) { $0.kind = newKind }
     }
 
     public var body: some View {
@@ -477,7 +485,7 @@ public struct ActionRowView: View, Equatable {
                 "Text to type…",
                 text: Binding(
                     get: { text },
-                    set: { updateKind(.typedText(text: $0)) }
+                    set: { updateKind(.typedText(text: $0), coalescingField: "typedText") }
                 ),
                 axis: .vertical
             )
@@ -511,7 +519,7 @@ public struct ActionRowView: View, Equatable {
                         label: "Text to paste",
                         text: Binding(
                             get: { text },
-                            set: { updateKind(.pasteText(text: $0, strategy: strategy)) }
+                            set: { updateKind(.pasteText(text: $0, strategy: strategy), coalescingField: "pasteText") }
                         ),
                         font: KeylooTypography.callout,
                         minHeight: metrics.textEditorMinHeight,
@@ -558,7 +566,10 @@ public struct ActionRowView: View, Equatable {
                     text: Binding(
                         get: { MacroActionKind.formatMenuPath(path) },
                         set: { raw in
-                            updateKind(.menuItemClick(menuPath: MacroActionKind.parseMenuPath(raw)))
+                            updateKind(
+                                .menuItemClick(menuPath: MacroActionKind.parseMenuPath(raw)),
+                                coalescingField: "menuItemPath"
+                            )
                         }
                     )
                 )
@@ -578,7 +589,12 @@ public struct ActionRowView: View, Equatable {
                         "Menu bar title",
                         text: Binding(
                             get: { itemTitle },
-                            set: { updateKind(.menuBarItemSelect(itemTitle: $0, menuPath: path)) }
+                            set: {
+                                updateKind(
+                                    .menuBarItemSelect(itemTitle: $0, menuPath: path),
+                                    coalescingField: "menuBarItemTitle"
+                                )
+                            }
                         )
                     )
                     .textFieldStyle(.roundedBorder)
@@ -600,7 +616,8 @@ public struct ActionRowView: View, Equatable {
                                     .menuBarItemSelect(
                                         itemTitle: itemTitle,
                                         menuPath: MacroActionKind.parseMenuPath(raw)
-                                    )
+                                    ),
+                                    coalescingField: "menuBarMenuPath"
                                 )
                             }
                         )
@@ -614,11 +631,14 @@ public struct ActionRowView: View, Equatable {
             DockItemPickerView(
                 itemName: itemName,
                 targetBundleID: targetBundleID
-            ) { newName, newBundleID in
+            ) { newName, newBundleID, isTextEdit in
                 if let bundleID = newBundleID {
                     updateKind(.dockItemSelectingApp(name: newName, bundleID: bundleID))
                 } else {
-                    updateKind(.dockItemCustom(name: newName))
+                    updateKind(
+                        .dockItemCustom(name: newName),
+                        coalescingField: isTextEdit ? "dockItemName" : nil
+                    )
                 }
             }
 
@@ -653,7 +673,7 @@ public struct ActionRowView: View, Equatable {
                 "1.0",
                 value: Binding(
                     get: { seconds },
-                    set: { updateKind(.manualWait(seconds: max(0.05, $0))) }
+                    set: { updateKind(.manualWait(seconds: max(0.05, $0)), coalescingField: "manualWaitSeconds") }
                 ),
                 format: .number.precision(.fractionLength(0...2))
             )
@@ -715,7 +735,12 @@ public struct ActionRowView: View, Equatable {
                     "Message shown in floating prompt…",
                     text: Binding(
                         get: { prompt },
-                        set: { updateKind(.cyborgWait(prompt: $0, continueOnEnter: continueOnEnter)) }
+                        set: {
+                            updateKind(
+                                .cyborgWait(prompt: $0, continueOnEnter: continueOnEnter),
+                                coalescingField: "cyborgWaitPrompt"
+                            )
+                        }
                     )
                 )
                 .textFieldStyle(.roundedBorder)
@@ -739,7 +764,7 @@ public struct ActionRowView: View, Equatable {
                         set: {
                             cancelCompile()
                             compileResult = nil
-                            updateKind(.executeAppleScript(script: $0))
+                            updateKind(.executeAppleScript(script: $0), coalescingField: "appleScript")
                         }
                     ),
                     font: KeylooTypography.calloutMonospaced,
@@ -791,7 +816,12 @@ public struct ActionRowView: View, Equatable {
                         "Shortcut name",
                         text: Binding(
                             get: { shortcutName },
-                            set: { updateKind(.executeAppleShortcut(shortcutName: $0)) }
+                            set: {
+                                updateKind(
+                                    .executeAppleShortcut(shortcutName: $0),
+                                    coalescingField: "appleShortcutName"
+                                )
+                            }
                         )
                     )
                     .textFieldStyle(.roundedBorder)
@@ -847,7 +877,12 @@ public struct ActionRowView: View, Equatable {
                     "https://example.com",
                     text: Binding(
                         get: { urlString },
-                        set: { updateKind(.openURL(urlString: $0, browserBundleID: browserBundleID)) }
+                        set: {
+                            updateKind(
+                                .openURL(urlString: $0, browserBundleID: browserBundleID),
+                                coalescingField: "openURL"
+                            )
+                        }
                     )
                 )
                 .textFieldStyle(.roundedBorder)
@@ -902,7 +937,9 @@ public struct ActionRowView: View, Equatable {
         let waitBinding = Binding<Double>(
             get: { action.waitBeforeSeconds },
             set: { newSeconds in
-                updateAction { $0 = $0.updatingWaitBeforeSeconds(newSeconds) }
+                updateAction(coalescingField: "waitBeforeSeconds") {
+                    $0 = $0.updatingWaitBeforeSeconds(newSeconds)
+                }
             }
         )
         let stepperBinding = Binding<Double>(
@@ -1209,7 +1246,8 @@ public struct ActionRowView: View, Equatable {
                             windowRelative: updated,
                             screenPoint: screenPoint,
                             originalWindowSize: originalWindowSize
-                        )
+                        ),
+                        coalescingField: "windowX"
                     )
                 }
             )
@@ -1232,7 +1270,8 @@ public struct ActionRowView: View, Equatable {
                             windowRelative: updated,
                             screenPoint: screenPoint,
                             originalWindowSize: originalWindowSize
-                        )
+                        ),
+                        coalescingField: "windowY"
                     )
                 }
             )
@@ -1293,7 +1332,8 @@ public struct ActionRowView: View, Equatable {
                                 windowRelative: windowRelative,
                                 screenPoint: updated,
                                 originalWindowSize: originalWindowSize
-                            )
+                            ),
+                            coalescingField: "screenX"
                         )
                     }
                 )
@@ -1316,7 +1356,8 @@ public struct ActionRowView: View, Equatable {
                                 windowRelative: windowRelative,
                                 screenPoint: updated,
                                 originalWindowSize: originalWindowSize
-                            )
+                            ),
+                            coalescingField: "screenY"
                         )
                     }
                 )
@@ -1534,232 +1575,4 @@ private struct ClickModifierOption: Identifiable, Sendable {
     let symbol: String
     let name: String
     var id: String { symbol }
-}
-
-@MainActor
-private struct DockItemPickerView: View {
-    private static let customModeTag = "__keyloo_custom_dock_item__"
-
-    @ObservedObject private var runningAppsStore: RunningAppsStore
-    let itemName: String
-    let targetBundleID: String?
-    let onChange: @MainActor (String, String?) -> Void
-    private var metrics = KeylooScaledMetrics()
-
-    init(
-        itemName: String,
-        targetBundleID: String?,
-        runningAppsStore: RunningAppsStore? = nil,
-        onChange: @escaping @MainActor (String, String?) -> Void
-    ) {
-        self.itemName = itemName
-        self.targetBundleID = targetBundleID
-        self._runningAppsStore = ObservedObject(wrappedValue: runningAppsStore ?? .shared)
-        self.onChange = onChange
-    }
-
-    var body: some View {
-        let apps = runningAppsStore.installedApps()
-        let trimmedBundleID = targetBundleID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let matchedApp: RunningAppInfo? =
-            trimmedBundleID.isEmpty
-            ? nil
-            : apps.first(where: { $0.bundleID.caseInsensitiveCompare(trimmedBundleID) == .orderedSame })
-        let isCustomMode = trimmedBundleID.isEmpty
-        let selectionTag: String =
-            isCustomMode
-            ? Self.customModeTag
-            : (matchedApp?.bundleID ?? trimmedBundleID)
-
-        VStack(alignment: .leading, spacing: metrics.compactSpacing) {
-            LabeledFieldRow(
-                "Dock icon:",
-                labelFont: KeylooTypography.callout,
-                labelColor: .secondary,
-                spacing: metrics.compactSpacing
-            ) {
-                Picker(
-                    "Dock item",
-                    selection: Binding<String>(
-                        get: { selectionTag },
-                        set: { newTag in
-                            if newTag == Self.customModeTag {
-                                onChange(itemName, nil)
-                            } else if let selectedApp = apps.first(where: { $0.bundleID == newTag }) {
-                                onChange(selectedApp.name, selectedApp.bundleID)
-                            } else {
-                                let fallbackName = itemName.isEmpty ? newTag : itemName
-                                onChange(fallbackName, newTag)
-                            }
-                        }
-                    )
-                ) {
-                    if !isCustomMode && matchedApp == nil {
-                        Text(itemName.isEmpty ? trimmedBundleID : itemName).tag(trimmedBundleID)
-                    }
-                    ForEach(apps, id: \.bundleID) { app in
-                        Text(app.name).tag(app.bundleID)
-                    }
-                    Divider()
-                    Text("Custom Dock Item…").tag(Self.customModeTag)
-                }
-                .labelsHidden()
-                .font(KeylooTypography.callout)
-                .frame(maxWidth: metrics.wideControlMaxWidth)
-                .accessibilityLabel("Dock item target")
-            }
-
-            if isCustomMode {
-                LabeledFieldRow(
-                    "Item name:",
-                    labelFont: KeylooTypography.footnote,
-                    labelColor: .secondary,
-                    spacing: metrics.compactSpacing
-                ) {
-                    TextField(
-                        "Dock item name (e.g. Downloads)",
-                        text: Binding<String>(
-                            get: { itemName },
-                            set: { onChange($0, nil) }
-                        )
-                    )
-                    .textFieldStyle(.roundedBorder)
-                    .font(KeylooTypography.callout)
-                }
-            }
-        }
-    }
-}
-
-@MainActor
-private struct ActivateAppPickerView: View {
-    @ObservedObject private var runningAppsStore: RunningAppsStore
-    let app: AppReference
-    let onSelectApp: @MainActor (AppReference) -> Void
-    private var metrics = KeylooScaledMetrics()
-
-    init(
-        app: AppReference,
-        runningAppsStore: RunningAppsStore? = nil,
-        onSelectApp: @escaping @MainActor (AppReference) -> Void
-    ) {
-        self.app = app
-        self._runningAppsStore = ObservedObject(wrappedValue: runningAppsStore ?? .shared)
-        self.onSelectApp = onSelectApp
-    }
-
-    var body: some View {
-        HStack(spacing: metrics.controlSpacing) {
-            Picker(
-                "App",
-                selection: Binding(
-                    get: { app.bundleID },
-                    set: { newID in
-                        let name =
-                            runningAppsStore.installedApps().first(where: { $0.bundleID == newID })?.name ?? newID
-                        onSelectApp(AppReference(bundleID: newID, name: name))
-                    }
-                )
-            ) {
-                Text(app.name).tag(app.bundleID)
-                ForEach(runningAppsStore.installedApps().filter { $0.bundleID != app.bundleID }, id: \.bundleID) {
-                    item in
-                    Text(item.name).tag(item.bundleID)
-                }
-            }
-            .labelsHidden()
-            .font(KeylooTypography.callout)
-            .frame(maxWidth: metrics.wideControlMaxWidth)
-        }
-    }
-}
-
-@MainActor
-private struct OpenURLBrowserPickerView: View {
-    @ObservedObject private var iconCache: AppIconCache
-    let browserBundleID: String?
-    let onSelectBrowser: @MainActor (String?) -> Void
-    private var metrics = KeylooScaledMetrics()
-
-    init(
-        browserBundleID: String?,
-        iconCache: AppIconCache? = nil,
-        onSelectBrowser: @escaping @MainActor (String?) -> Void
-    ) {
-        self.browserBundleID = browserBundleID
-        self._iconCache = ObservedObject(wrappedValue: iconCache ?? .shared)
-        self.onSelectBrowser = onSelectBrowser
-    }
-
-    var body: some View {
-        let browsers = iconCache.installedWebBrowsers()
-        let trimmedBrowserID = browserBundleID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let isKnownBrowser =
-            trimmedBrowserID.isEmpty
-            || browsers.contains(where: { $0.bundleID.caseInsensitiveCompare(trimmedBrowserID) == .orderedSame })
-
-        VStack(alignment: .leading, spacing: metrics.compactSpacing) {
-            LabeledFieldRow(
-                "Browser:",
-                labelFont: KeylooTypography.footnote,
-                labelColor: .secondary,
-                spacing: metrics.controlSpacing
-            ) {
-                Picker(
-                    "Browser",
-                    selection: Binding(
-                        get: { isKnownBrowser ? trimmedBrowserID : "" },
-                        set: { newID in
-                            onSelectBrowser(newID.isEmpty ? nil : newID)
-                        }
-                    )
-                ) {
-                    Text("Default Browser").tag("")
-                    ForEach(browsers, id: \.bundleID) { browser in
-                        Text(browser.name).tag(browser.bundleID)
-                    }
-                }
-                .labelsHidden()
-                .font(KeylooTypography.callout)
-                .frame(maxWidth: metrics.browserPickerMaxWidth)
-            }
-
-            if iconCache.hasLoadedWebBrowsers && !isKnownBrowser {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: metrics.compactSpacing) {
-                        Image(systemName: "exclamationmark.shield.fill")
-                            .font(KeylooTypography.smallIcon)
-                            .foregroundColor(KeylooTheme.recordText)
-                        Text("Unverified browser: \(trimmedBrowserID)")
-                            .font(KeylooTypography.footnote)
-                            .foregroundColor(KeylooTheme.recordText)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Button("Reset to Default") {
-                            onSelectBrowser(nil)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .frame(minHeight: 24)
-                    }
-                    VStack(alignment: .leading, spacing: metrics.compactSpacing) {
-                        HStack(alignment: .top, spacing: metrics.compactSpacing) {
-                            Image(systemName: "exclamationmark.shield.fill")
-                                .font(KeylooTypography.smallIcon)
-                                .foregroundColor(KeylooTheme.recordText)
-                            Text("Unverified browser: \(trimmedBrowserID)")
-                                .font(KeylooTypography.footnote)
-                                .foregroundColor(KeylooTheme.recordText)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Button("Reset to Default") {
-                            onSelectBrowser(nil)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .frame(minHeight: 24)
-                    }
-                }
-            }
-        }
-    }
 }

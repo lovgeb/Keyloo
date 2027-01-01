@@ -83,9 +83,18 @@ public struct MacroDetailView: View {
     }
 
     private func headerView(binding: Binding<Macro>, macro: Macro, conflicts: [HotkeyConflict]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let nameBinding = Binding<String>(
+            get: { macro.name },
+            set: { newName in
+                var updated = macro
+                updated.name = newName
+                appState.updateMacro(updated, coalescingKey: "macro:\(macro.id.uuidString):name")
+            }
+        )
+
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 12) {
-                TextField("Macro Name", text: binding.name)
+                TextField("Macro Name", text: nameBinding)
                     .textFieldStyle(.plain)
                     .font(KeylooTypography.macroTitle)
 
@@ -338,6 +347,9 @@ public struct MacroDetailView: View {
                                 isHighlighted: isHighlighted,
                                 onUpdate: { updated in
                                     appState.updateAction(updated, in: macro.id)
+                                },
+                                onCoalescedUpdate: { updated, coalescingKey in
+                                    appState.updateAction(updated, in: macro.id, coalescingKey: coalescingKey)
                                 },
                                 onDelete: {
                                     appState.deleteAction(id: action.id, from: macro.id)
