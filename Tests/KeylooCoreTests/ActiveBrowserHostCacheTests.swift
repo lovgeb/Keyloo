@@ -24,11 +24,18 @@ final class ActiveBrowserHostCacheTests: XCTestCase {
     func testSupportedBrowserBundleIdentifiers() {
         let supported = [
             "com.apple.Safari",
+            "com.apple.SafariTechnologyPreview",
             "com.google.Chrome",
             "com.google.Chrome.canary",
             "company.thebrowser.Browser",
             "com.brave.Browser",
-            "com.microsoft.edgemac"
+            "com.microsoft.edgemac",
+            "org.mozilla.firefox",
+            "org.mozilla.firefoxdeveloperedition",
+            "app.zen-browser.zen",
+            "io.github.zen-browser.zen",
+            "com.vivaldi.Vivaldi",
+            "com.kagi.kagimacOS"
         ]
         for bundleID in supported {
             XCTAssertTrue(
@@ -39,7 +46,13 @@ final class ActiveBrowserHostCacheTests: XCTestCase {
 
         XCTAssertFalse(ActiveBrowserHostCache.isSupportedBrowser(bundleID: nil))
         XCTAssertFalse(ActiveBrowserHostCache.isSupportedBrowser(bundleID: "com.apple.Notes"))
-        XCTAssertFalse(ActiveBrowserHostCache.isSupportedBrowser(bundleID: "org.mozilla.firefox"))
+
+        // Dynamically discovered browsers are recognized per cache instance.
+        let cache = ActiveBrowserHostCache.makeForTesting()
+        XCTAssertFalse(cache.isSupportedBrowser(bundleID: "com.example.CustomBrowser"))
+        cache.updateDiscoveredBrowserBundleIDs(["com.example.CustomBrowser"])
+        XCTAssertTrue(cache.isSupportedBrowser(bundleID: "com.example.custombrowser"))
+        XCTAssertFalse(ActiveBrowserHostCache.isSupportedBrowser(bundleID: "com.example.CustomBrowser"))
     }
 
     func testCacheInvalidationOnSwitchToNonBrowserAndStaleFetchIgnored() {
@@ -518,5 +531,278 @@ final class ActiveBrowserHostCacheTests: XCTestCase {
         let recordedDetaches = detachCalls.withLock { $0 }
         XCTAssertEqual(recordedDetaches.count, 1)
         XCTAssertEqual(recordedDetaches, [false])
+    }
+
+    func testExtractHostURLParsingAndNormalization() {
+        XCTAssertEqual(
+            ActiveBrowserHostCache.extractHost(fromRawURLString: "https://www.github.com/lovgeb/Keyloo"),
+            "github.com"
+        )
+        XCTAssertEqual(
+            ActiveBrowserHostCache.extractHost(fromRawURLString: "http://Gist.GitHub.com/user/repo"),
+            "gist.github.com"
+        )
+        XCTAssertEqual(
+            ActiveBrowserHostCache.extractHost(fromRawURLString: "https://localhost:3000/dashboard"),
+            "localhost"
+        )
+        XCTAssertEqual(
+            ActiveBrowserHostCache.extractHost(fromRawURLString: "http://127.0.0.1:8080/api"),
+            "127.0.0.1"
+        )
+        XCTAssertEqual(
+            ActiveBrowserHostCache.extractHost(fromRawURLString: "www.linear.app/team/KEY"),
+            "linear.app"
+        )
+        XCTAssertEqual(
+            ActiveBrowserHostCache.extractHost(fromRawURLString: "docs.swift.org/swift-book/"),
+            "docs.swift.org"
+        )
+        XCTAssertEqual(
+            ActiveBrowserHostCache.extractHost(fromRawURLString: "localhost:5173/settings"),
+            "localhost"
+        )
+        if let url = URL(string: "https://www.mozilla.org/en-US/firefox/") {
+            XCTAssertEqual(ActiveBrowserHostCache.extractHost(from: url), "mozilla.org")
+        } else {
+            XCTFail("Expected valid URL")
+        }
+
+        let rejected = [
+            "",
+            "   ",
+            "about:blank",
+            "about:preferences",
+            "chrome://settings/privacy",
+            "brave://flags",
+            "file:///Users/test/index.html",
+            "moz-extension://abc123/popup.html",
+            "javascript:void(0)",
+            "data:text/html,<h1>Hello</h1>",
+            "how to center a div",
+            "swift",
+            "foo.b"
+        ]
+        for raw in rejected {
+            XCTAssertNil(
+                ActiveBrowserHostCache.extractHost(fromRawURLString: raw),
+                "Expected \(raw) to be rejected"
+            )
+        }
+    }
+
+    func testExtractHostFromAXWindowPrecedenceAndTraversal() {
+        // 1. AXDocument on window returns immediately.
+        let docVisited = LockedBox<Set<UUID>>([])
+        let docChild = BrowserMockAXNode(attributes: [kAXRoleAttribute: "AXGroup" as NSString])
+        let docWindow = BrowserMockAXNode(
+            attributes: [kAXDocumentAttribute: "https://www.apple.com/macos/" as NSString],
+            children: [docChild]
+        )
+        XCTAssertEqual(
+            ActiveBrowserHostCache.extractHostFromWindow(
+                docWindow, provider: BrowserMockAXProvider(visitedIDs: docVisited)),
+            "apple.com"
+        )
+        XCTAssertFalse(docVisited.withLock { $0.contains(docChild.id) })
+
+        // 2. AXWebArea AXURL wins over address bar text field and does not descend into web DOM children.
+        let webAreaVisited = LockedBox<Set<UUID>>([])
+        let domChild = BrowserMockAXNode(attributes: [kAXRoleAttribute: "AXStaticText" as NSString])
+        let webArea = BrowserMockAXNode(
+            attributes: [
+                kAXRoleAttribute: "AXWebArea" as NSString,
+                kAXURLAttribute: (URL(string: "https://github.com/lovgeb/Keyloo") as NSURL?) ?? ("" as NSString)
+            ],
+            children: [domChild]
+        )
+        let addressField = BrowserMockAXNode(
+            attributes: [
+                kAXRoleAttribute: "AXTextField" as NSString,
+                kAXDescriptionAttribute: "Address and search bar" as NSString,
+                kAXValueAttribute: "old.example.com" as NSString
+            ]
+        )
+        let webWindow = BrowserMockAXNode(children: [
+            BrowserMockAXNode(attributes: [kAXRoleAttribute: "AXToolbar" as NSString], children: [addressField]),
+            BrowserMockAXNode(attributes: [kAXRoleAttribute: "AXGroup" as NSString], children: [webArea])
+        ])
+        XCTAssertEqual(
+            ActiveBrowserHostCache.extractHostFromWindow(
+                webWindow,
+                provider: BrowserMockAXProvider(visitedIDs: webAreaVisited)
+            ),
+            "github.com"
+        )
+        XCTAssertFalse(webAreaVisited.withLock { $0.contains(domChild.id) })
+
+        // 3. Address bar AXTextField is preferred over generic text fields when AXWebArea has no URL.
+        let barVisited = LockedBox<Set<UUID>>([])
+        let findField = BrowserMockAXNode(
+            attributes: [
+                kAXRoleAttribute: "AXTextField" as NSString,
+                kAXDescriptionAttribute: "Find in page" as NSString,
+                kAXValueAttribute: "docs.example.com" as NSString
+            ]
+        )
+        let zenAddressBar = BrowserMockAXNode(
+            attributes: [
+                kAXRoleAttribute: "AXComboBox" as NSString,
+                kAXIdentifierAttribute: "urlbar-input" as NSString,
+                kAXValueAttribute: "www.zen-browser.app/download" as NSString
+            ]
+        )
+        let barWindow = BrowserMockAXNode(children: [findField, zenAddressBar])
+        XCTAssertEqual(
+            ActiveBrowserHostCache.extractHostFromWindow(
+                barWindow, provider: BrowserMockAXProvider(visitedIDs: barVisited)),
+            "zen-browser.app"
+        )
+    }
+
+    func testAccessibilityFirstAndAppleScriptFallbackPrecedence() {
+        let axCalls = LockedBox<[String]>([])
+        let appleScriptCalls = LockedBox<[String]>([])
+        let axResults = LockedBox<[String: String]>([
+            "com.apple.safari": "github.com",
+            "org.mozilla.firefox": "mozilla.org",
+            "app.zen-browser.zen": "zen-browser.app"
+        ])
+        let appleScriptResults: [String: String] = [
+            "com.apple.safari": "fallback-safari.example.com",
+            "com.google.chrome": "chrome-fallback.example.com",
+            "com.vivaldi.vivaldi": "vivaldi-fallback.example.com",
+            "com.kagi.kagimacos": "orion-fallback.example.com"
+        ]
+
+        let cache = ActiveBrowserHostCache.makeForTesting(
+            trustProvider: { true },
+            axHostFetcher: { bundleID, _ in
+                axCalls.withLock { $0.append(bundleID) }
+                return axResults.withLock { $0[bundleID] }
+            },
+            appleScriptHostFetcher: { bundleID in
+                appleScriptCalls.withLock { $0.append(bundleID) }
+                return appleScriptResults[bundleID]
+            }
+        )
+
+        // 1. AX succeeds for Safari -> AppleScript must NOT be invoked.
+        let safariExp = expectation(description: "Safari AX host")
+        cache.updateActiveApplication(bundleID: "com.apple.Safari", pid: 101, refreshIfBrowser: false)
+        cache.requestRefresh(for: "com.apple.Safari") { host in
+            XCTAssertEqual(host, "github.com")
+            safariExp.fulfill()
+        }
+        wait(for: [safariExp], timeout: 2.0)
+        XCTAssertEqual(appleScriptCalls.withLock { $0 }, [])
+
+        // 2. AX succeeds for Firefox and Zen -> cached in memory, AppleScript never called.
+        let firefoxExp = expectation(description: "Firefox AX host")
+        cache.updateActiveApplication(bundleID: "org.mozilla.firefox", pid: 102, refreshIfBrowser: false)
+        cache.requestRefresh(for: "org.mozilla.firefox") { host in
+            XCTAssertEqual(host, "mozilla.org")
+            firefoxExp.fulfill()
+        }
+        wait(for: [firefoxExp], timeout: 2.0)
+        XCTAssertEqual(cache.cachedHost(for: "org.mozilla.firefox"), "mozilla.org")
+        XCTAssertEqual(appleScriptCalls.withLock { $0 }, [])
+
+        // 3. AX returns nil for Gecko browser (Firefox) -> AppleScript must NEVER be invoked.
+        axResults.withLock { $0["org.mozilla.firefox"] = nil }
+        let firefoxNilExp = expectation(description: "Firefox AX nil without AppleScript")
+        cache.requestRefresh(for: "org.mozilla.firefox") { host in
+            XCTAssertNil(host)
+            firefoxNilExp.fulfill()
+        }
+        wait(for: [firefoxNilExp], timeout: 2.0)
+        XCTAssertEqual(appleScriptCalls.withLock { $0 }, [])
+        XCTAssertFalse(ActiveBrowserHostCache.isScriptableBrowser(bundleID: "org.mozilla.firefox"))
+        XCTAssertFalse(ActiveBrowserHostCache.isScriptableBrowser(bundleID: "app.zen-browser.zen"))
+
+        // 4. AX returns nil for scriptable browsers (Chrome, Vivaldi, Orion) -> AppleScript fallback runs.
+        for (bundleID, expectedHost) in [
+            ("com.google.Chrome", "chrome-fallback.example.com"),
+            ("com.vivaldi.Vivaldi", "vivaldi-fallback.example.com"),
+            ("com.kagi.kagimacOS", "orion-fallback.example.com")
+        ] {
+            let exp = expectation(description: "AppleScript fallback for \(bundleID)")
+            cache.updateActiveApplication(bundleID: bundleID, pid: 200, refreshIfBrowser: false)
+            cache.requestRefresh(for: bundleID) { host in
+                XCTAssertEqual(host, expectedHost)
+                exp.fulfill()
+            }
+            wait(for: [exp], timeout: 2.0)
+            XCTAssertEqual(cache.cachedHost(for: bundleID), expectedHost)
+        }
+        XCTAssertEqual(
+            appleScriptCalls.withLock { $0 },
+            ["com.google.chrome", "com.vivaldi.vivaldi", "com.kagi.kagimacos"]
+        )
+    }
+
+    func testMostRecentBrowserHostPreservedWhenSwitchingToNonBrowserApp() {
+        let cache = ActiveBrowserHostCache { _ in "www.github.com" }
+
+        let exp = expectation(description: "Fetch Firefox host")
+        cache.updateActiveApplication(bundleID: "org.mozilla.firefox", refreshIfBrowser: false)
+        cache.requestRefresh(for: "org.mozilla.firefox") { _ in exp.fulfill() }
+        wait(for: [exp], timeout: 2.0)
+
+        XCTAssertEqual(cache.cachedHost(for: "org.mozilla.firefox"), "www.github.com")
+        XCTAssertEqual(cache.mostRecentBrowserHost?.host, "github.com")
+        XCTAssertEqual(cache.mostRecentBrowserHost?.bundleID, "org.mozilla.firefox")
+        XCTAssertEqual(cache.mostRecentHost, "github.com")
+
+        // Switch to Keyloo (non-browser): active cachedHost clears, but mostRecentBrowserHost persists.
+        cache.updateActiveApplication(bundleID: "com.keyloo.app")
+        XCTAssertNil(cache.cachedBrowserBundleID)
+        XCTAssertNil(cache.cachedHost(for: "org.mozilla.firefox"))
+        XCTAssertEqual(cache.mostRecentBrowserHost?.host, "github.com")
+        XCTAssertEqual(cache.mostRecentBrowserHost?.bundleID, "org.mozilla.firefox")
+    }
+}
+
+private final class BrowserMockAXNode {
+    let id = UUID()
+    var attributes: [String: AnyObject]
+    var children: [BrowserMockAXNode]
+
+    init(attributes: [String: AnyObject] = [:], children: [BrowserMockAXNode] = []) {
+        self.attributes = attributes
+        self.children = children
+    }
+}
+
+private struct BrowserMockAXProvider: AXAttributeProvider {
+    typealias Element = BrowserMockAXNode
+    let visitedIDs: LockedBox<Set<UUID>>
+
+    func isSameElement(_ lhs: BrowserMockAXNode, _ rhs: BrowserMockAXNode) -> Bool {
+        lhs.id == rhs.id
+    }
+
+    func copyAttribute(_ element: BrowserMockAXNode, _ attribute: String) -> AnyObject? {
+        visitedIDs.withLock { _ = $0.insert(element.id) }
+        return element.attributes[attribute]
+    }
+
+    func copyMultipleAttributes(_ element: BrowserMockAXNode, _ attributes: [String]) -> [String: AnyObject]? {
+        visitedIDs.withLock { _ = $0.insert(element.id) }
+        var result: [String: AnyObject] = [:]
+        for attr in attributes {
+            if let val = element.attributes[attr] {
+                result[attr] = val
+            }
+        }
+        return result
+    }
+
+    func copyElement(_ element: BrowserMockAXNode, _ attribute: String) -> BrowserMockAXNode? {
+        element.attributes[attribute] as? BrowserMockAXNode
+    }
+
+    func copyElementArray(_ element: BrowserMockAXNode, _ attribute: String) -> [BrowserMockAXNode]? {
+        attribute == kAXChildrenAttribute ? element.children : nil
     }
 }

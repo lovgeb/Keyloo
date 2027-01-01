@@ -5,6 +5,7 @@ import SwiftUI
 
 public final class FloatingHUDPanel: FloatingHostingPanel {
     private let appState: AppState
+    private var hasPositioned: Bool = false
 
     public init(appState: AppState) {
         self.appState = appState
@@ -65,16 +66,43 @@ public final class FloatingHUDPanel: FloatingHostingPanel {
             )
         }
         layoutHostedViewIfNeeded(resizeToFittingSize: true)
-        positionNearTopCenter()
+        let needsPosition = Self.shouldPositionNearTopCenter(
+            hasPositioned: hasPositioned,
+            frame: frame,
+            visibleFrames: NSScreen.screens.map(\.visibleFrame)
+        )
+        if needsPosition {
+            positionNearTopCenter()
+        }
         orderFrontRegardless()
     }
 
+    public nonisolated static func isFrameVisible(_ frame: NSRect, on visibleFrames: [NSRect]) -> Bool {
+        guard !frame.isEmpty else { return false }
+        return visibleFrames.contains { visibleFrame in
+            frame.intersects(visibleFrame)
+        }
+    }
+
+    public nonisolated static func shouldPositionNearTopCenter(
+        hasPositioned: Bool,
+        frame: NSRect,
+        visibleFrames: [NSRect]
+    ) -> Bool {
+        !hasPositioned || !isFrameVisible(frame, on: visibleFrames)
+    }
+
+    public func isVisibleOnAnyScreen(screens: [NSScreen] = NSScreen.screens) -> Bool {
+        Self.isFrameVisible(frame, on: screens.map(\.visibleFrame))
+    }
+
     public func positionNearTopCenter() {
-        guard let screen = NSScreen.main else { return }
+        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
         let visible = screen.visibleFrame
         let x = visible.midX - frame.width / 2
         let y = visible.maxY - frame.height - 28
         setFrameOrigin(NSPoint(x: x, y: y))
+        hasPositioned = true
     }
 }
 

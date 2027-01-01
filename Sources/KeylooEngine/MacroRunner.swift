@@ -933,7 +933,7 @@ public final class MacroRunner: ObservableObject {
         cyborgPrompt = ""
         runningMacroName = macro.name
         currentStepIndex = 0
-        totalSteps = macro.actions.count
+        totalSteps = macro.actions.filter(\.isEnabled).count
         currentIteration = 1
         totalIterations = iterations
 
@@ -1070,10 +1070,13 @@ public final class MacroRunner: ObservableObject {
         activeRootActionID: inout UUID?,
         activeRootStepIndex: inout Int?
     ) async throws {
+        var enabledRootStepIndex = 0
         for (index, action) in macro.actions.enumerated() {
             if abortFlag || Task.isCancelled { throw MacroRunnerError.aborted }
+            guard action.isEnabled else { continue }
             if isRoot {
-                currentStepIndex = index + 1
+                enabledRootStepIndex += 1
+                currentStepIndex = enabledRootStepIndex
                 activeRootActionID = action.id
                 activeRootStepIndex = index + 1
             }
