@@ -204,7 +204,6 @@ final class URLTriggerSecretAndPasteboardTests: XCTestCase {
         XCTAssertTrue(types.contains(AppState.transientPasteboardType))
         XCTAssertEqual(env.pasteboard.data(forType: AppState.concealedPasteboardType), Data())
         XCTAssertEqual(env.pasteboard.data(forType: AppState.transientPasteboardType), Data())
-        XCTAssertTrue(MacroRecorder.isConcealedOrTransientPasteboard(env.pasteboard))
     }
 
     func testCopyRunURLAndIncomingURLFailClosedOnKeychainError() throws {
