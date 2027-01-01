@@ -1607,7 +1607,7 @@ public final class AppState {
 
             guard let self, !Task.isCancelled, let outcome else { return }
             switch outcome {
-            case .success(let (plan, context)):
+            case .success((let plan, let context)):
                 self.pendingImportContext = context
                 self.pendingImportPlan = plan
                 self.pendingImportSourceName = sourceName

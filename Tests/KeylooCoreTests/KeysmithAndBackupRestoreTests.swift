@@ -330,7 +330,10 @@ final class KeysmithAndBackupRestoreTests: XCTestCase {
         XCTAssertEqual(replacedResult.count, 1)
         XCTAssertEqual(replacedResult[0].id, incomingSameName.id)
         XCTAssertEqual(replacedResult[0].actions[0].kind, .typedText(text: "v2"))
-        XCTAssertEqual(replacedResult[0].keyboardShortcut, Keystroke(key: .s, modifiers: [.control, .option, .command]))
+        XCTAssertEqual(
+            replacedResult[0].keyboardShortcut,
+            Keystroke(key: .s, modifiers: [.control, .option, .command])
+        )
 
         // 3. Keep Both -> assigns fresh UUID and strips duplicate hotkey against surviving existing macro
         let keepBothPlan = MacroImporter.prepareImport(
