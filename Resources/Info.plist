@@ -18,6 +18,18 @@
 			<key>LSTypeIsPackage</key>
 			<false/>
 		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Keysmith Macro Library</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>app.keysmith.keysmith-shortcuts</string>
+			</array>
+			<key>LSTypeIsPackage</key>
+			<false/>
+		</dict>
 	</array>
 	<key>CFBundleExecutable</key>
 	<string>Keyloo</string>
@@ -85,6 +97,27 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>keyloo</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.json</string>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Keysmith Macro Library</string>
+			<key>UTTypeIdentifier</key>
+			<string>app.keysmith.keysmith-shortcuts</string>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>keysmith</string>
 				</array>
 			</dict>
 		</dict>

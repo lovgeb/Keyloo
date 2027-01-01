@@ -47,6 +47,22 @@ public struct MacroStoreLoadResult: Equatable, Sendable {
     }
 }
 
+public struct LoadedMacroBundle: Equatable, Sendable {
+    public var bundle: MacroExportBundle
+    public var sourceFormat: MacroImportSourceFormat
+    public var unsupportedActionWarnings: [MacroImportUnsupportedActionWarning]
+
+    public init(
+        bundle: MacroExportBundle,
+        sourceFormat: MacroImportSourceFormat,
+        unsupportedActionWarnings: [MacroImportUnsupportedActionWarning] = []
+    ) {
+        self.bundle = bundle
+        self.sourceFormat = sourceFormat
+        self.unsupportedActionWarnings = unsupportedActionWarnings
+    }
+}
+
 public struct MacroStorePersistence: Sendable {
     private static let storeDirectoryPermissionsMode = 0o700
     private static let storeFilePermissionsMode = 0o600
@@ -170,6 +186,50 @@ public struct MacroStorePersistence: Sendable {
             )
         }
         return bundle
+    }
+
+    /// Loads either a native `.keyloo` bundle or a `.keysmith` macro library, enforcing regular-file,
+    /// bundle size (`MacroLimits.maxBundleFileSizeBytes`), and macro count (`MacroLimits.maxMacrosPerBundle`) limits.
+    public func loadImportBundle(from url: URL) throws -> LoadedMacroBundle {
+        let data = try Self.readBoundedBundleData(from: url)
+        let ext = url.pathExtension.lowercased()
+
+        if ext == "keysmith" {
+            let result = try KeysmithImportAdapter.decode(data: data)
+            return LoadedMacroBundle(
+                bundle: result.bundle,
+                sourceFormat: .keysmith,
+                unsupportedActionWarnings: result.unsupportedActionWarnings
+            )
+        }
+
+        let decoder = Self.makeDecoder()
+        do {
+            let bundle = try decoder.decode(MacroExportBundle.self, from: data)
+            if bundle.macros.count > MacroLimits.maxMacrosPerBundle {
+                throw MacroStoreError.tooManyMacrosInBundle(
+                    count: bundle.macros.count,
+                    maxCount: MacroLimits.maxMacrosPerBundle
+                )
+            }
+            return LoadedMacroBundle(
+                bundle: bundle,
+                sourceFormat: .keyloo,
+                unsupportedActionWarnings: []
+            )
+        } catch let keylooError {
+            if let storeError = keylooError as? MacroStoreError {
+                throw storeError
+            }
+            if ext == "json", let keysmithResult = try? KeysmithImportAdapter.decode(data: data) {
+                return LoadedMacroBundle(
+                    bundle: keysmithResult.bundle,
+                    sourceFormat: .keysmith,
+                    unsupportedActionWarnings: keysmithResult.unsupportedActionWarnings
+                )
+            }
+            throw keylooError
+        }
     }
 
     /// Scrubs hidden clipboard text from `.currentClipboard` paste actions and `AXElementTarget.valuePreview`

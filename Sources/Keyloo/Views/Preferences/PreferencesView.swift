@@ -447,7 +447,7 @@ private struct BackupTabView: View {
                         Button {
                             appState.promptImportBundle()
                         } label: {
-                            Label("Import .keyloo Bundle…", systemImage: "square.and.arrow.down")
+                            Label("Import .keyloo / .keysmith…", systemImage: "square.and.arrow.down")
                         }
                         .buttonStyle(.bordered)
                     }
@@ -463,7 +463,7 @@ private struct BackupTabView: View {
                         Button {
                             appState.promptImportBundle()
                         } label: {
-                            Label("Import .keyloo Bundle…", systemImage: "square.and.arrow.down")
+                            Label("Import .keyloo / .keysmith…", systemImage: "square.and.arrow.down")
                         }
                         .buttonStyle(.bordered)
                     }

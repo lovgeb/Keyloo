@@ -249,7 +249,15 @@ public final class AppState {
         let urlTriggerSecret: String?
     }
 
+    private struct PendingImportContext: Sendable {
+        let loadedBundle: LoadedMacroBundle
+        let installedBundleIDs: Set<String>
+        let allowedBrowserBundleIDs: Set<String>
+        let sourceName: String
+    }
+
     private var recordingTargetMacroID: UUID?
+    private var pendingImportContext: PendingImportContext?
     private var cancellables = Set<AnyCancellable>()
     private var toastTask: Task<Void, Never>?
     private var errorHUDDismissTask: Task<Void, Never>?
@@ -1458,9 +1466,12 @@ public final class AppState {
     }
 
     public func handleIncomingURL(_ url: URL) {
-        if url.isFileURL && url.pathExtension.lowercased() == "keyloo" {
-            importBundle(from: url)
-            return
+        if url.isFileURL {
+            let ext = url.pathExtension.lowercased()
+            if ext == "keyloo" || ext == "keysmith" || ext == "json" {
+                importBundle(from: url)
+                return
+            }
         }
 
         guard preferences.enableURLTriggers else {
@@ -1568,9 +1579,15 @@ public final class AppState {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        if let utType = UTType(filenameExtension: "keyloo") {
-            panel.allowedContentTypes = [utType, .json]
+        var allowedTypes: [UTType] = []
+        if let keylooType = UTType(filenameExtension: "keyloo") {
+            allowedTypes.append(keylooType)
         }
+        if let keysmithType = UTType(filenameExtension: "keysmith") {
+            allowedTypes.append(keysmithType)
+        }
+        allowedTypes.append(.json)
+        panel.allowedContentTypes = allowedTypes
         guard panel.runModal() == .OK, let url = panel.url else { return }
         importBundle(from: url)
     }
@@ -1583,16 +1600,16 @@ public final class AppState {
         let sourceName = url.lastPathComponent
 
         importTask = Task { [weak self] in
-            let worker = Task.detached(priority: .userInitiated) { () -> Result<MacroImportPlan, Error>? in
+            let worker = Task.detached(priority: .userInitiated) { () -> Result<(MacroImportPlan, PendingImportContext), Error>? in
                 do {
-                    let bundle = try persistence.loadBundle(from: url)
+                    let loaded = try persistence.loadImportBundle(from: url)
                     guard !Task.isCancelled else { return nil }
 
                     let runningIDs = Set(
                         NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
                     )
                     var referencedIDs = Set<String>()
-                    for macro in bundle.macros {
+                    for macro in loaded.bundle.macros {
                         referencedIDs.formUnion(macro.referencedAppBundleIDs)
                     }
 
@@ -1609,14 +1626,25 @@ public final class AppState {
                     guard !Task.isCancelled else { return nil }
 
                     let plan = MacroImporter.prepareImport(
-                        bundle: bundle,
+                        bundle: loaded.bundle,
                         existingMacros: existingMacros,
                         installedBundleIDs: installedIDs,
                         globalActions: globalActions,
-                        allowedBrowserBundleIDs: allowedBrowsers
+                        allowedBrowserBundleIDs: allowedBrowsers,
+                        mode: .importAsCopies,
+                        sourceFormat: loaded.sourceFormat,
+                        duplicateResolutions: [:],
+                        restoreURLTriggerFlags: false,
+                        unsupportedActionWarnings: loaded.unsupportedActionWarnings
                     )
                     guard !Task.isCancelled else { return nil }
-                    return .success(plan)
+                    let context = PendingImportContext(
+                        loadedBundle: loaded,
+                        installedBundleIDs: installedIDs,
+                        allowedBrowserBundleIDs: allowedBrowsers,
+                        sourceName: sourceName
+                    )
+                    return .success((plan, context))
                 } catch {
                     guard !Task.isCancelled else { return nil }
                     return .failure(error)
@@ -1631,7 +1659,8 @@ public final class AppState {
 
             guard let self, !Task.isCancelled, let outcome else { return }
             switch outcome {
-            case .success(let plan):
+            case .success(let (plan, context)):
+                self.pendingImportContext = context
                 self.pendingImportPlan = plan
                 self.pendingImportSourceName = sourceName
                 self.onShowMainWindow?()
@@ -1641,38 +1670,79 @@ public final class AppState {
         }
     }
 
+    public func updatePendingImportOptions(
+        mode: MacroImportMode,
+        duplicateResolutions: [Int: MacroDuplicateResolution],
+        restoreURLTriggerFlags: Bool
+    ) {
+        guard let context = pendingImportContext else { return }
+        let effectiveMode: MacroImportMode = (context.loadedBundle.sourceFormat == .keyloo) ? mode : .importAsCopies
+        let effectiveRestoreURL = (effectiveMode == .restoreBackup && context.loadedBundle.sourceFormat == .keyloo)
+            ? restoreURLTriggerFlags
+            : false
+        let updatedPlan = MacroImporter.prepareImport(
+            bundle: context.loadedBundle.bundle,
+            existingMacros: macros,
+            installedBundleIDs: context.installedBundleIDs,
+            globalActions: globalActionDefinitions,
+            allowedBrowserBundleIDs: context.allowedBrowserBundleIDs,
+            mode: effectiveMode,
+            sourceFormat: context.loadedBundle.sourceFormat,
+            duplicateResolutions: duplicateResolutions,
+            restoreURLTriggerFlags: effectiveRestoreURL,
+            unsupportedActionWarnings: context.loadedBundle.unsupportedActionWarnings
+        )
+        pendingImportPlan = updatedPlan
+    }
+
     public func confirmPendingImport(keepSafeHotkeys: Bool = true) {
         guard let plan = pendingImportPlan else { return }
-        let macrosToImport: [Macro] = plan.importedMacros.map { macro in
-            var copy = macro
-            if !keepSafeHotkeys {
-                copy.keyboardShortcut = nil
-            }
-            return copy
-        }
         pendingImportPlan = nil
         pendingImportSourceName = nil
+        pendingImportContext = nil
 
-        if !macrosToImport.isEmpty {
-            let importedHasShortcut = macrosToImport.contains { $0.keyboardShortcut != nil }
-            let previous = macros
-            var next = previous
-            next.insert(contentsOf: macrosToImport, at: 0)
+        let previous = macros
+        let next = MacroImporter.applyImportPlan(plan, to: previous, keepSafeHotkeys: keepSafeHotkeys)
+        let activeCount = plan.activeImportCount
+        let replacedCount = plan.replaceCount
+        let skippedCount = plan.skipCount
+
+        if next != previous {
+            let shortcutsChanged = plan.importedMacros.contains { $0.keyboardShortcut != nil }
+                || replacedCount > 0
             undoRedo.recordUnchecked(previousState: previous)
             macros = next
-            if importedHasShortcut {
+            if shortcutsChanged {
                 libraryStore.incrementShortcutRevision()
             }
-            persistMacros(syncMacroHotkeys: importedHasShortcut)
+            persistMacros(syncMacroHotkeys: shortcutsChanged)
         }
-        selectedMacroID = macrosToImport.first?.id
-        showToast("Imported \(macrosToImport.count) macro(s)")
+
+        if let firstActiveID = plan.items.first(where: { $0.resolution != .skip })?.macro.id
+            ?? plan.importedMacros.first?.id {
+            selectedMacroID = firstActiveID
+        }
+
+        if activeCount == 0 {
+            showToast("Skipped all \(skippedCount) macro(s)")
+        } else if replacedCount > 0 || skippedCount > 0 {
+            let addedCount = max(0, activeCount - replacedCount)
+            var parts: [String] = []
+            if addedCount > 0 { parts.append("imported \(addedCount)") }
+            if replacedCount > 0 { parts.append("replaced \(replacedCount)") }
+            if skippedCount > 0 { parts.append("skipped \(skippedCount)") }
+            let summary = parts.joined(separator: ", ")
+            showToast(summary.prefix(1).uppercased() + summary.dropFirst())
+        } else {
+            showToast("Imported \(activeCount) macro(s)")
+        }
     }
 
     public func cancelPendingImport() {
         importTask?.cancel()
         pendingImportPlan = nil
         pendingImportSourceName = nil
+        pendingImportContext = nil
         showToast("Import cancelled")
     }
 

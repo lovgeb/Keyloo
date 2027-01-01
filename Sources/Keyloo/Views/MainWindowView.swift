@@ -251,6 +251,13 @@ private struct DetailContentContainer: View {
                         Label("Record Macro", systemImage: "record.circle")
                     }
                     .buttonStyle(.bordered)
+
+                    Button {
+                        appState.promptImportBundle()
+                    } label: {
+                        Label("Import Macros", systemImage: "square.and.arrow.down")
+                    }
+                    .buttonStyle(.bordered)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -314,12 +321,67 @@ private struct ImportConfirmationSheet: View {
     let sourceName: String
 
     @State private var keepSafeHotkeys: Bool
+    @State private var userResolutions: [Int: MacroDuplicateResolution] = [:]
 
     init(appState: AppState, plan: MacroImportPlan, sourceName: String) {
         self.appState = appState
         self.plan = plan
         self.sourceName = sourceName
         self._keepSafeHotkeys = State(initialValue: !plan.hasHighRiskActions)
+    }
+
+    private var importModeBinding: Binding<MacroImportMode> {
+        Binding(
+            get: { plan.mode },
+            set: { newMode in
+                // Clear per-item overrides when switching mode so restoreBackup defaults duplicates to Replace Existing.
+                userResolutions.removeAll()
+                let restoreURL = (newMode == .restoreBackup) ? plan.restoreURLTriggerFlags : false
+                appState.updatePendingImportOptions(
+                    mode: newMode,
+                    duplicateResolutions: [:],
+                    restoreURLTriggerFlags: restoreURL
+                )
+            }
+        )
+    }
+
+    private var restoreURLTriggerBinding: Binding<Bool> {
+        Binding(
+            get: { plan.restoreURLTriggerFlags },
+            set: { newValue in
+                appState.updatePendingImportOptions(
+                    mode: plan.mode,
+                    duplicateResolutions: userResolutions,
+                    restoreURLTriggerFlags: newValue
+                )
+            }
+        )
+    }
+
+    private func resolutionBinding(for item: MacroImportItem) -> Binding<MacroDuplicateResolution> {
+        Binding(
+            get: { item.resolution },
+            set: { newResolution in
+                userResolutions[item.index] = newResolution
+                appState.updatePendingImportOptions(
+                    mode: plan.mode,
+                    duplicateResolutions: userResolutions,
+                    restoreURLTriggerFlags: plan.restoreURLTriggerFlags
+                )
+            }
+        )
+    }
+
+    private var primaryButtonTitle: String {
+        let active = plan.activeImportCount
+        if active == 0 {
+            return "Nothing to Import"
+        }
+        if plan.mode == .restoreBackup && plan.replaceCount > 0 {
+            return "Restore \(active) Macro(s)"
+        }
+        return "Import \(active) Macro(s)"
     }
 
     var body: some View {
@@ -329,14 +391,39 @@ private struct ImportConfirmationSheet: View {
                     .font(KeylooTypography.cardIcon)
                     .foregroundColor(plan.hasHighRiskActions ? Color.keylooStatusWarning : Color.keylooSelectedAccent)
                 VStack(alignment: .leading, spacing: 2) {
-                    SectionHeading(
-                        "Review Macro Bundle Import",
-                        font: KeylooTypography.sectionHeader,
-                        level: .h1
-                    )
-                    Text("\(sourceName) — \(plan.importedMacros.count) macro(s)")
+                    HStack(spacing: 8) {
+                        SectionHeading(
+                            "Review Macro Bundle Import",
+                            font: KeylooTypography.sectionHeader,
+                            level: .h1
+                        )
+                        if plan.sourceFormat == .keysmith {
+                            StatusBadge("Keysmith Library", tone: .accent)
+                        }
+                    }
+                    Text("\(sourceName) — \(plan.items.isEmpty ? plan.importedMacros.count : plan.items.count) macro(s)")
                         .font(KeylooTypography.caption)
                         .foregroundColor(.secondary)
+                }
+            }
+
+            if plan.sourceFormat == .keyloo {
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker("Import Mode", selection: importModeBinding) {
+                        ForEach(MacroImportMode.allCases, id: \.self) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    Text(
+                        plan.mode == .restoreBackup
+                            ? "Preserves original macro UUIDs so existing keyloo://run-macro/ links and nested macro references continue working."
+                            : "Creates fresh macro UUIDs so imported macros never overwrite existing IDs."
+                    )
+                    .font(KeylooTypography.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
@@ -367,6 +454,31 @@ private struct ImportConfirmationSheet: View {
                         }
                     }
 
+                    if !plan.unsupportedActionWarnings.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            SectionHeading(
+                                "Unsupported Keysmith Actions (\(plan.unsupportedActionWarnings.count))",
+                                font: KeylooTypography.calloutSemibold,
+                                color: KeylooTheme.warningText,
+                                level: .h2
+                            )
+                            ForEach(plan.unsupportedActionWarnings) { warning in
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("\(warning.macroName) · \(warning.actionType)")
+                                        .font(KeylooTypography.footnoteSemibold)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    Text(warning.detail)
+                                        .font(KeylooTypography.footnote)
+                                        .foregroundColor(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .padding(8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(RoundedRectangle(cornerRadius: 6).fill(KeylooTheme.warningSubtleFill))
+                            }
+                        }
+                    }
+
                     if !plan.strippedHotkeys.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
                             SectionHeading(
@@ -383,28 +495,85 @@ private struct ImportConfirmationSheet: View {
                         }
                     }
 
-                    VStack(alignment: .leading, spacing: 4) {
-                        SectionHeading(
-                            "Macros to Import",
-                            font: KeylooTypography.calloutSemibold,
-                            level: .h2
-                        )
-                        ForEach(plan.importedMacros) { macro in
-                            HStack {
-                                Text(macro.name)
-                                    .font(KeylooTypography.calloutMedium)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                Spacer()
-                                if let shortcut = macro.keyboardShortcut, keepSafeHotkeys {
-                                    Text(shortcut.displayString)
-                                        .font(KeylooTypography.footnoteMonospaced)
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            SectionHeading(
+                                "Macros to Import",
+                                font: KeylooTypography.calloutSemibold,
+                                level: .h2
+                            )
+                            if plan.duplicateCount > 0 {
+                                StatusBadge("\(plan.duplicateCount) duplicate(s)", tone: .warning)
+                            }
+                        }
+
+                        if !plan.items.isEmpty {
+                            ForEach(plan.items) { item in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(spacing: 8) {
+                                        Text(item.macro.name)
+                                            .font(KeylooTypography.calloutMedium)
+                                            .foregroundColor(item.resolution == .skip ? .secondary : .primary)
+                                            .strikethrough(item.resolution == .skip)
+                                            .fixedSize(horizontal: false, vertical: true)
+
+                                        if let match = item.duplicateMatch {
+                                            StatusBadge(match.reason.displayName, tone: .warning)
+                                        }
+
+                                        Spacer()
+
+                                        if item.resolution != .skip,
+                                           let shortcut = item.macro.keyboardShortcut,
+                                           keepSafeHotkeys {
+                                            Text(shortcut.displayString)
+                                                .font(KeylooTypography.footnoteMonospaced)
+                                                .foregroundColor(.secondary)
+                                        }
+                                        Text("\(item.macro.actions.count) step(s)")
+                                            .font(KeylooTypography.footnote)
+                                            .foregroundColor(.secondary)
+                                    }
+
+                                    if let match = item.duplicateMatch {
+                                        HStack(spacing: 8) {
+                                            Text("Matches existing \"\(match.existingMacroName)\"")
+                                                .font(KeylooTypography.caption)
+                                                .foregroundColor(.secondary)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                            Spacer()
+                                            Picker("Duplicate Resolution", selection: resolutionBinding(for: item)) {
+                                                ForEach(MacroDuplicateResolution.allCases, id: \.self) { option in
+                                                    Text(option.displayName).tag(option)
+                                                }
+                                            }
+                                            .labelsHidden()
+                                            .pickerStyle(.menu)
+                                            .controlSize(.small)
+                                            .frame(maxWidth: 150)
+                                        }
+                                    }
+                                }
+                                .padding(.vertical, 3)
+                            }
+                        } else {
+                            ForEach(plan.importedMacros) { macro in
+                                HStack {
+                                    Text(macro.name)
+                                        .font(KeylooTypography.calloutMedium)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    Spacer()
+                                    if let shortcut = macro.keyboardShortcut, keepSafeHotkeys {
+                                        Text(shortcut.displayString)
+                                            .font(KeylooTypography.footnoteMonospaced)
+                                            .foregroundColor(.secondary)
+                                    }
+                                    Text("\(macro.actions.count) step(s)")
+                                        .font(KeylooTypography.footnote)
                                         .foregroundColor(.secondary)
                                 }
-                                Text("\(macro.actions.count) step(s)")
-                                    .font(KeylooTypography.footnote)
-                                    .foregroundColor(.secondary)
+                                .padding(.vertical, 2)
                             }
-                            .padding(.vertical, 2)
                         }
                     }
 
@@ -421,8 +590,18 @@ private struct ImportConfirmationSheet: View {
                 maxHeight: KeylooLayoutBounds.importSheetListMaxHeight
             )
 
-            Toggle("Keep non-conflicting hotkeys from this bundle", isOn: $keepSafeHotkeys)
-                .font(KeylooTypography.callout)
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle("Keep non-conflicting hotkeys from this bundle", isOn: $keepSafeHotkeys)
+                    .font(KeylooTypography.callout)
+
+                if plan.mode == .restoreBackup && plan.sourceFormat == .keyloo && plan.restorableURLTriggerCount > 0 {
+                    Toggle(
+                        "Restore saved URL trigger permissions (\(plan.restorableURLTriggerCount) macro(s))",
+                        isOn: restoreURLTriggerBinding
+                    )
+                    .font(KeylooTypography.callout)
+                }
+            }
 
             HStack {
                 Spacer()
@@ -431,10 +610,11 @@ private struct ImportConfirmationSheet: View {
                 }
                 .keyboardShortcut(.cancelAction)
 
-                Button("Import \(plan.importedMacros.count) Macro(s)") {
+                Button(primaryButtonTitle) {
                     appState.confirmPendingImport(keepSafeHotkeys: keepSafeHotkeys)
                 }
                 .buttonStyle(.borderedProminent)
+                .disabled(plan.activeImportCount == 0)
             }
         }
         .padding(20)
