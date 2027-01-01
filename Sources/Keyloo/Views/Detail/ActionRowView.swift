@@ -772,11 +772,11 @@ private struct ActivateAppPickerView: View {
 
     init(
         app: AppReference,
-        runningAppsStore: RunningAppsStore = .shared,
+        runningAppsStore: RunningAppsStore? = nil,
         onSelectApp: @escaping @MainActor (AppReference) -> Void
     ) {
         self.app = app
-        self._runningAppsStore = ObservedObject(wrappedValue: runningAppsStore)
+        self._runningAppsStore = ObservedObject(wrappedValue: runningAppsStore ?? .shared)
         self.onSelectApp = onSelectApp
     }
 
@@ -810,11 +810,11 @@ private struct OpenURLBrowserPickerView: View {
 
     init(
         browserBundleID: String?,
-        iconCache: AppIconCache = .shared,
+        iconCache: AppIconCache? = nil,
         onSelectBrowser: @escaping @MainActor (String?) -> Void
     ) {
         self.browserBundleID = browserBundleID
-        self._iconCache = ObservedObject(wrappedValue: iconCache)
+        self._iconCache = ObservedObject(wrappedValue: iconCache ?? .shared)
         self.onSelectBrowser = onSelectBrowser
     }
 
