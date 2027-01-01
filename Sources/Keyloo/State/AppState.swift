@@ -1434,52 +1434,61 @@ public final class AppState {
         let globalActions = self.globalActionDefinitions
         let sourceName = url.lastPathComponent
 
-        importTask = Task.detached(priority: .userInitiated) { [weak self] in
-            do {
-                let bundle = try persistence.loadBundle(from: url)
-                guard !Task.isCancelled else { return }
+        importTask = Task { [weak self] in
+            let worker = Task.detached(priority: .userInitiated) { () -> Result<MacroImportPlan, Error>? in
+                do {
+                    let bundle = try persistence.loadBundle(from: url)
+                    guard !Task.isCancelled else { return nil }
 
-                let runningIDs = Set(
-                    NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
-                )
-                var referencedIDs = Set<String>()
-                for macro in bundle.macros {
-                    referencedIDs.formUnion(macro.referencedAppBundleIDs)
-                }
-
-                var installedIDs = runningIDs
-                for bundleID in referencedIDs.subtracting(runningIDs) {
-                    guard !Task.isCancelled else { return }
-                    if NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) != nil {
-                        installedIDs.insert(bundleID)
+                    let runningIDs = Set(
+                        NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
+                    )
+                    var referencedIDs = Set<String>()
+                    for macro in bundle.macros {
+                        referencedIDs.formUnion(macro.referencedAppBundleIDs)
                     }
-                }
-                guard !Task.isCancelled else { return }
 
-                let allowedBrowsers = LiveMacroActionExecutor.registeredWebBrowserBundleIDs()
-                guard !Task.isCancelled else { return }
+                    var installedIDs = runningIDs
+                    for bundleID in referencedIDs.subtracting(runningIDs) {
+                        guard !Task.isCancelled else { return nil }
+                        if NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) != nil {
+                            installedIDs.insert(bundleID)
+                        }
+                    }
+                    guard !Task.isCancelled else { return nil }
 
-                let plan = MacroImporter.prepareImport(
-                    bundle: bundle,
-                    existingMacros: existingMacros,
-                    installedBundleIDs: installedIDs,
-                    globalActions: globalActions,
-                    allowedBrowserBundleIDs: allowedBrowsers
-                )
-                guard !Task.isCancelled else { return }
+                    let allowedBrowsers = LiveMacroActionExecutor.registeredWebBrowserBundleIDs()
+                    guard !Task.isCancelled else { return nil }
 
-                await MainActor.run {
-                    guard let self, !Task.isCancelled else { return }
-                    self.pendingImportPlan = plan
-                    self.pendingImportSourceName = sourceName
-                    self.onShowMainWindow?()
+                    let plan = MacroImporter.prepareImport(
+                        bundle: bundle,
+                        existingMacros: existingMacros,
+                        installedBundleIDs: installedIDs,
+                        globalActions: globalActions,
+                        allowedBrowserBundleIDs: allowedBrowsers
+                    )
+                    guard !Task.isCancelled else { return nil }
+                    return .success(plan)
+                } catch {
+                    guard !Task.isCancelled else { return nil }
+                    return .failure(error)
                 }
-            } catch {
-                let errorMessage = error.localizedDescription
-                await MainActor.run {
-                    guard let self, !Task.isCancelled else { return }
-                    self.showAlert(title: "Import Failed", message: errorMessage)
-                }
+            }
+
+            let outcome = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+
+            guard let self, !Task.isCancelled, let outcome else { return }
+            switch outcome {
+            case .success(let plan):
+                self.pendingImportPlan = plan
+                self.pendingImportSourceName = sourceName
+                self.onShowMainWindow?()
+            case .failure(let error):
+                self.showAlert(title: "Import Failed", message: error.localizedDescription)
             }
         }
     }
