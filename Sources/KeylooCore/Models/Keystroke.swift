@@ -126,6 +126,29 @@ public enum HotkeyCaptureAction: Equatable, Sendable {
     }
 }
 
+public enum WebsiteHostValidationError: Equatable, Sendable {
+    case empty
+    case containsWhitespace
+    case schemeOnly
+    case containsPort
+    case invalidHost
+
+    public var message: String {
+        switch self {
+        case .empty:
+            return "Enter a website host such as github.com."
+        case .containsWhitespace:
+            return "Website hosts cannot contain spaces."
+        case .schemeOnly:
+            return "Enter a domain after the scheme, such as https://github.com."
+        case .containsPort:
+            return "Remove the port number (for example, use github.com instead of github.com:8080)."
+        case .invalidHost:
+            return "Enter a valid website host such as github.com."
+        }
+    }
+}
+
 public enum ShortcutScope: Codable, Hashable, Sendable {
     case global
     case app(bundleID: String, appName: String)
@@ -156,6 +179,104 @@ public enum ShortcutScope: Codable, Hashable, Sendable {
             withoutScheme = trimmed.components(separatedBy: "/").first ?? trimmed
         }
         return withoutScheme.hasPrefix("www.") ? String(withoutScheme.dropFirst(4)) : withoutScheme
+    }
+
+    /// Validates and normalizes user-entered website host or URL input for `.website` scopes.
+    /// Rejects empty results, whitespace, scheme-only strings, port numbers, and malformed hosts.
+    public static func validateWebsiteHost(_ raw: String) -> Result<String, WebsiteHostValidationError> {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return .failure(.empty)
+        }
+        if trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) != nil {
+            return .failure(.containsWhitespace)
+        }
+
+        let lowered = trimmed.lowercased()
+        let extractedHost: String
+
+        if lowered.contains("://") {
+            guard let components = URLComponents(string: lowered) else {
+                return .failure(authorityContainsPort(in: lowered) ? .containsPort : .invalidHost)
+            }
+            if components.port != nil {
+                return .failure(.containsPort)
+            }
+            if components.user != nil || components.password != nil {
+                return .failure(.invalidHost)
+            }
+            guard let host = components.host, !host.isEmpty else {
+                return .failure(.schemeOnly)
+            }
+            extractedHost = host
+        } else {
+            if lowered.hasPrefix("/") {
+                return .failure(.empty)
+            }
+            let authority = lowered.prefix { $0 != "/" && $0 != "?" && $0 != "#" }
+            if authority.contains(":") {
+                if authority.hasSuffix(":") && !authority.contains(".") {
+                    return .failure(.schemeOnly)
+                }
+                return .failure(.containsPort)
+            }
+            guard let components = URLComponents(string: "https://\(lowered)") else {
+                return .failure(.invalidHost)
+            }
+            if components.port != nil {
+                return .failure(.containsPort)
+            }
+            if components.user != nil || components.password != nil {
+                return .failure(.invalidHost)
+            }
+            guard let host = components.host, !host.isEmpty else {
+                return .failure(.empty)
+            }
+            extractedHost = host
+        }
+
+        let normalized = extractedHost.hasPrefix("www.") ? String(extractedHost.dropFirst(4)) : extractedHost
+        guard !normalized.isEmpty else {
+            return .failure(.empty)
+        }
+        guard isValidHostLabelSequence(normalized) else {
+            return .failure(.invalidHost)
+        }
+        return .success(normalized)
+    }
+
+    private static func authorityContainsPort(in loweredURL: String) -> Bool {
+        guard let schemeRange = loweredURL.range(of: "://") else {
+            return false
+        }
+        let remainder = loweredURL[schemeRange.upperBound...]
+        let authority = remainder.prefix { $0 != "/" && $0 != "?" && $0 != "#" }
+        return authority.contains(":")
+    }
+
+    private static func isValidHostLabelSequence(_ host: String) -> Bool {
+        guard !host.isEmpty,
+            host.count <= 253,
+            !host.hasPrefix("."),
+            !host.hasSuffix("."),
+            !host.contains("..")
+        else {
+            return false
+        }
+
+        let allowedChars = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-"))
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        for label in labels {
+            guard !label.isEmpty,
+                label.count <= 63,
+                !label.hasPrefix("-"),
+                !label.hasSuffix("-"),
+                label.unicodeScalars.allSatisfy({ allowedChars.contains($0) })
+            else {
+                return false
+            }
+        }
+        return true
     }
 
     /// Precedence rank: website (2) > app (1) > global (0).

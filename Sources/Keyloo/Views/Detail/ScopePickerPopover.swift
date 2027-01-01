@@ -13,6 +13,7 @@ public struct ScopePickerPopover: View {
     private let browserHostCache: ActiveBrowserHostCache?
 
     @State private var websiteHost: String = ""
+    @State private var websiteHostError: String?
     @State private var appSearchQuery: String = ""
     @State private var recentBrowserHost: RecentBrowserHost?
     private var metrics = KeylooScaledMetrics()
@@ -66,6 +67,9 @@ public struct ScopePickerPopover: View {
                 TextField("e.g. github.com", text: $websiteHost)
                     .textFieldStyle(.roundedBorder)
                     .font(KeylooTypography.callout)
+                    .onChange(of: websiteHost) { _ in
+                        websiteHostError = nil
+                    }
                     .onSubmit {
                         applyManualWebsiteScope()
                     }
@@ -74,6 +78,13 @@ public struct ScopePickerPopover: View {
                 }
                 .controlSize(.small)
                 .disabled(websiteHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+
+            if let websiteHostError {
+                Text(websiteHostError)
+                    .font(KeylooTypography.caption)
+                    .foregroundColor(KeylooTheme.recordText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             browserSupportHint
@@ -138,16 +149,20 @@ public struct ScopePickerPopover: View {
             if case .website(let host) = scope {
                 websiteHost = host
             }
+            websiteHostError = nil
             recentBrowserHost = browserHostCache?.mostRecentBrowserHost
             _ = runningAppsStore.installedApps()
         }
     }
 
     private func applyManualWebsiteScope() {
-        let normalized = ShortcutScope.normalizeHost(websiteHost)
-        if !normalized.isEmpty {
+        switch ShortcutScope.validateWebsiteHost(websiteHost) {
+        case .success(let normalized):
+            websiteHostError = nil
             scope = .website(host: normalized)
             dismiss()
+        case .failure(let error):
+            websiteHostError = error.message
         }
     }
 
