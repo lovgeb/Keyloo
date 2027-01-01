@@ -730,7 +730,7 @@ public struct ActionRowView: View, Equatable {
 
     private func cornerPicker(
         wp: RelativePoint,
-        button: MouseButton,
+        button: MouseButtonType,
         clickCount: Int,
         modifiers: ModifierFlags,
         strategy: ClickTargetStrategy,
