@@ -761,6 +761,91 @@ final class ActiveBrowserHostCacheTests: XCTestCase {
         XCTAssertEqual(cache.mostRecentBrowserHost?.host, "github.com")
         XCTAssertEqual(cache.mostRecentBrowserHost?.bundleID, "org.mozilla.firefox")
     }
+
+    func testAppleScriptErrorNumber1743MapsToAutomationDeniedAndOtherErrorsMapToUnavailable() {
+        let deniedError: NSDictionary = [
+            NSAppleScript.errorNumber: NSNumber(value: -1743),
+            NSAppleScript.errorMessage: "Not authorized to send Apple events to Safari."
+        ]
+        XCTAssertEqual(
+            ActiveBrowserHostCache.lookupState(forAppleScriptError: deniedError, bundleID: "com.apple.Safari"),
+            .automationDenied(bundleID: "com.apple.safari")
+        )
+
+        let otherError: NSDictionary = [
+            NSAppleScript.errorNumber: NSNumber(value: -1728),
+            NSAppleScript.errorMessage: "Can't get current tab of front window."
+        ]
+        XCTAssertEqual(
+            ActiveBrowserHostCache.lookupState(forAppleScriptError: otherError, bundleID: "com.apple.Safari"),
+            .unavailable
+        )
+
+        XCTAssertEqual(
+            ActiveBrowserHostCache.lookupState(forAppleScriptError: nil, bundleID: "com.apple.Safari"),
+            .unavailable
+        )
+    }
+
+    func testUnsupportedRegisteredBrowserDetectedInMemoryAndNonBrowsersStayUnavailable() {
+        let cache = ActiveBrowserHostCache.makeForTesting(
+            registeredBrowserBundleIDs: ["com.operasoftware.Opera", "com.apple.Safari"]
+        )
+
+        // Registered web browser not in supported/discovered set returns .unsupportedBrowser without IPC.
+        XCTAssertEqual(
+            cache.cachedLookupState(for: "com.operasoftware.Opera"),
+            .unsupportedBrowser(bundleID: "com.operasoftware.opera")
+        )
+        XCTAssertNil(cache.cachedHost(for: "com.operasoftware.Opera"))
+
+        // Non-browser apps must return .unavailable (never .unsupportedBrowser).
+        XCTAssertEqual(cache.cachedLookupState(for: "com.apple.Notes"), .unavailable)
+        XCTAssertEqual(cache.cachedLookupState(for: "com.apple.Terminal"), .unavailable)
+        XCTAssertEqual(cache.cachedLookupState(for: nil), .unavailable)
+    }
+
+    func testAutomationDeniedStateClearsOnExplicitClearAndSubsequentSuccessfulRefresh() {
+        let shouldDeny = LockedBox(true)
+        let cache = ActiveBrowserHostCache.makeForTesting(
+            trustProvider: { false },
+            appleScriptLookupFetcher: { bundleID in
+                if shouldDeny.withLock({ $0 }) {
+                    return .automationDenied(bundleID: bundleID)
+                }
+                return .host("github.com")
+            }
+        )
+
+        let deniedExp = expectation(description: "Safari lookup returns automationDenied")
+        cache.updateActiveApplication(bundleID: "com.apple.Safari", refreshIfBrowser: false)
+        cache.requestRefresh(for: "com.apple.Safari") { host in
+            XCTAssertNil(host)
+            deniedExp.fulfill()
+        }
+        wait(for: [deniedExp], timeout: 2.0)
+
+        XCTAssertEqual(
+            cache.cachedLookupState(for: "com.apple.Safari"),
+            .automationDenied(bundleID: "com.apple.safari")
+        )
+
+        // Clearing without refresh resets to .unavailable immediately.
+        cache.clearAutomationDeniedState(refreshIfActive: false)
+        XCTAssertEqual(cache.cachedLookupState(for: "com.apple.Safari"), .unavailable)
+
+        // Subsequent successful refresh populates .host and replaces any prior denial.
+        shouldDeny.withLock { $0 = false }
+        let recoveredExp = expectation(description: "Safari lookup recovers with host")
+        cache.requestRefresh(for: "com.apple.Safari") { host in
+            XCTAssertEqual(host, "github.com")
+            recoveredExp.fulfill()
+        }
+        wait(for: [recoveredExp], timeout: 2.0)
+
+        XCTAssertEqual(cache.cachedLookupState(for: "com.apple.Safari"), .host("github.com"))
+        XCTAssertEqual(cache.cachedHost(for: "com.apple.Safari"), "github.com")
+    }
 }
 
 private final class BrowserMockAXNode {

@@ -190,10 +190,7 @@ public struct PreferencesView: View {
             hotkeyRow(
                 "Quick Launcher",
                 actionName: "Quick Launcher",
-                keystroke: Binding(
-                    get: { preferencesStore.preferences.quickLauncherHotkey },
-                    set: { if let k = $0 { preferencesStore.preferences.quickLauncherHotkey = k } }
-                ),
+                keystroke: $preferencesStore.preferences.quickLauncherHotkey,
                 currentKeystroke: preferencesStore.preferences.quickLauncherHotkey,
                 macros: macros,
                 globalActions: allGlobalActions
@@ -201,10 +198,7 @@ public struct PreferencesView: View {
             hotkeyRow(
                 "Quick Record / Stop",
                 actionName: "Quick Record",
-                keystroke: Binding(
-                    get: { preferencesStore.preferences.quickRecordHotkey },
-                    set: { if let k = $0 { preferencesStore.preferences.quickRecordHotkey = k } }
-                ),
+                keystroke: $preferencesStore.preferences.quickRecordHotkey,
                 currentKeystroke: preferencesStore.preferences.quickRecordHotkey,
                 macros: macros,
                 globalActions: allGlobalActions
@@ -212,10 +206,7 @@ public struct PreferencesView: View {
             hotkeyRow(
                 "Run Last Recorded Macro",
                 actionName: "Run Last Recorded",
-                keystroke: Binding(
-                    get: { preferencesStore.preferences.runLastRecordedHotkey },
-                    set: { if let k = $0 { preferencesStore.preferences.runLastRecordedHotkey = k } }
-                ),
+                keystroke: $preferencesStore.preferences.runLastRecordedHotkey,
                 currentKeystroke: preferencesStore.preferences.runLastRecordedHotkey,
                 macros: macros,
                 globalActions: allGlobalActions
@@ -223,21 +214,15 @@ public struct PreferencesView: View {
             hotkeyRow(
                 "Repeat Last Recorded Macro",
                 actionName: "Repeat Last Recorded",
-                keystroke: Binding(
-                    get: { preferencesStore.preferences.repeatLastRecordedHotkey },
-                    set: { if let k = $0 { preferencesStore.preferences.repeatLastRecordedHotkey = k } }
-                ),
+                keystroke: $preferencesStore.preferences.repeatLastRecordedHotkey,
                 currentKeystroke: preferencesStore.preferences.repeatLastRecordedHotkey,
                 macros: macros,
                 globalActions: allGlobalActions
             )
-            hotkeyRow(
+            requiredHotkeyRow(
                 "Continue Cyborg Wait",
                 actionName: "Continue Cyborg Wait",
-                keystroke: Binding(
-                    get: { preferencesStore.preferences.cyborgContinueHotkey },
-                    set: { if let k = $0 { preferencesStore.preferences.cyborgContinueHotkey = k } }
-                ),
+                keystroke: $preferencesStore.preferences.cyborgContinueHotkey,
                 currentKeystroke: preferencesStore.preferences.cyborgContinueHotkey,
                 macros: macros,
                 globalActions: allGlobalActions
@@ -250,6 +235,36 @@ public struct PreferencesView: View {
         _ label: String,
         actionName: String,
         keystroke: Binding<Keystroke?>,
+        currentKeystroke: Keystroke?,
+        macros: [Macro],
+        globalActions: [(name: String, keystroke: Keystroke)]
+    ) -> some View {
+        let conflicts =
+            currentKeystroke.map {
+                HotkeyValidator.validateGlobalAction(
+                    $0,
+                    actionName: actionName,
+                    against: macros,
+                    globalActions: globalActions
+                )
+            } ?? []
+
+        return VStack(alignment: .leading, spacing: 6) {
+            LabeledContent(label) {
+                HotkeyRecorderView(
+                    keystroke: keystroke,
+                    coordinator: appState.hotkeyCaptureCoordinator
+                )
+            }
+
+            hotkeyConflictList(conflicts)
+        }
+    }
+
+    private func requiredHotkeyRow(
+        _ label: String,
+        actionName: String,
+        keystroke: Binding<Keystroke>,
         currentKeystroke: Keystroke,
         macros: [Macro],
         globalActions: [(name: String, keystroke: Keystroke)]
@@ -263,24 +278,30 @@ public struct PreferencesView: View {
 
         return VStack(alignment: .leading, spacing: 6) {
             LabeledContent(label) {
-                HotkeyRecorderView(keystroke: keystroke) { isRec in
-                    appState.isRecordingHotkey = isRec
-                }
+                HotkeyRecorderView(
+                    requiredKeystroke: keystroke,
+                    coordinator: appState.hotkeyCaptureCoordinator
+                )
             }
 
-            if !conflicts.isEmpty {
-                VStack(alignment: .leading, spacing: 3) {
-                    ForEach(Array(conflicts.enumerated()), id: \.offset) { _, conflict in
-                        HStack(alignment: .top, spacing: 5) {
-                            Image(systemName: conflict.isSevere ? "exclamationmark.triangle.fill" : "info.circle.fill")
-                                .font(KeylooTypography.smallIcon)
-                                .foregroundColor(conflict.isSevere ? Color.keylooRecordIcon : Color.keylooStatusWarning)
-                                .accessibilityHidden(true)
-                            Text(conflict.message)
-                                .font(KeylooTypography.footnoteMedium)
-                                .foregroundColor(conflict.isSevere ? KeylooTheme.recordText : KeylooTheme.warningText)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
+            hotkeyConflictList(conflicts)
+        }
+    }
+
+    @ViewBuilder
+    private func hotkeyConflictList(_ conflicts: [HotkeyConflict]) -> some View {
+        if !conflicts.isEmpty {
+            VStack(alignment: .leading, spacing: 3) {
+                ForEach(Array(conflicts.enumerated()), id: \.offset) { _, conflict in
+                    HStack(alignment: .top, spacing: 5) {
+                        Image(systemName: conflict.isSevere ? "exclamationmark.triangle.fill" : "info.circle.fill")
+                            .font(KeylooTypography.smallIcon)
+                            .foregroundColor(conflict.isSevere ? Color.keylooRecordIcon : Color.keylooStatusWarning)
+                            .accessibilityHidden(true)
+                        Text(conflict.message)
+                            .font(KeylooTypography.footnoteMedium)
+                            .foregroundColor(conflict.isSevere ? KeylooTheme.recordText : KeylooTheme.warningText)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
@@ -371,6 +392,9 @@ private struct PermissionsTabView: View {
                 )
             }
             .padding(8)
+        }
+        .onAppear {
+            permissions.refreshAutomationStatus()
         }
     }
 

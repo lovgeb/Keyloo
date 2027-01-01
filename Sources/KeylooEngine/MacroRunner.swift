@@ -942,6 +942,7 @@ public final class MacroRunner: ObservableObject {
         var wasAborted = false
         var activeRootActionID: UUID?
         var activeRootStepIndex: Int?
+        var activeRootActionSummary: String?
 
         let lookup = Dictionary(allMacros.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
@@ -957,7 +958,8 @@ public final class MacroRunner: ObservableObject {
                     isRoot: true,
                     executedCount: &executedCount,
                     activeRootActionID: &activeRootActionID,
-                    activeRootStepIndex: &activeRootStepIndex
+                    activeRootStepIndex: &activeRootStepIndex,
+                    activeRootActionSummary: &activeRootActionSummary
                 )
             }
         } catch MacroRunnerError.aborted {
@@ -974,12 +976,14 @@ public final class MacroRunner: ObservableObject {
         let failureErrorKind: MacroRunErrorKind?
         let failedActionID: UUID?
         let failedStepIndex: Int?
+        let failedActionSummary: String?
         let errorMessage: String?
 
         if wasAborted {
             failureErrorKind = nil
             failedActionID = nil
             failedStepIndex = nil
+            failedActionSummary = nil
             errorMessage = "Aborted by user"
             lastFailure = nil
             lastError = nil
@@ -989,6 +993,7 @@ public final class MacroRunner: ObservableObject {
             failureErrorKind = resolvedKind
             failedActionID = activeRootActionID
             failedStepIndex = activeRootStepIndex
+            failedActionSummary = activeRootActionSummary
             errorMessage = localizedMessage
             lastError = localizedMessage
             lastFailure = MacroRunFailure(
@@ -996,6 +1001,8 @@ public final class MacroRunner: ObservableObject {
                 macroName: macro.name,
                 failedActionID: activeRootActionID,
                 failedStepIndex: activeRootStepIndex,
+                totalSteps: macro.actions.count,
+                failedActionSummary: activeRootActionSummary,
                 errorKind: resolvedKind,
                 message: localizedMessage,
                 occurredAt: Date()
@@ -1004,6 +1011,7 @@ public final class MacroRunner: ObservableObject {
             failureErrorKind = nil
             failedActionID = nil
             failedStepIndex = nil
+            failedActionSummary = nil
             errorMessage = nil
             lastFailure = nil
             lastError = nil
@@ -1018,6 +1026,7 @@ public final class MacroRunner: ObservableObject {
             executedActionCount: executedCount,
             failedActionID: failedActionID,
             failedStepIndex: failedStepIndex,
+            failedActionSummary: failedActionSummary,
             errorKind: failureErrorKind
         )
 
@@ -1068,7 +1077,8 @@ public final class MacroRunner: ObservableObject {
         isRoot: Bool,
         executedCount: inout Int,
         activeRootActionID: inout UUID?,
-        activeRootStepIndex: inout Int?
+        activeRootStepIndex: inout Int?,
+        activeRootActionSummary: inout String?
     ) async throws {
         var enabledRootStepIndex = 0
         for (index, action) in macro.actions.enumerated() {
@@ -1079,6 +1089,7 @@ public final class MacroRunner: ObservableObject {
                 currentStepIndex = enabledRootStepIndex
                 activeRootActionID = action.id
                 activeRootStepIndex = index + 1
+                activeRootActionSummary = action.kind.summary
             }
             if executedCount >= MacroLimits.maxTotalExecutedActions {
                 throw MacroRunnerError.executionLimitExceeded(
@@ -1114,7 +1125,8 @@ public final class MacroRunner: ObservableObject {
                     isRoot: false,
                     executedCount: &executedCount,
                     activeRootActionID: &activeRootActionID,
-                    activeRootStepIndex: &activeRootStepIndex
+                    activeRootStepIndex: &activeRootStepIndex,
+                    activeRootActionSummary: &activeRootActionSummary
                 )
 
             default:

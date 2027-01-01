@@ -83,9 +83,18 @@ public struct MacroDetailView: View {
     }
 
     private func headerView(binding: Binding<Macro>, macro: Macro, conflicts: [HotkeyConflict]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let nameBinding = Binding<String>(
+            get: { macro.name },
+            set: { newName in
+                var updated = macro
+                updated.name = newName
+                appState.updateMacro(updated, coalescingKey: "macro:\(macro.id.uuidString):name")
+            }
+        )
+
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 12) {
-                TextField("Macro Name", text: binding.name)
+                TextField("Macro Name", text: nameBinding)
                     .textFieldStyle(.plain)
                     .font(KeylooTypography.macroTitle)
 
@@ -171,9 +180,10 @@ public struct MacroDetailView: View {
                     labelColor: .secondary,
                     spacing: 6
                 ) {
-                    HotkeyRecorderView(keystroke: binding.keyboardShortcut) { isRec in
-                        appState.isRecordingHotkey = isRec
-                    }
+                    HotkeyRecorderView(
+                        keystroke: binding.keyboardShortcut,
+                        coordinator: appState.hotkeyCaptureCoordinator
+                    )
                 }
 
                 LabeledFieldRow(
@@ -339,6 +349,9 @@ public struct MacroDetailView: View {
                                 onUpdate: { updated in
                                     appState.updateAction(updated, in: macro.id)
                                 },
+                                onCoalescedUpdate: { updated, coalescingKey in
+                                    appState.updateAction(updated, in: macro.id, coalescingKey: coalescingKey)
+                                },
                                 onDelete: {
                                     appState.deleteAction(id: action.id, from: macro.id)
                                 },
@@ -381,9 +394,7 @@ public struct MacroDetailView: View {
                                 onConvertClickToCoordinate: {
                                     appState.convertClickToCoordinate(actionID: action.id, in: macro.id)
                                 },
-                                onHotkeyRecordingChanged: { isRec in
-                                    appState.isRecordingHotkey = isRec
-                                },
+                                hotkeyCaptureCoordinator: appState.hotkeyCaptureCoordinator,
                                 onRefreshShortcuts: {
                                     appState.refreshShortcutsList()
                                 },
@@ -609,6 +620,17 @@ public struct MacroDetailView: View {
                                             .padding(.vertical, 1)
                                             .background(Capsule().fill(KeylooTheme.destructiveSubtleFill))
                                     }
+                                }
+                                if isFailure,
+                                    let actionSummary = log.failedActionSummary?.trimmingCharacters(
+                                        in: .whitespacesAndNewlines
+                                    ),
+                                    !actionSummary.isEmpty
+                                {
+                                    Text(actionSummary)
+                                        .font(KeylooTypography.captionMedium)
+                                        .foregroundColor(.primary)
+                                        .fixedSize(horizontal: false, vertical: true)
                                 }
                                 Text(detailText)
                                     .font(KeylooTypography.caption)

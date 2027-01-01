@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Keyloo
 import KeylooCore
@@ -505,5 +506,167 @@ final class TargetedMutationAndConflictCacheTests: XCTestCase {
             "Targeted O(1) edit + revision-keyed conflict cache path (\(targetedElapsed)s) must outperform "
                 + "legacy O(N) double-diff + reindex + signature-map path (\(baselineElapsed)s)"
         )
+    }
+
+    func testCoalescedEditsPreserveDeletedMacroInHistory() throws {
+        let deletedMacro = Macro(name: "Delete Me", actions: [MacroAction(kind: .manualWait(seconds: 1.0))])
+        let editedMacro = Macro(
+            name: "Editor Target",
+            actions: [MacroAction(kind: .executeAppleScript(script: ""))]
+        )
+        let appState = try makeAppState(macros: [deletedMacro, editedMacro])
+
+        appState.deleteMacro(deletedMacro)
+        XCTAssertEqual(appState.macros.count, 1)
+        XCTAssertEqual(appState.undoRedo.undoCount, 1)
+
+        let scriptActionID = editedMacro.actions[0].id
+        var scriptText = ""
+        for idx in 1...120 {
+            scriptText.append(idx % 2 == 0 ? "a" : "b")
+            let updatedAction = MacroAction(id: scriptActionID, kind: .executeAppleScript(script: scriptText))
+            appState.updateAction(
+                updatedAction,
+                in: editedMacro.id,
+                coalescingKey: "action:\(scriptActionID.uuidString):appleScript"
+            )
+        }
+
+        // Live library store reflects the full 120-char script while using only one coalesced undo entry.
+        XCTAssertEqual(appState.macros[0].actions[0].kind, .executeAppleScript(script: scriptText))
+        XCTAssertEqual(appState.undoRedo.undoCount, 2)
+
+        appState.undo()
+        XCTAssertEqual(appState.macros[0].actions[0].kind, .executeAppleScript(script: ""))
+        XCTAssertEqual(appState.macros.count, 1)
+
+        appState.undo()
+        XCTAssertEqual(appState.macros.count, 2)
+        XCTAssertTrue(appState.macros.contains(where: { $0.id == deletedMacro.id }))
+    }
+
+    func testDeleteMacroAndActionShowUndoToastAndRestore() throws {
+        let waitAction = MacroAction(kind: .manualWait(seconds: 1.0))
+        let typedAction = MacroAction(kind: .typedText(text: "Hello"))
+        let firstMacro = Macro(name: "Deploy Staging", actions: [typedAction, waitAction])
+        let secondMacro = Macro(name: "Secondary", actions: [])
+        let appState = try makeAppState(macros: [firstMacro, secondMacro])
+        appState.selectedMacroID = firstMacro.id
+
+        // 1. Delete step -> interactive Undo toast with step summary
+        appState.deleteAction(id: waitAction.id, from: firstMacro.id)
+        XCTAssertEqual(appState.macros[0].actions.count, 1)
+        XCTAssertEqual(appState.feedbackStore.statusMessage, "Deleted step \"Wait 1.0s\"")
+        XCTAssertEqual(appState.feedbackStore.statusActionTitle, "Undo")
+        let undoStepAction = try XCTUnwrap(appState.feedbackStore.statusAction)
+
+        undoStepAction()
+        XCTAssertEqual(appState.macros[0].actions.count, 2)
+        XCTAssertTrue(appState.macros[0].actions.contains(where: { $0.id == waitAction.id }))
+        XCTAssertNil(appState.feedbackStore.statusMessage)
+        XCTAssertNil(appState.feedbackStore.statusActionTitle)
+        XCTAssertNil(appState.feedbackStore.statusAction)
+
+        // 2. Delete macro -> interactive Undo toast restores macro, reselects it, and dismisses toast
+        appState.deleteMacro(firstMacro)
+        XCTAssertEqual(appState.macros.map(\.id), [secondMacro.id])
+        XCTAssertEqual(appState.selectedMacroID, secondMacro.id)
+        XCTAssertEqual(appState.feedbackStore.statusMessage, "Deleted macro \"Deploy Staging\"")
+        XCTAssertEqual(appState.feedbackStore.statusActionTitle, "Undo")
+        let undoMacroAction = try XCTUnwrap(appState.feedbackStore.statusAction)
+
+        undoMacroAction()
+        XCTAssertEqual(appState.macros.map(\.id), [firstMacro.id, secondMacro.id])
+        XCTAssertEqual(appState.selectedMacroID, firstMacro.id)
+        XCTAssertNil(appState.feedbackStore.statusMessage)
+        XCTAssertNil(appState.feedbackStore.statusActionTitle)
+    }
+
+    func testRedoAfterMacroDeletionValidatesSelectedMacroID() throws {
+        let first = Macro(name: "First", actions: [])
+        let second = Macro(name: "Second", actions: [])
+        let appState = try makeAppState(macros: [first, second])
+        appState.selectedMacroID = first.id
+
+        // Delete first -> Undo restores first and selects it -> Redo deletes first again.
+        appState.deleteMacro(first)
+        XCTAssertEqual(appState.selectedMacroID, second.id)
+
+        appState.feedbackStore.statusAction?()
+        XCTAssertEqual(appState.selectedMacroID, first.id)
+
+        appState.redo()
+        XCTAssertEqual(appState.macros.map(\.id), [second.id])
+        XCTAssertEqual(appState.selectedMacroID, second.id)
+
+        // Deleting the final remaining macro, undoing, then redoing leaves selectedMacroID as nil.
+        appState.deleteMacro(second)
+        XCTAssertTrue(appState.macros.isEmpty)
+        XCTAssertNil(appState.selectedMacroID)
+
+        appState.undo()
+        XCTAssertEqual(appState.macros.map(\.id), [second.id])
+        XCTAssertEqual(appState.selectedMacroID, second.id)
+
+        appState.redo()
+        XCTAssertTrue(appState.macros.isEmpty)
+        XCTAssertNil(appState.selectedMacroID)
+    }
+
+    func testAppDelegateRoutesUndoRedoToEditableTextView() throws {
+        let delegate = AppDelegate()
+        delegate.appState.libraryStore.isPersistenceBlocked = true
+        delegate.appState.persistenceWriter.cancelPendingSave()
+        delegate.appState.undoRedo.clear()
+        let original = Macro(name: "Original", actions: [])
+        delegate.appState.macros = [original]
+        delegate.appState.selectedMacroID = original.id
+
+        var renamed = original
+        renamed.name = "Renamed"
+        delegate.appState.updateMacro(renamed)
+        XCTAssertEqual(delegate.appState.macros[0].name, "Renamed")
+        XCTAssertTrue(delegate.appState.canUndo)
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 120),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 300, height: 80))
+        textView.isEditable = true
+        textView.allowsUndo = true
+        window.contentView = textView
+        window.makeFirstResponder(textView)
+
+        let textUndoManager = try XCTUnwrap(textView.undoManager)
+        textUndoManager.groupsByEvent = false
+
+        var localTextUndoCount = 0
+        var localTextRedoCount = 0
+        textUndoManager.beginUndoGrouping()
+        textUndoManager.registerUndo(withTarget: textView) { tv in
+            localTextUndoCount += 1
+            tv.undoManager?.registerUndo(withTarget: tv) { _ in
+                localTextRedoCount += 1
+            }
+        }
+        textUndoManager.endUndoGrouping()
+
+        // First Undo hits the focused text view's local UndoManager without triggering AppState.undo().
+        delegate.performUndo(firstResponder: textView)
+        XCTAssertEqual(localTextUndoCount, 1)
+        XCTAssertEqual(delegate.appState.macros[0].name, "Renamed")
+
+        // Redo hits the focused text view's local UndoManager without triggering AppState.redo().
+        delegate.performRedo(firstResponder: textView)
+        XCTAssertEqual(localTextRedoCount, 1)
+        XCTAssertEqual(delegate.appState.macros[0].name, "Renamed")
+
+        // Once local text undo history is exhausted, Undo falls back to AppState.undo().
+        textUndoManager.removeAllActions()
+        delegate.performUndo(firstResponder: textView)
+        XCTAssertEqual(delegate.appState.macros[0].name, "Original")
     }
 }

@@ -441,6 +441,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         switch menuItem.action {
+        case #selector(menuUndo):
+            return (activeTextUndoManager()?.canUndo ?? false) || appState.canUndo
+        case #selector(menuRedo):
+            return (activeTextUndoManager()?.canRedo ?? false) || appState.canRedo
         case #selector(menuContinueCyborgWait):
             return appState.runner.isWaitingForCyborg
         case #selector(menuAbortMacro):
@@ -583,8 +587,45 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     @objc private func menuRepeatLast() { appState.promptRepeatLastRecordedMacro() }
     @objc private func menuOpenPreferences() { showPreferencesWindow() }
     @objc private func menuQuit() { NSApp.terminate(nil) }
-    @objc private func menuUndo() { appState.undo() }
-    @objc private func menuRedo() { appState.redo() }
+    private func activeTextUndoManager(
+        firstResponder: NSResponder? = NSApp.keyWindow?.firstResponder
+    ) -> UndoManager? {
+        guard let textView = firstResponder as? NSTextView,
+            textView.isEditable,
+            textView.allowsUndo
+        else {
+            return nil
+        }
+        return textView.undoManager
+    }
+
+    public func performUndo(firstResponder: NSResponder?) {
+        if let textUndoManager = activeTextUndoManager(firstResponder: firstResponder),
+            textUndoManager.canUndo
+        {
+            textUndoManager.undo()
+            return
+        }
+        appState.undo()
+    }
+
+    public func performRedo(firstResponder: NSResponder?) {
+        if let textUndoManager = activeTextUndoManager(firstResponder: firstResponder),
+            textUndoManager.canRedo
+        {
+            textUndoManager.redo()
+            return
+        }
+        appState.redo()
+    }
+
+    @objc private func menuUndo() {
+        performUndo(firstResponder: NSApp.keyWindow?.firstResponder)
+    }
+
+    @objc private func menuRedo() {
+        performRedo(firstResponder: NSApp.keyWindow?.firstResponder)
+    }
     @objc private func menuNewMacro() { appState.createMacro() }
     @objc private func menuMoveUp() { appState.moveSelectedItem(offset: -1) }
     @objc private func menuMoveDown() { appState.moveSelectedItem(offset: 1) }
