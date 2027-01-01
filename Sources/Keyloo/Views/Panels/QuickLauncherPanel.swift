@@ -10,14 +10,29 @@ public final class QuickLauncherPanel: NSPanel {
     public init(appState: AppState) {
         self.appState = appState
         self.hostingController = NSHostingController(
-            rootView: AnyView(EmptyView().frame(width: 580, height: 380))
+            rootView: AnyView(
+                EmptyView().frame(
+                    minWidth: KeylooLayoutBounds.quickLauncherMinSize.width,
+                    idealWidth: KeylooLayoutBounds.quickLauncherIdealSize.width,
+                    maxWidth: KeylooLayoutBounds.quickLauncherMaxSize.width,
+                    minHeight: KeylooLayoutBounds.quickLauncherMinSize.height,
+                    idealHeight: KeylooLayoutBounds.quickLauncherIdealSize.height,
+                    maxHeight: KeylooLayoutBounds.quickLauncherMaxSize.height
+                )
+            )
         )
+        self.hostingController.sizingOptions = [.minSize, .maxSize]
         super.init(
-            contentRect: NSRect(x: 0, y: 0, width: 580, height: 380),
-            styleMask: [.titled, .fullSizeContentView],
+            contentRect: NSRect(
+                origin: .zero,
+                size: KeylooLayoutBounds.quickLauncherIdealSize
+            ),
+            styleMask: [.titled, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
+        minSize = KeylooLayoutBounds.quickLauncherMinSize
+        maxSize = KeylooLayoutBounds.quickLauncherMaxSize
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
         standardWindowButton(.closeButton)?.isHidden = true
@@ -61,7 +76,16 @@ public final class QuickLauncherPanel: NSPanel {
     public func hidePanel() {
         orderOut(nil)
         if isContentMounted {
-            hostingController.rootView = AnyView(EmptyView().frame(width: 580, height: 380))
+            hostingController.rootView = AnyView(
+                EmptyView().frame(
+                    minWidth: KeylooLayoutBounds.quickLauncherMinSize.width,
+                    idealWidth: KeylooLayoutBounds.quickLauncherIdealSize.width,
+                    maxWidth: KeylooLayoutBounds.quickLauncherMaxSize.width,
+                    minHeight: KeylooLayoutBounds.quickLauncherMinSize.height,
+                    idealHeight: KeylooLayoutBounds.quickLauncherIdealSize.height,
+                    maxHeight: KeylooLayoutBounds.quickLauncherMaxSize.height
+                )
+            )
             isContentMounted = false
         }
     }
@@ -89,18 +113,19 @@ private struct QuickLauncherView: View {
     @State private var selectedIndex: Int = 0
     @State private var cachedResults: [QuickLauncherResult] = []
     @FocusState private var focusedField: FocusTarget?
+    private var metrics = KeylooScaledMetrics()
 
     var body: some View {
         VStack(spacing: 0) {
             // Search box
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 18, weight: .medium))
+                    .font(KeylooTypography.searchInputIcon)
                     .foregroundColor(KeylooTheme.accentText)
 
                 TextField("Search macros by name or hotkey…", text: $query)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 18))
+                    .font(KeylooTypography.searchInput)
                     .focused($focusedField, equals: .search)
                     .onSubmit {
                         if focusedField == .search {
@@ -116,7 +141,7 @@ private struct QuickLauncherView: View {
                     appState.hideQuickLauncher()
                 } label: {
                     Text("ESC")
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .font(KeylooTypography.captionRoundedSemibold)
                         .foregroundColor(.secondary)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 3)
@@ -134,10 +159,10 @@ private struct QuickLauncherView: View {
             if cachedResults.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "magnifyingglass")
-                        .font(.system(size: 28))
+                        .font(KeylooTypography.emptyStateIcon)
                         .foregroundColor(.secondary.opacity(0.5))
                     Text("No matching macros")
-                        .font(.system(size: 13))
+                        .font(KeylooTypography.body)
                         .foregroundColor(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -175,25 +200,48 @@ private struct QuickLauncherView: View {
 
             Divider()
 
-            HStack(spacing: 14) {
-                if let app = launcherStore.activeAppWhenLauncherOpened {
-                    HStack(spacing: 4) {
-                        AppIconView(bundleID: app.bundleID, size: 13)
-                        Text("Active: \(app.name)")
-                            .font(.system(size: 11))
-                            .foregroundColor(.secondary)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 14) {
+                    if let app = launcherStore.activeAppWhenLauncherOpened {
+                        HStack(spacing: 4) {
+                            AppIconView(bundleID: app.bundleID, size: metrics.appIconSmall)
+                            Text("Active: \(app.name)")
+                                .font(KeylooTypography.footnote)
+                                .foregroundColor(.secondary)
+                        }
                     }
+                    Spacer()
+                    Text("↑↓ Navigate   ↩ Run   ⎋ Close")
+                        .font(KeylooTypography.footnote)
+                        .foregroundColor(.secondary)
                 }
-                Spacer()
-                Text("↑↓ Navigate   ↩ Run   ⎋ Close")
-                    .font(.system(size: 11))
-                    .foregroundColor(.secondary)
+                VStack(alignment: .leading, spacing: 4) {
+                    if let app = launcherStore.activeAppWhenLauncherOpened {
+                        HStack(spacing: 4) {
+                            AppIconView(bundleID: app.bundleID, size: metrics.appIconSmall)
+                            Text("Active: \(app.name)")
+                                .font(KeylooTypography.footnote)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                    Text("↑↓ Navigate   ↩ Run   ⎋ Close")
+                        .font(KeylooTypography.footnote)
+                        .foregroundColor(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
             .background(Color(NSColor.controlBackgroundColor).opacity(0.5))
         }
-        .frame(width: 580, height: 380)
+        .frame(
+            minWidth: KeylooLayoutBounds.quickLauncherMinSize.width,
+            idealWidth: KeylooLayoutBounds.quickLauncherIdealSize.width,
+            maxWidth: KeylooLayoutBounds.quickLauncherMaxSize.width,
+            minHeight: KeylooLayoutBounds.quickLauncherMinSize.height,
+            idealHeight: KeylooLayoutBounds.quickLauncherIdealSize.height,
+            maxHeight: KeylooLayoutBounds.quickLauncherMaxSize.height
+        )
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(.ultraThickMaterial)
@@ -265,17 +313,17 @@ private struct QuickLauncherView: View {
     }
 
     private func launcherRow(item: QuickLauncherResult, isSelected: Bool, isFocused: Bool) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: metrics.sectionSpacing) {
             ZStack {
                 if case .app(let bundleID, _) = item.macro.keyboardShortcutScope {
-                    AppIconView(bundleID: bundleID, size: 24)
+                    AppIconView(bundleID: bundleID, size: metrics.appIconRow)
                 } else {
                     RoundedRectangle(cornerRadius: 6)
                         .fill(isSelected ? KeylooTheme.selectedRowPillFill : KeylooTheme.accentSubtleFill)
-                        .frame(width: 24, height: 24)
+                        .frame(width: metrics.appIconRow, height: metrics.appIconRow)
                         .overlay(
                             Image(systemName: "bolt.fill")
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(KeylooTypography.smallIconSemibold)
                                 .foregroundColor(isSelected ? KeylooTheme.onAccentText : KeylooTheme.accentText)
                         )
                 }
@@ -284,28 +332,30 @@ private struct QuickLauncherView: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(item.macro.name)
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(KeylooTypography.bodySemibold)
                         .foregroundColor(isSelected ? KeylooTheme.onAccentText : .primary)
+                        .fixedSize(horizontal: false, vertical: true)
                     if item.matchesCurrentContext {
                         StatusBadge(
                             "CURRENT APP",
                             tone: isSelected ? .onAccent : .accent,
-                            font: .system(size: 9, weight: .bold),
+                            font: KeylooTypography.caption2Bold,
                             horizontalPadding: 5,
                             verticalPadding: 1
                         )
                     }
                 }
                 Text("\(item.macro.actions.count) step(s) · \(item.macro.keyboardShortcutScope.displayName)")
-                    .font(.system(size: 11))
+                    .font(KeylooTypography.footnote)
                     .foregroundColor(isSelected ? KeylooTheme.selectedRowSubtitle : .secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Spacer()
 
             if let sc = item.macro.keyboardShortcut {
                 Text(sc.displayString)
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .font(KeylooTypography.footnoteRoundedSemibold)
                     .foregroundColor(isSelected ? KeylooTheme.onAccentText : .secondary)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)

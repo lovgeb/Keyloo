@@ -210,7 +210,7 @@ public struct AccessibleTextEditor: View {
         label: String,
         text: Binding<String>,
         hint: String? = nil,
-        font: Font = .system(size: 12),
+        font: Font = KeylooTypography.callout,
         minHeight: CGFloat = 54,
         maxHeight: CGFloat = 110
     ) {
@@ -286,10 +286,10 @@ public struct AccessibleTokenChipButton: View {
         Button(action: action) {
             HStack(spacing: 3) {
                 Text(displayText)
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .font(KeylooTypography.footnoteMonospacedSemibold)
                     .accessibilityHidden(true)
                 Image(systemName: "xmark")
-                    .font(.system(size: 8))
+                    .font(KeylooTypography.caption2)
                     .foregroundColor(.secondary)
                     .accessibilityHidden(true)
             }

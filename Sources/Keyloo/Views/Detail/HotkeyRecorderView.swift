@@ -14,6 +14,7 @@ public struct HotkeyRecorderView: View {
     @State private var isCapturing = false
     @State private var eventMonitor: Any?
     @FocusState private var focusedControl: FocusTarget?
+    private var metrics = KeylooScaledMetrics()
 
     public init(keystroke: Binding<Keystroke?>, onRecordingStateChanged: ((Bool) -> Void)? = nil) {
         self._keystroke = keystroke
@@ -35,21 +36,21 @@ public struct HotkeyRecorderView: View {
                             HStack(spacing: 5) {
                                 Circle()
                                     .fill(Color.red)
-                                    .frame(width: 6, height: 6)
+                                    .frame(width: metrics.smallDotSize, height: metrics.smallDotSize)
                                 Text("Type shortcut…")
-                                    .font(.system(size: 12, weight: .medium))
+                                    .font(KeylooTypography.calloutMedium)
                             }
                             Text("Esc to cancel, Delete to clear")
-                                .font(.system(size: 10))
+                                .font(KeylooTypography.caption)
                                 .foregroundColor(.secondary)
                         }
-                        .fixedSize()
+                        .fixedSize(horizontal: false, vertical: true)
                     } else if let keystroke = keystroke {
                         Text(keystroke.displayString)
-                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .font(KeylooTypography.calloutRoundedSemibold)
                     } else {
                         Text("Add hotkey")
-                            .font(.system(size: 12, weight: .medium))
+                            .font(KeylooTypography.calloutMedium)
                             .foregroundColor(.secondary)
                     }
                 }
@@ -84,7 +85,7 @@ public struct HotkeyRecorderView: View {
                     systemImage: "xmark.circle.fill",
                     label: "Clear hotkey",
                     help: "Clear hotkey",
-                    iconFont: .system(size: 12),
+                    iconFont: KeylooTypography.controlIcon,
                     iconColor: .secondary,
                     iconPadding: 2
                 ) {

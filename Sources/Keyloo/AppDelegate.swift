@@ -92,9 +92,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             let hosting = NSHostingController(rootView: prefsView)
             let window = NSWindow(contentViewController: hosting)
             window.title = "Keyloo Settings"
-            window.styleMask = [.titled, .closable]
-            window.setContentSize(NSSize(width: 560, height: 420))
+            window.styleMask = [.titled, .closable, .resizable]
+            window.minSize = KeylooLayoutBounds.preferencesMinSize
+            window.setContentSize(KeylooLayoutBounds.preferencesIdealSize)
             window.center()
+            window.setFrameAutosaveName(KeylooLayoutBounds.preferencesAutosaveName)
             window.isReleasedWhenClosed = false
             preferencesWindow = window
         }

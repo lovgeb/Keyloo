@@ -23,17 +23,17 @@ public struct MacroListSidebar: View {
             // Search bar
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 12))
+                    .font(KeylooTypography.controlIcon)
                     .foregroundColor(.secondary)
                 TextField("Search name or hotkey", text: $searchStore.searchQuery)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 12))
+                    .font(KeylooTypography.callout)
                 if !searchStore.searchQuery.isEmpty {
                     AccessibleIconButton(
                         systemImage: "xmark.circle.fill",
                         label: "Clear search",
                         help: "Clear search",
-                        iconFont: .system(size: 11),
+                        iconFont: KeylooTypography.smallIcon,
                         iconColor: .secondary
                     ) {
                         searchStore.searchQuery = ""
@@ -115,7 +115,7 @@ public struct MacroListSidebar: View {
                     appState.createMacro()
                 } label: {
                     Label("New", systemImage: "plus")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(KeylooTypography.calloutMedium)
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
@@ -157,7 +157,7 @@ private struct SidebarRecordButton: View {
                 isRecording ? "Stop" : "Record",
                 systemImage: isRecording ? "stop.fill" : "circle.fill"
             )
-            .font(.system(size: 12, weight: .semibold))
+            .font(KeylooTypography.calloutSemibold)
             .foregroundColor(.white)
             .frame(maxWidth: .infinity)
         }
@@ -173,6 +173,7 @@ private struct SidebarRecordButton: View {
 private struct MacroSidebarRow: View {
     let macro: Macro
     let isSelected: Bool
+    private var metrics = KeylooScaledMetrics()
 
     private var iconBundleID: String? {
         if case .app(let bundleID, _) = macro.keyboardShortcutScope {
@@ -185,7 +186,7 @@ private struct MacroSidebarRow: View {
         HStack(spacing: 10) {
             ZStack {
                 if let bundleID = iconBundleID {
-                    AppIconView(bundleID: bundleID, size: 22)
+                    AppIconView(bundleID: bundleID, size: metrics.appIconSidebar)
                 } else {
                     RoundedRectangle(cornerRadius: 6)
                         .fill(
@@ -193,10 +194,10 @@ private struct MacroSidebarRow: View {
                                 ? KeylooTheme.selectedRowPillFill
                                 : KeylooTheme.accentSubtleFill
                         )
-                        .frame(width: 24, height: 24)
+                        .frame(width: metrics.appIconRow, height: metrics.appIconRow)
                         .overlay(
                             Image(systemName: "bolt.fill")
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(KeylooTypography.smallIconSemibold)
                                 .foregroundColor(isSelected ? KeylooTheme.onAccentText : KeylooTheme.accentText)
                         )
                 }
@@ -204,18 +205,19 @@ private struct MacroSidebarRow: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(macro.name)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(KeylooTypography.bodyMedium)
                     .foregroundColor(isSelected ? .white : .primary)
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 6) {
                     Text("\(macro.actions.count) \(macro.actions.count == 1 ? "step" : "steps")")
-                        .font(.system(size: 11))
+                        .font(KeylooTypography.footnote)
                         .foregroundColor(isSelected ? .white.opacity(0.82) : .secondary)
                     if !macro.keyboardShortcutScope.isGlobal {
                         Text("· \(macro.keyboardShortcutScope.displayName)")
-                            .font(.system(size: 11))
+                            .font(KeylooTypography.footnote)
                             .foregroundColor(isSelected ? .white.opacity(0.82) : .secondary)
-                            .lineLimit(1)
+                            .lineLimit(2)
                     }
                 }
             }
@@ -224,7 +226,7 @@ private struct MacroSidebarRow: View {
 
             if let shortcut = macro.keyboardShortcut {
                 Text(shortcut.displayString)
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .font(KeylooTypography.captionRoundedSemibold)
                     .foregroundColor(isSelected ? .white : .secondary)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 2)

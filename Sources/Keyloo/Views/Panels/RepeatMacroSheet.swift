@@ -8,6 +8,7 @@ public struct RepeatMacroSheet: View {
 
     @State private var count: Int = 3
     @Environment(\.dismiss) private var dismiss
+    private var metrics = KeylooScaledMetrics()
 
     public init(appState: AppState, macro: Macro) {
         self.appState = appState
@@ -17,21 +18,53 @@ public struct RepeatMacroSheet: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Repeat \"\(macro.name)\"")
-                .font(.headline)
+                .font(KeylooTypography.popoverTitle)
+                .fixedSize(horizontal: false, vertical: true)
 
-            HStack(spacing: 10) {
-                Text("Run")
-                TextField("Count", value: $count, format: .number)
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 70)
-                AccessibleLabeledStepper(
-                    label: "Repeat count",
-                    value: $count,
-                    in: 1...500
-                ) { currentCount in
-                    "\(currentCount) \(currentCount == 1 ? "time" : "times")"
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: metrics.controlSpacing) {
+                    Text("Run")
+                        .font(KeylooTypography.body)
+                    TextField("Count", value: $count, format: .number)
+                        .textFieldStyle(.roundedBorder)
+                        .font(KeylooTypography.body)
+                        .frame(
+                            minWidth: metrics.numericFieldWidth,
+                            idealWidth: metrics.numericFieldWidth,
+                            maxWidth: metrics.numericFieldWidth * 1.4
+                        )
+                    AccessibleLabeledStepper(
+                        label: "Repeat count",
+                        value: $count,
+                        in: 1...500
+                    ) { currentCount in
+                        "\(currentCount) \(currentCount == 1 ? "time" : "times")"
+                    }
+                    Text("times")
+                        .font(KeylooTypography.body)
                 }
-                Text("times")
+
+                VStack(alignment: .leading, spacing: metrics.controlSpacing) {
+                    Text("Run times")
+                        .font(KeylooTypography.body)
+                    HStack(spacing: metrics.controlSpacing) {
+                        TextField("Count", value: $count, format: .number)
+                            .textFieldStyle(.roundedBorder)
+                            .font(KeylooTypography.body)
+                            .frame(
+                                minWidth: metrics.numericFieldWidth,
+                                idealWidth: metrics.numericFieldWidth,
+                                maxWidth: metrics.numericFieldWidth * 1.4
+                            )
+                        AccessibleLabeledStepper(
+                            label: "Repeat count",
+                            value: $count,
+                            in: 1...500
+                        ) { currentCount in
+                            "\(currentCount) \(currentCount == 1 ? "time" : "times")"
+                        }
+                    }
+                }
             }
 
             HStack {
@@ -51,6 +84,10 @@ public struct RepeatMacroSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 340)
+        .frame(
+            minWidth: KeylooLayoutBounds.repeatSheetMinWidth,
+            idealWidth: KeylooLayoutBounds.repeatSheetIdealWidth,
+            maxWidth: KeylooLayoutBounds.repeatSheetMaxWidth
+        )
     }
 }
