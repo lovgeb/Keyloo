@@ -58,6 +58,7 @@ private final class WorkspaceObserverBag: @unchecked Sendable {
 public final class AppIconCache: ObservableObject {
     public typealias IconLoader = @Sendable (_ bundleID: String) -> NSImage?
     public typealias RunningAppsProvider = @MainActor () -> [RunningAppInfo]
+    public typealias WebBrowsersProvider = @Sendable () -> [(bundleID: String, name: String)]
 
     /// Optional notification `userInfo` key carrying a launched bundle identifier as a `String`
     /// (used in unit tests where `NSRunningApplication` instances cannot be constructed directly).
@@ -80,19 +81,31 @@ public final class AppIconCache: ObservableObject {
     /// `NSWorkspace.didTerminateApplicationNotification` fires.
     @Published public private(set) var runningApps: [RunningAppInfo] = []
 
+    /// Cached, deduplicated, case-insensitively sorted list of installed web browsers loaded
+    /// asynchronously on `workerQueue`.
+    @Published public private(set) var webBrowsers: [(bundleID: String, name: String)] = []
+
+    /// `true` once the initial asynchronous load of installed web browsers has completed.
+    @Published public private(set) var hasLoadedWebBrowsers: Bool = false
+
     public let fallbackIcon: NSImage
 
     private var entries: [String: IconCacheEntry] = [:]
     private var nextLoadToken: UInt64 = 1
+    private var isLoadingWebBrowsers = false
+    private var needsWebBrowsersRefresh = false
     private let iconLoader: IconLoader
     private let runningAppsProvider: RunningAppsProvider
+    private let webBrowsersProvider: WebBrowsersProvider
     private let workerQueue: DispatchQueue
     private let pendingLoadGroup = DispatchGroup()
+    private let pendingWebBrowserLoadGroup = DispatchGroup()
     private let observerBag: WorkspaceObserverBag
 
     public init(
         iconLoader: @escaping IconLoader = { AppIconCache.defaultIconLoader(bundleID: $0) },
         runningAppsProvider: @escaping RunningAppsProvider = { AppIconCache.defaultRunningApps() },
+        webBrowsersProvider: @escaping WebBrowsersProvider = { AppIconCache.defaultInstalledWebBrowsers() },
         notificationCenter: NotificationCenter? = nil,
         workerQueue: DispatchQueue = DispatchQueue(
             label: "app.keyloo.app-icon-cache",
@@ -105,6 +118,7 @@ public final class AppIconCache: ObservableObject {
         self.fallbackIcon = icon
         self.iconLoader = iconLoader
         self.runningAppsProvider = runningAppsProvider
+        self.webBrowsersProvider = webBrowsersProvider
         self.workerQueue = workerQueue
 
         let center = notificationCenter ?? NSWorkspace.shared.notificationCenter
@@ -198,24 +212,22 @@ public final class AppIconCache: ObservableObject {
         }
     }
 
-    public func installedWebBrowsers() -> [(bundleID: String, name: String)] {
-        guard let probeURL = URL(string: "https://example.com") else { return [] }
-        let urls = NSWorkspace.shared.urlsForApplications(toOpen: probeURL)
-        var seen = Set<String>()
-        var browsers: [(bundleID: String, name: String)] = []
-        for url in urls {
-            guard let bundle = Bundle(url: url),
-                  let bundleID = bundle.bundleIdentifier,
-                  !bundleID.isEmpty,
-                  seen.insert(bundleID.lowercased()).inserted else {
-                continue
+    /// Suspends until all currently in-flight background web browser loads have completed on `@MainActor`.
+    public func waitForPendingWebBrowserLoads() async {
+        await withCheckedContinuation { continuation in
+            pendingWebBrowserLoadGroup.notify(queue: .main) {
+                continuation.resume()
             }
-            let displayName = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
-                ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
-                ?? FileManager.default.displayName(atPath: url.path)
-            browsers.append((bundleID: bundleID, name: displayName))
         }
-        return browsers.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// Returns the cached list of installed web browsers immediately with zero main-thread I/O.
+    /// On the first call, kicks off a single coalesced background load on `workerQueue`.
+    public func installedWebBrowsers() -> [(bundleID: String, name: String)] {
+        if !hasLoadedWebBrowsers && !isLoadingWebBrowsers {
+            startWebBrowsersLoad()
+        }
+        return webBrowsers
     }
 
     // MARK: - Background Icon Loading
@@ -253,10 +265,51 @@ public final class AppIconCache: ObservableObject {
         }
     }
 
+    // MARK: - Background Web Browser Loading
+
+    private func startWebBrowsersLoad() {
+        isLoadingWebBrowsers = true
+
+        let provider = webBrowsersProvider
+        let group = pendingWebBrowserLoadGroup
+        group.enter()
+        workerQueue.async { [weak self] in
+            let loaded = AppIconCache.normalizeWebBrowsers(provider())
+            Task { @MainActor [weak self] in
+                self?.completeWebBrowsersLoad(loaded)
+                group.leave()
+            }
+        }
+    }
+
+    private func completeWebBrowsersLoad(_ updated: [(bundleID: String, name: String)]) {
+        if !Self.webBrowsersEqual(webBrowsers, updated) {
+            webBrowsers = updated
+        }
+        if !hasLoadedWebBrowsers {
+            hasLoadedWebBrowsers = true
+        }
+        isLoadingWebBrowsers = false
+
+        if needsWebBrowsersRefresh {
+            needsWebBrowsersRefresh = false
+            startWebBrowsersLoad()
+        }
+    }
+
+    private func refreshWebBrowsersIfNeeded() {
+        if isLoadingWebBrowsers {
+            needsWebBrowsersRefresh = true
+        } else if hasLoadedWebBrowsers {
+            startWebBrowsersLoad()
+        }
+    }
+
     // MARK: - Workspace Notifications
 
     private func handleApplicationDidLaunch(bundleID: String?) {
         refreshRunningApps()
+        refreshWebBrowsersIfNeeded()
 
         guard let bundleID = bundleID, !bundleID.isEmpty else { return }
         var invalidated = false
@@ -302,6 +355,51 @@ public final class AppIconCache: ObservableObject {
                   let name = app.localizedName,
                   app.activationPolicy == .regular else { return nil }
             return RunningAppInfo(bundleID: id, name: name)
+        }
+    }
+
+    public nonisolated static func defaultInstalledWebBrowsers() -> [(bundleID: String, name: String)] {
+        guard let probeURL = URL(string: "https://example.com") else { return [] }
+        let urls = NSWorkspace.shared.urlsForApplications(toOpen: probeURL)
+        var seen = Set<String>()
+        var browsers: [(bundleID: String, name: String)] = []
+        browsers.reserveCapacity(urls.count)
+        for url in urls {
+            guard let bundle = Bundle(url: url),
+                  let bundleID = bundle.bundleIdentifier,
+                  !bundleID.isEmpty,
+                  seen.insert(bundleID.lowercased()).inserted else {
+                continue
+            }
+            let displayName = (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+                ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
+                ?? FileManager.default.displayName(atPath: url.path)
+            browsers.append((bundleID: bundleID, name: displayName))
+        }
+        return browsers.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    private nonisolated static func normalizeWebBrowsers(
+        _ browsers: [(bundleID: String, name: String)]
+    ) -> [(bundleID: String, name: String)] {
+        var seen = Set<String>()
+        var unique: [(bundleID: String, name: String)] = []
+        unique.reserveCapacity(browsers.count)
+        for item in browsers where !item.bundleID.isEmpty && seen.insert(item.bundleID.lowercased()).inserted {
+            unique.append(item)
+        }
+        return unique.sorted {
+            $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+        }
+    }
+
+    private static func webBrowsersEqual(
+        _ lhs: [(bundleID: String, name: String)],
+        _ rhs: [(bundleID: String, name: String)]
+    ) -> Bool {
+        guard lhs.count == rhs.count else { return false }
+        return zip(lhs, rhs).allSatisfy {
+            $0.bundleID == $1.bundleID && $0.name == $1.name
         }
     }
 

@@ -688,7 +688,7 @@ public struct ActionRowView: View, Equatable {
                     .frame(maxWidth: metrics.browserPickerMaxWidth)
                 }
 
-                if !isKnownBrowser {
+                if iconCache.hasLoadedWebBrowsers && !isKnownBrowser {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: metrics.compactSpacing) {
                             Image(systemName: "exclamationmark.shield.fill")

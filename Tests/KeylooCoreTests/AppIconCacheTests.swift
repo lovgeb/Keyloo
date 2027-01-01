@@ -307,4 +307,196 @@ final class AppIconCacheTests: XCTestCase {
         XCTAssertLessThan(coldMainThreadElapsed, 0.02)
         XCTAssertLessThan(warmMainThreadElapsed, 0.01)
     }
+
+    @MainActor
+    func testInstalledWebBrowsersCachedAfterSingleBackgroundLoadAndCoalescesConcurrentCalls() async {
+        let loadStarted = DispatchSemaphore(value: 0)
+        let allowLoadFinish = DispatchSemaphore(value: 0)
+        let providerCalls = LockedBox(0)
+        let ranOnMainThread = LockedBox<Bool?>(nil)
+        let center = NotificationCenter()
+
+        let cache = AppIconCache(
+            iconLoader: { _ in nil },
+            runningAppsProvider: { [] },
+            webBrowsersProvider: {
+                providerCalls.withLock { $0 += 1 }
+                ranOnMainThread.withLock { $0 = Thread.isMainThread }
+                loadStarted.signal()
+                _ = allowLoadFinish.wait(timeout: .now() + 2.0)
+                return [
+                    (bundleID: "com.apple.Safari", name: "Safari"),
+                    (bundleID: "com.google.Chrome", name: "chrome"),
+                    (bundleID: "COM.APPLE.SAFARI", name: "Safari Duplicate"),
+                    (bundleID: "", name: "Empty ID"),
+                    (bundleID: "org.mozilla.firefox", name: "Firefox")
+                ]
+            },
+            notificationCenter: center
+        )
+
+        XCTAssertFalse(cache.hasLoadedWebBrowsers)
+        XCTAssertTrue(cache.webBrowsers.isEmpty)
+        XCTAssertEqual(providerCalls.withLock { $0 }, 0)
+
+        // First call kicks off a single background load and returns cached empty list immediately.
+        XCTAssertTrue(cache.installedWebBrowsers().isEmpty)
+        XCTAssertFalse(cache.hasLoadedWebBrowsers)
+        XCTAssertEqual(loadStarted.wait(timeout: .now() + 2.0), .success)
+
+        // Concurrent calls while the load is in flight must coalesce without starting another load.
+        for _ in 0..<10 {
+            XCTAssertTrue(cache.installedWebBrowsers().isEmpty)
+        }
+        XCTAssertFalse(cache.hasLoadedWebBrowsers)
+
+        allowLoadFinish.signal()
+        await cache.waitForPendingWebBrowserLoads()
+
+        XCTAssertEqual(providerCalls.withLock { $0 }, 1)
+        XCTAssertEqual(ranOnMainThread.withLock { $0 }, false)
+        XCTAssertTrue(cache.hasLoadedWebBrowsers)
+
+        let browsers = cache.installedWebBrowsers()
+        XCTAssertEqual(
+            browsers.map { $0.bundleID },
+            ["com.google.Chrome", "org.mozilla.firefox", "com.apple.Safari"]
+        )
+        XCTAssertEqual(
+            browsers.map { $0.name },
+            ["chrome", "Firefox", "Safari"]
+        )
+
+        // Repeated calls must return cached entries without invoking the provider again.
+        for _ in 0..<25 {
+            XCTAssertEqual(cache.installedWebBrowsers().count, 3)
+        }
+        await cache.waitForPendingWebBrowserLoads()
+        XCTAssertEqual(providerCalls.withLock { $0 }, 1)
+    }
+
+    @MainActor
+    func testDidLaunchNotificationRefreshesWebBrowsersAndQueuesFollowUpDuringActiveLoad() async {
+        let providerCalls = LockedBox(0)
+        let simulatedBrowsers = LockedBox<[(bundleID: String, name: String)]>([
+            (bundleID: "com.apple.Safari", name: "Safari")
+        ])
+        let secondLoadStarted = DispatchSemaphore(value: 0)
+        let allowSecondLoadFinish = DispatchSemaphore(value: 0)
+        let center = NotificationCenter()
+
+        let cache = AppIconCache(
+            iconLoader: { _ in nil },
+            runningAppsProvider: { [] },
+            webBrowsersProvider: {
+                let callIndex = providerCalls.withLock { count -> Int in
+                    count += 1
+                    return count
+                }
+                if callIndex == 2 {
+                    secondLoadStarted.signal()
+                    _ = allowSecondLoadFinish.wait(timeout: .now() + 2.0)
+                }
+                return simulatedBrowsers.withLock { $0 }
+            },
+            notificationCenter: center
+        )
+
+        // Initial load populates Safari.
+        _ = cache.installedWebBrowsers()
+        await cache.waitForPendingWebBrowserLoads()
+        XCTAssertEqual(providerCalls.withLock { $0 }, 1)
+        XCTAssertEqual(cache.installedWebBrowsers().map { $0.bundleID }, ["com.apple.Safari"])
+
+        // First launch notification starts refresh #2, which pauses while in flight.
+        simulatedBrowsers.withLock {
+            $0.append((bundleID: "org.mozilla.firefox", name: "Firefox"))
+        }
+        center.post(
+            name: NSWorkspace.didLaunchApplicationNotification,
+            object: nil,
+            userInfo: [AppIconCache.launchedBundleIDUserInfoKey: "org.mozilla.firefox"]
+        )
+        XCTAssertEqual(secondLoadStarted.wait(timeout: .now() + 2.0), .success)
+
+        // While refresh #2 is active, multiple launch notifications arrive; they must coalesce into
+        // one follow-up refresh (#3) so the newly installed browser appears without restarting.
+        simulatedBrowsers.withLock {
+            $0.append((bundleID: "company.thebrowser.Browser", name: "Arc"))
+        }
+        center.post(
+            name: NSWorkspace.didLaunchApplicationNotification,
+            object: nil,
+            userInfo: [AppIconCache.launchedBundleIDUserInfoKey: "company.thebrowser.Browser"]
+        )
+        center.post(
+            name: NSWorkspace.didLaunchApplicationNotification,
+            object: nil,
+            userInfo: [AppIconCache.launchedBundleIDUserInfoKey: "com.example.OtherApp"]
+        )
+
+        allowSecondLoadFinish.signal()
+        await cache.waitForPendingWebBrowserLoads()
+
+        XCTAssertEqual(providerCalls.withLock { $0 }, 3)
+        XCTAssertEqual(
+            cache.installedWebBrowsers().map { $0.bundleID },
+            ["company.thebrowser.Browser", "org.mozilla.firefox", "com.apple.Safari"]
+        )
+    }
+
+    @MainActor
+    func testBenchmark50RepeatedWebBrowserLookupsAvoidMainThreadLatency() async {
+        let slowBrowserProvider: @Sendable () -> [(bundleID: String, name: String)] = {
+            Thread.sleep(forTimeInterval: 0.002) // Simulated 2 ms LaunchServices + Info.plist lookup
+            return [
+                (bundleID: "com.apple.Safari", name: "Safari"),
+                (bundleID: "com.google.Chrome", name: "Google Chrome"),
+                (bundleID: "org.mozilla.firefox", name: "Firefox")
+            ]
+        }
+
+        // Before: 50 uncached synchronous lookups directly on @MainActor.
+        let syncStart = CFAbsoluteTimeGetCurrent()
+        for _ in 0..<50 {
+            _ = slowBrowserProvider()
+        }
+        let syncElapsed = CFAbsoluteTimeGetCurrent() - syncStart
+
+        // After: 50 repeated lookups through async cached AppIconCache on @MainActor.
+        let providerCalls = LockedBox(0)
+        let cache = AppIconCache(
+            iconLoader: { _ in nil },
+            runningAppsProvider: { [] },
+            webBrowsersProvider: {
+                providerCalls.withLock { $0 += 1 }
+                return slowBrowserProvider()
+            },
+            notificationCenter: NotificationCenter()
+        )
+
+        let coldStart = CFAbsoluteTimeGetCurrent()
+        for _ in 0..<50 {
+            _ = cache.installedWebBrowsers()
+        }
+        let coldMainThreadElapsed = CFAbsoluteTimeGetCurrent() - coldStart
+
+        await cache.waitForPendingWebBrowserLoads()
+
+        let warmStart = CFAbsoluteTimeGetCurrent()
+        for _ in 0..<50 {
+            _ = cache.installedWebBrowsers()
+        }
+        let warmMainThreadElapsed = CFAbsoluteTimeGetCurrent() - warmStart
+
+        XCTAssertEqual(providerCalls.withLock { $0 }, 1)
+        XCTAssertTrue(cache.hasLoadedWebBrowsers)
+        XCTAssertEqual(cache.installedWebBrowsers().count, 3)
+
+        // Main-thread time is dramatically lower than synchronous IPC on both cold and warm passes.
+        XCTAssertLessThan(coldMainThreadElapsed, syncElapsed)
+        XCTAssertLessThan(warmMainThreadElapsed, syncElapsed)
+        XCTAssertLessThan(coldMainThreadElapsed, 0.02)
+        XCTAssertLessThan(warmMainThreadElapsed, 0.01)
+    }
 }
