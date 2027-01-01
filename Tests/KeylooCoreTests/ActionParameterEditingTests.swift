@@ -145,6 +145,249 @@ final class ActionParameterEditingTests: XCTestCase {
         XCTAssertEqual(customFolder.summary, "Click Dock item \"Downloads\"")
     }
 
+    func testUpdatingDockItemNameClearsStaleBundleIDOrMatchesInstalledApp() {
+        let finderDock = MacroActionKind.dockItemClick(
+            itemName: "Finder",
+            targetBundleID: "com.apple.finder"
+        )
+        let installedApps = [
+            AppReference(bundleID: "com.apple.finder", name: "Finder"),
+            AppReference(bundleID: "com.apple.Safari", name: "Safari")
+        ]
+
+        // Editing to an unmatched custom name clears stale com.apple.finder
+        let renamedToDownloads = finderDock.updatingDockItemName(
+            "Downloads",
+            installedApps: installedApps
+        )
+        XCTAssertEqual(
+            renamedToDownloads,
+            .dockItemClick(itemName: "Downloads", targetBundleID: nil)
+        )
+
+        // Editing without an installed app list also clears stale com.apple.finder
+        let renamedWithoutApps = finderDock.updatingDockItemName("Safari")
+        XCTAssertEqual(
+            renamedWithoutApps,
+            .dockItemClick(itemName: "Safari", targetBundleID: nil)
+        )
+
+        // Editing to a matching installed app (case-insensitive) binds its bundle ID
+        let renamedToSafari = finderDock.updatingDockItemName(
+            "safari",
+            installedApps: installedApps
+        )
+        XCTAssertEqual(
+            renamedToSafari,
+            .dockItemClick(itemName: "Safari", targetBundleID: "com.apple.Safari")
+        )
+
+        // Keeping the same name preserves the existing bundle ID
+        let unchangedName = finderDock.updatingDockItemName("Finder")
+        XCTAssertEqual(
+            unchangedName,
+            .dockItemClick(itemName: "Finder", targetBundleID: "com.apple.finder")
+        )
+    }
+
+    func testClickStrategyValidationBlocksElementWithoutTargetAndSanitizesCoordinates() {
+        let manualClick = MacroAction(
+            kind: .systemClick(
+                button: .left,
+                clickCount: 1,
+                modifiers: [],
+                strategy: .screenRelative,
+                elementTarget: nil,
+                windowRelative: nil,
+                screenPoint: CodablePoint(x: 400, y: 300),
+                originalWindowSize: nil
+            )
+        )
+
+        XCTAssertFalse(manualClick.canSelectClickStrategy(.element))
+        XCTAssertTrue(manualClick.canSelectClickStrategy(.windowRelative))
+        XCTAssertTrue(manualClick.canSelectClickStrategy(.screenRelative))
+        XCTAssertEqual(manualClick.availableClickStrategies, [.windowRelative, .screenRelative])
+        XCTAssertFalse(manualClick.hasValidClickTarget(for: .element))
+        XCTAssertFalse(manualClick.hasValidClickTarget(for: .windowRelative))
+        XCTAssertTrue(manualClick.hasValidClickTarget(for: .screenRelative))
+
+        // Attempting to switch to .element without elementTarget is a no-op
+        let blocked = manualClick.kind.updatingClickStrategy(.element)
+        XCTAssertEqual(blocked, manualClick.kind)
+
+        // Switching to .windowRelative initializes default finite RelativePoint
+        let switchedToWindow = manualClick.kind.updatingClickStrategy(.windowRelative)
+        XCTAssertTrue(switchedToWindow.hasValidClickTarget(for: .windowRelative))
+        if case .systemClick(_, _, _, let strategy, _, let wp, _, _) = switchedToWindow {
+            XCTAssertEqual(strategy, .windowRelative)
+            XCTAssertEqual(wp, ClickCoordinateDefaults.windowRelative)
+        } else {
+            XCTFail("Expected .systemClick")
+        }
+
+        // Non-finite coordinates are rejected by hasValidClickTarget and replaced with defaults
+        let nonFiniteClick = MacroAction(
+            kind: .systemClick(
+                button: .left,
+                clickCount: 1,
+                modifiers: [],
+                strategy: .screenRelative,
+                elementTarget: nil,
+                windowRelative: RelativePoint(x: .nan, y: .infinity),
+                screenPoint: CodablePoint(x: .infinity, y: 10),
+                originalWindowSize: nil
+            )
+        )
+        XCTAssertFalse(nonFiniteClick.hasValidClickTarget(for: .windowRelative))
+        XCTAssertFalse(nonFiniteClick.hasValidClickTarget(for: .screenRelative))
+        let repairedWindow = nonFiniteClick.kind.updatingClickStrategy(.windowRelative)
+        XCTAssertTrue(repairedWindow.hasValidClickTarget(for: .windowRelative))
+
+        // Click with an elementTarget allows all three strategies
+        let elementClick = MacroAction(
+            kind: .systemClick(
+                button: .left,
+                clickCount: 1,
+                modifiers: [],
+                strategy: .element,
+                elementTarget: AXElementTarget(role: "AXButton", title: "Save"),
+                windowRelative: RelativePoint(x: 50, y: 60),
+                screenPoint: CodablePoint(x: 300, y: 200),
+                originalWindowSize: nil
+            )
+        )
+        XCTAssertTrue(elementClick.canSelectClickStrategy(.element))
+        XCTAssertEqual(elementClick.availableClickStrategies, ClickTargetStrategy.allCases)
+        XCTAssertTrue(elementClick.hasValidClickTarget(for: .element))
+    }
+
+    func testConversionEligibilityForTypedTextAndSystemClicks() {
+        let asciiTyped = MacroAction(kind: .typedText(text: "Hello 123"))
+        XCTAssertTrue(asciiTyped.canConvertTypedTextToPaste)
+        XCTAssertTrue(asciiTyped.canConvertTypedTextToKeystrokes)
+
+        let emptyTyped = MacroAction(kind: .typedText(text: ""))
+        XCTAssertTrue(emptyTyped.canConvertTypedTextToPaste)
+        XCTAssertFalse(emptyTyped.canConvertTypedTextToKeystrokes)
+        XCTAssertNil(emptyTyped.convertedTypedTextToKeystrokes())
+
+        let nonASCIITyped = MacroAction(kind: .typedText(text: "Hello 👋"))
+        XCTAssertTrue(nonASCIITyped.canConvertTypedTextToPaste)
+        XCTAssertFalse(nonASCIITyped.canConvertTypedTextToKeystrokes)
+        XCTAssertNil(nonASCIITyped.convertedTypedTextToKeystrokes())
+
+        let elementClickWithCoords = MacroAction(
+            kind: .systemClick(
+                button: .left,
+                clickCount: 1,
+                modifiers: [],
+                strategy: .element,
+                elementTarget: AXElementTarget(role: "AXButton", title: "OK"),
+                windowRelative: RelativePoint(x: 20, y: 30),
+                screenPoint: CodablePoint(x: 100, y: 200),
+                originalWindowSize: nil
+            )
+        )
+        XCTAssertTrue(elementClickWithCoords.canConvertClickToCoordinate)
+
+        let elementClickWithoutCoords = MacroAction(
+            kind: .systemClick(
+                button: .left,
+                clickCount: 1,
+                modifiers: [],
+                strategy: .element,
+                elementTarget: AXElementTarget(role: "AXButton", title: "OK"),
+                windowRelative: nil,
+                screenPoint: nil,
+                originalWindowSize: nil
+            )
+        )
+        XCTAssertFalse(elementClickWithoutCoords.canConvertClickToCoordinate)
+        XCTAssertNil(elementClickWithoutCoords.convertedClickToCoordinate())
+
+        let alreadyWindowClick = MacroAction(
+            kind: .systemClick(
+                button: .left,
+                clickCount: 1,
+                modifiers: [],
+                strategy: .windowRelative,
+                elementTarget: nil,
+                windowRelative: RelativePoint(x: 20, y: 30),
+                screenPoint: CodablePoint(x: 100, y: 200),
+                originalWindowSize: nil
+            )
+        )
+        XCTAssertFalse(alreadyWindowClick.canConvertClickToCoordinate)
+        XCTAssertNil(alreadyWindowClick.convertedClickToCoordinate())
+
+        let alreadyScreenClick = MacroAction(
+            kind: .systemClick(
+                button: .left,
+                clickCount: 1,
+                modifiers: [],
+                strategy: .screenRelative,
+                elementTarget: nil,
+                windowRelative: RelativePoint(x: 20, y: 30),
+                screenPoint: CodablePoint(x: 100, y: 200),
+                originalWindowSize: nil
+            )
+        )
+        XCTAssertFalse(alreadyScreenClick.canConvertClickToCoordinate)
+        XCTAssertNil(alreadyScreenClick.convertedClickToCoordinate())
+    }
+
+    @MainActor
+    func testAppStateEmitsToastOnNilConversionsWithoutRecordingUndo() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("keyloo-conversion-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let persistence = MacroStorePersistence(fileURL: tempDir.appendingPathComponent("macros.json"))
+
+        let nonASCIITyped = MacroAction(kind: .typedText(text: "Café"))
+        let coordClick = MacroAction(
+            kind: .systemClick(
+                button: .left,
+                clickCount: 1,
+                modifiers: [],
+                strategy: .screenRelative,
+                elementTarget: nil,
+                windowRelative: ClickCoordinateDefaults.windowRelative,
+                screenPoint: ClickCoordinateDefaults.screenPoint,
+                originalWindowSize: nil
+            )
+        )
+        let macro = Macro(name: "Conversion Test", actions: [nonASCIITyped, coordClick])
+        try persistence.save([macro])
+
+        let appState = AppState(
+            persistence: persistence,
+            persistenceDebounceInterval: 60.0
+        )
+        appState.undoRedo.clear()
+        appState.persistenceWriter.cancelPendingSave()
+
+        let writer = appState.persistenceWriter
+        addTeardownBlock {
+            writer.cancelPendingSave()
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        appState.convertTypedTextToKeystrokes(actionID: nonASCIITyped.id, in: macro.id)
+        XCTAssertNotNil(appState.statusMessage)
+        XCTAssertFalse(appState.canUndo)
+
+        appState.statusMessage = nil
+        appState.convertClickToCoordinate(actionID: coordClick.id, in: macro.id)
+        XCTAssertNotNil(appState.statusMessage)
+        XCTAssertFalse(appState.canUndo)
+
+        appState.statusMessage = nil
+        appState.convertTypedTextToPaste(actionID: coordClick.id, in: macro.id)
+        XCTAssertNotNil(appState.statusMessage)
+        XCTAssertFalse(appState.canUndo)
+    }
+
     func testWaitBeforeClampingAndAutoLaunchAppScopeRules() throws {
         let unscoped = MacroAction(kind: .typedText(text: "Hello"))
         XCTAssertEqual(unscoped.updatingWaitBeforeSeconds(-5).waitBeforeSeconds, 0)

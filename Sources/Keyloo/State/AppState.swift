@@ -1027,13 +1027,19 @@ public final class AppState {
     }
 
     public func convertTypedTextToPaste(actionID: UUID, in macroID: UUID) {
+        var didConvert = false
         mutateSingleAction(id: actionID, in: macroID) { action in
             guard let converted = action.convertedTypedTextToPaste() else { return }
             action = converted
+            didConvert = true
+        }
+        if !didConvert {
+            showToast("Only Type Text steps can be converted to Paste")
         }
     }
 
     public func convertTypedTextToKeystrokes(actionID: UUID, in macroID: UUID) {
+        var didConvert = false
         mutateActions(in: macroID) { actions in
             guard let idx = actions.firstIndex(where: { $0.id == actionID }),
                 let expanded = actions[idx].convertedTypedTextToKeystrokes()
@@ -1042,13 +1048,22 @@ public final class AppState {
             }
             actions.remove(at: idx)
             actions.insert(contentsOf: expanded, at: idx)
+            didConvert = true
+        }
+        if !didConvert {
+            showToast("Cannot split into keystrokes: text must be non-empty ASCII")
         }
     }
 
     public func convertClickToCoordinate(actionID: UUID, in macroID: UUID) {
+        var didConvert = false
         mutateSingleAction(id: actionID, in: macroID) { action in
             guard let converted = action.convertedClickToCoordinate() else { return }
             action = converted
+            didConvert = true
+        }
+        if !didConvert {
+            showToast("Click step is already coordinate-targeted or has no saved coordinates")
         }
     }
 
