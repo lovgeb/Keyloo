@@ -120,7 +120,7 @@ private struct FloatingHUDView: View {
     let onDismissFailure: @MainActor () -> Void
     let onErrorHUDHoverChanged: @MainActor (Bool) -> Void
     let canRepickElement: @MainActor (MacroRunFailure) -> Bool
-    private var metrics = KeylooScaledMetrics()
+    var metrics = KeylooScaledMetrics()
 
     private var isShowingFailure: Bool {
         !recorder.isRecording && !runner.isWaitingForCyborg && !runner.isRunning && runner.lastFailure != nil

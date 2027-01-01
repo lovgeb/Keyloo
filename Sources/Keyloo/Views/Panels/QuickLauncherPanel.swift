@@ -83,7 +83,7 @@ private struct QuickLauncherView: View {
     @State private var inlineStatusIsError: Bool = false
     @State private var inlineStatusTask: Task<Void, Never>?
     @FocusState private var focusedField: FocusTarget?
-    private var metrics = KeylooScaledMetrics()
+    var metrics = KeylooScaledMetrics()
 
     var body: some View {
         VStack(spacing: 0) {
