@@ -33,13 +33,13 @@ public struct ReducerOptions: Equatable, Sendable {
 }
 
 public struct IncrementalEventReducer: Sendable {
-    private struct ClickMeta: Sendable {
+    fileprivate struct ClickMeta: Sendable {
         var timestamp: TimeInterval
         var point: CodablePoint
         var appBundleID: String?
     }
 
-    private struct ActiveDragState: Sendable {
+    fileprivate struct ActiveDragState: Sendable {
         var button: MouseButtonType
         var modifiers: ModifierFlags
         var startPoint: CodablePoint
@@ -48,7 +48,7 @@ public struct IncrementalEventReducer: Sendable {
         var appScope: AppReference?
     }
 
-    private struct ScrollMeta: Sendable {
+    fileprivate struct ScrollMeta: Sendable {
         var timestamp: TimeInterval
         var appBundleID: String?
         var modifiers: ModifierFlags
