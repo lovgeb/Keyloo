@@ -10,29 +10,37 @@ extension Color {
 }
 
 /// Renders an adaptive WCAG 2.2 SC 1.4.11 compliant input/control boundary:
-/// 1pt `Color.keylooControlBorder` in idle state and 1.5pt `Color.keylooAccent` when highlighted.
+/// hairline `Color.keylooControlBorder` in idle state and active `Color.keylooAccent` when highlighted.
 public struct KeylooInputBorderModifier: ViewModifier {
     private let cornerRadius: CGFloat
     private let isHighlighted: Bool
 
-    public init(cornerRadius: CGFloat, isHighlighted: Bool = false) {
+    public init(
+        cornerRadius: CGFloat = KeylooTheme.CornerRadius.control,
+        isHighlighted: Bool = false
+    ) {
         self.cornerRadius = cornerRadius
         self.isHighlighted = isHighlighted
     }
 
     public func body(content: Content) -> some View {
         content.overlay(
-            RoundedRectangle(cornerRadius: cornerRadius)
-                .stroke(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(
                     isHighlighted ? Color.keylooAccent : Color.keylooControlBorder,
-                    lineWidth: isHighlighted ? 1.5 : 1
+                    lineWidth: isHighlighted
+                        ? KeylooTheme.BorderWidth.active
+                        : KeylooTheme.BorderWidth.hairline
                 )
         )
     }
 }
 
 extension View {
-    public func keylooInputBorder(cornerRadius: CGFloat, isHighlighted: Bool = false) -> some View {
+    public func keylooInputBorder(
+        cornerRadius: CGFloat = KeylooTheme.CornerRadius.control,
+        isHighlighted: Bool = false
+    ) -> some View {
         modifier(KeylooInputBorderModifier(cornerRadius: cornerRadius, isHighlighted: isHighlighted))
     }
 }

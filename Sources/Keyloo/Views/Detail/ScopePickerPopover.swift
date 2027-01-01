@@ -276,8 +276,7 @@ public struct ScopePickerPopover: View {
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 5)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Color(NSColor.controlBackgroundColor)))
-        .keylooInputBorder(cornerRadius: 6)
+        .keylooInputSurface()
     }
 
     private func appGroupHeader(_ title: String) -> some View {

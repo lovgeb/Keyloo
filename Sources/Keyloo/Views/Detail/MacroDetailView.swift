@@ -205,8 +205,7 @@ public struct MacroDetailView: View {
                         }
                         .padding(.horizontal, 9)
                         .padding(.vertical, 5)
-                        .background(RoundedRectangle(cornerRadius: 7).fill(Color(NSColor.controlBackgroundColor)))
-                        .keylooInputBorder(cornerRadius: 7)
+                        .keylooInputSurface()
                     }
                     .buttonStyle(.interactivePill(cornerRadius: 7))
                     .accessibilityLabel("Hotkey scope")
@@ -668,7 +667,10 @@ public struct MacroDetailView: View {
                             }
                         }
                         .padding(6)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(Color(NSColor.controlBackgroundColor)))
+                        .background(
+                            RoundedRectangle(cornerRadius: KeylooTheme.CornerRadius.control, style: .continuous)
+                                .fill(Color(NSColor.controlBackgroundColor))
+                        )
                     }
                 }
             }

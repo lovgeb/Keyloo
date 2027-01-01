@@ -117,11 +117,7 @@ public struct ClickStrategySelector: View {
             }
         }
         .padding(2)
-        .background(
-            RoundedRectangle(cornerRadius: 7)
-                .fill(Color(NSColor.controlBackgroundColor))
-        )
-        .keylooInputBorder(cornerRadius: 7)
+        .keylooInputSurface()
     }
 }
 

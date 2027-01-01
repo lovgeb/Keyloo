@@ -115,11 +115,7 @@ public struct SearchableAppPickerView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
-        .background(
-            RoundedRectangle(cornerRadius: 6)
-                .fill(Color(NSColor.controlBackgroundColor))
-        )
-        .keylooInputBorder(cornerRadius: 6)
+        .keylooInputSurface()
     }
 
     private func sectionHeader(_ title: String) -> some View {

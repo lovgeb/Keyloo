@@ -84,19 +84,7 @@ private struct ConflictPaletteView: View {
                 )
 
                 if let keystroke = store.triggeredKeystroke {
-                    Text(keystroke.displayString)
-                        .font(KeylooTypography.captionRoundedSemibold)
-                        .foregroundColor(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(
-                            RoundedRectangle(cornerRadius: 5)
-                                .fill(Color(NSColor.controlBackgroundColor))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 5)
-                                .stroke(Color(NSColor.separatorColor), lineWidth: 0.6)
-                        )
+                    KeycapBadge(keystroke.displayString, size: .compact)
                 }
 
                 Spacer(minLength: 8)
@@ -104,15 +92,7 @@ private struct ConflictPaletteView: View {
                 Button {
                     appState.hideConflictPalette(restorePreviousApp: true)
                 } label: {
-                    Text("ESC")
-                        .font(KeylooTypography.captionRoundedSemibold)
-                        .foregroundColor(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(
-                            RoundedRectangle(cornerRadius: 4)
-                                .fill(Color(NSColor.separatorColor).opacity(0.3))
-                        )
+                    KeycapBadge("ESC", size: .compact)
                 }
                 .buttonStyle(.interactiveSubtle(cornerRadius: 5))
                 .accessibilityLabel("Dismiss Conflict Palette")
@@ -205,7 +185,7 @@ private struct ConflictPaletteView: View {
     private func paletteRow(entry: ConflictPaletteEntry, isSelected: Bool) -> some View {
         HStack(spacing: 10) {
             ZStack {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                RoundedRectangle(cornerRadius: KeylooTheme.CornerRadius.control, style: .continuous)
                     .fill(isSelected ? KeylooTheme.selectedRowPillFill : KeylooTheme.accentSubtleFill)
                     .frame(width: 26, height: 26)
                 Text(entry.triggerKey ?? "•")

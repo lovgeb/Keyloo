@@ -2,10 +2,32 @@ import AppKit
 import KeylooCore
 import SwiftUI
 
-/// Dynamic color palette and semantic typography tokens for Keyloo views,
+/// Dynamic color palette, geometry, and semantic typography tokens for Keyloo views,
 /// automatically adapting to Light, Dark, macOS Increased Contrast appearances,
 /// and system Dynamic Type settings.
 public enum KeylooTheme {
+    // MARK: - Geometry Tokens
+
+    /// Canonical corner radii across Keyloo surfaces (4 tiers).
+    public enum CornerRadius {
+        /// Compact badges, shortcut keycaps, and inline pills (5pt).
+        public static let pill: CGFloat = 5
+        /// Form controls, input containers, interactive chips, and row highlights (7pt).
+        public static let control: CGFloat = 7
+        /// Action cards, empty-state tiles, and grouped containers (10pt).
+        public static let card: CGFloat = 10
+        /// Floating material panels such as HUD, Quick Launcher, and palettes (14pt).
+        public static let floatingPanel: CGFloat = 14
+    }
+
+    /// Canonical border stroke widths across Keyloo surfaces (2 tiers).
+    public enum BorderWidth {
+        /// Subtle hairline border for cards, pills, inputs, and floating panels (1pt).
+        public static let hairline: CGFloat = 1
+        /// Emphasized border for active, recording, highlighted, or error states (1.5pt).
+        public static let active: CGFloat = 1.5
+    }
+
     // MARK: - Typography
 
     /// Semantic SwiftUI typography tokens backed by native macOS text styles.

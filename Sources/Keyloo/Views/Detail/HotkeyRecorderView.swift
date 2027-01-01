@@ -69,7 +69,11 @@ public struct HotkeyRecorderView: View {
                     startCapture()
                 }
             } label: {
-                Group {
+                KeycapBadge(
+                    size: .interactive,
+                    style: keycapStyle,
+                    isBorderEmphasized: isCapturing
+                ) {
                     if isCapturing {
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 5) {
@@ -93,16 +97,6 @@ public struct HotkeyRecorderView: View {
                             .foregroundColor(.secondary)
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(
-                    RoundedRectangle(cornerRadius: 7)
-                        .fill(
-                            isCapturing
-                                ? KeylooTheme.accentSubtleFill
-                                : Color(NSColor.controlBackgroundColor)
-                        )
-                )
                 .background(
                     HotkeyRecorderAnchorView { view in
                         if anchorView !== view {
@@ -110,7 +104,6 @@ public struct HotkeyRecorderView: View {
                         }
                     }
                 )
-                .keylooInputBorder(cornerRadius: 7, isHighlighted: isCapturing)
             }
             .buttonStyle(
                 InteractivePillButtonStyle(
@@ -147,6 +140,13 @@ public struct HotkeyRecorderView: View {
         .onDisappear {
             coordinator.stopCapture(for: recorderID, announceCancellation: false)
         }
+    }
+
+    private var keycapStyle: KeycapBadgeStyle {
+        if isCapturing {
+            return .recording
+        }
+        return keystroke != nil ? .standard : .placeholder
     }
 
     private var captureCaptionText: String {

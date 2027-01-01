@@ -40,8 +40,7 @@ struct ActivateAppPickerView: View {
             .padding(.horizontal, 9)
             .padding(.vertical, 5)
             .frame(maxWidth: metrics.wideControlMaxWidth, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 7).fill(Color(NSColor.controlBackgroundColor)))
-            .keylooInputBorder(cornerRadius: 7)
+            .keylooInputSurface()
         }
         .buttonStyle(.interactivePill(cornerRadius: 7))
         .accessibilityLabel("Application to activate")

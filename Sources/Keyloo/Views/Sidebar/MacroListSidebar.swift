@@ -46,8 +46,7 @@ public struct MacroListSidebar: View {
             .frame(minHeight: 24)
             .padding(.horizontal, 9)
             .padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color(NSColor.controlBackgroundColor)))
-            .keylooInputBorder(cornerRadius: 8)
+            .keylooInputSurface()
             .padding(.horizontal, 12)
             .padding(.top, 10)
             .padding(.bottom, 8)
@@ -151,18 +150,11 @@ public struct MacroListSidebar: View {
 
     private var emptyLibraryState: some View {
         VStack(spacing: 8) {
-            RoundedRectangle(cornerRadius: 10)
-                .fill(Color(NSColor.controlBackgroundColor))
+            Image(systemName: "bolt.fill")
+                .font(KeylooTypography.bannerIcon)
+                .foregroundColor(.secondary)
                 .frame(width: 40, height: 40)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10)
-                        .stroke(KeylooTheme.controlBorder.opacity(0.6), lineWidth: 1)
-                )
-                .overlay(
-                    Image(systemName: "bolt.fill")
-                        .font(KeylooTypography.bannerIcon)
-                        .foregroundColor(.secondary)
-                )
+                .keylooCardSurface()
                 .accessibilityHidden(true)
 
             SectionHeading(
@@ -185,18 +177,11 @@ public struct MacroListSidebar: View {
         let trimmedQuery = searchStore.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
 
         return VStack(spacing: 8) {
-            RoundedRectangle(cornerRadius: 10)
-                .fill(Color(NSColor.controlBackgroundColor))
+            Image(systemName: "magnifyingglass")
+                .font(KeylooTypography.bannerIcon)
+                .foregroundColor(.secondary)
                 .frame(width: 40, height: 40)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10)
-                        .stroke(KeylooTheme.controlBorder.opacity(0.6), lineWidth: 1)
-                )
-                .overlay(
-                    Image(systemName: "magnifyingglass")
-                        .font(KeylooTypography.bannerIcon)
-                        .foregroundColor(.secondary)
-                )
+                .keylooCardSurface()
                 .accessibilityHidden(true)
 
             SectionHeading(
@@ -378,7 +363,7 @@ private struct MacroSidebarRow: View {
                 if let bundleID = iconBundleID {
                     AppIconView(bundleID: bundleID, size: metrics.appIconSidebar)
                 } else {
-                    RoundedRectangle(cornerRadius: 6)
+                    RoundedRectangle(cornerRadius: KeylooTheme.CornerRadius.control, style: .continuous)
                         .fill(
                             isActiveSelection
                                 ? KeylooTheme.selectedRowPillFill

@@ -330,8 +330,7 @@ public struct AccessibleTokenChipButton: View {
             .padding(.horizontal, 6)
             .padding(.vertical, 3)
             .frame(minHeight: 24)
-            .background(RoundedRectangle(cornerRadius: 5).fill(Color(NSColor.controlBackgroundColor)))
-            .keylooInputBorder(cornerRadius: 5)
+            .keylooInputSurface(cornerRadius: KeylooTheme.CornerRadius.pill)
         }
         .buttonStyle(.interactiveChip(cornerRadius: 5))
     }
