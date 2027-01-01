@@ -460,10 +460,7 @@ public enum AXElementInspector {
         guard let lists = copyElementArray(axDock, kAXChildrenAttribute) else { return false }
         for list in lists {
             guard let items = copyElementArray(list, kAXChildrenAttribute) else { continue }
-            if let match = items.first(where: {
-                let title = copyString($0, kAXTitleAttribute) ?? copyString($0, kAXDescriptionAttribute) ?? ""
-                return title.localizedCaseInsensitiveCompare(name) == .orderedSame
-            }) {
+            if let match = findMenuChild(named: name, in: items) {
                 return performPress(on: match)
             }
         }
@@ -642,42 +639,35 @@ public enum AXElementInspector {
             ancestors = collected
         }
 
-        var indexInParent = knownIndex
-        var neighbors: [String] = []
-        if let knownSiblings = knownSiblings {
-            if indexInParent == nil {
-                indexInParent = knownSiblings.firstIndex(where: { provider.isSameElement($0, element) })
-            }
-            if includeNeighbors {
-                neighbors = collectNeighbors(
-                    for: element,
-                    in: knownSiblings,
-                    elementIndex: indexInParent,
-                    parentID: parentID,
-                    siblingLabelCache: siblingLabelCache,
-                    provider: provider
-                )
-            }
-        } else if indexInParent == nil || includeNeighbors {
+        let siblings: [Provider.Element]?
+        if let knownSiblings {
+            siblings = knownSiblings
+        } else if knownIndex == nil || includeNeighbors {
             let parent = didFetchFirstParent
                 ? fetchedFirstParent
                 : provider.copyElement(element, kAXParentAttribute)
-            if let parent,
-               let siblings = provider.copyElementArray(parent, kAXChildrenAttribute) {
-                if indexInParent == nil {
-                    indexInParent = siblings.firstIndex(where: { provider.isSameElement($0, element) })
-                }
-                if includeNeighbors {
-                    neighbors = collectNeighbors(
-                        for: element,
-                        in: siblings,
-                        elementIndex: indexInParent,
-                        parentID: parentID,
-                        siblingLabelCache: siblingLabelCache,
-                        provider: provider
-                    )
-                }
-            }
+            siblings = parent.flatMap { provider.copyElementArray($0, kAXChildrenAttribute) }
+        } else {
+            siblings = nil
+        }
+
+        let indexInParent: Int?
+        let neighbors: [String]
+        if let siblings {
+            let resolved = resolveIndexAndNeighbors(
+                for: element,
+                in: siblings,
+                knownIndex: knownIndex,
+                includeNeighbors: includeNeighbors,
+                parentID: parentID,
+                siblingLabelCache: siblingLabelCache,
+                provider: provider
+            )
+            indexInParent = resolved.indexInParent
+            neighbors = resolved.neighbors
+        } else {
+            indexInParent = knownIndex
+            neighbors = []
         }
 
         return AXElementTarget(
@@ -692,6 +682,29 @@ public enum AXElementInspector {
             windowTitle: windowTitle,
             neighborTitles: neighbors
         )
+    }
+
+    private static func resolveIndexAndNeighbors<Provider: AXAttributeProvider>(
+        for element: Provider.Element,
+        in siblings: [Provider.Element],
+        knownIndex: Int?,
+        includeNeighbors: Bool,
+        parentID: Int?,
+        siblingLabelCache: SiblingLabelCache?,
+        provider: Provider
+    ) -> (indexInParent: Int?, neighbors: [String]) {
+        let indexInParent = knownIndex ?? siblings.firstIndex(where: { provider.isSameElement($0, element) })
+        let neighbors = includeNeighbors
+            ? collectNeighbors(
+                for: element,
+                in: siblings,
+                elementIndex: indexInParent,
+                parentID: parentID,
+                siblingLabelCache: siblingLabelCache,
+                provider: provider
+            )
+            : []
+        return (indexInParent, neighbors)
     }
 
     private static func frame(of element: AXUIElement) -> CGRect? {
@@ -709,11 +722,7 @@ public enum AXElementInspector {
     }
 
     private static func copyAttribute(_ element: AXUIElement, _ attribute: String) -> AnyObject? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else {
-            return nil
-        }
-        return value
+        systemProvider.copyAttribute(element, attribute)
     }
 
     private static func copyString(_ element: AXUIElement, _ attribute: String) -> String? {
@@ -721,12 +730,10 @@ public enum AXElementInspector {
     }
 
     private static func copyElement(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
-        guard let value = copyAttribute(element, attribute) else { return nil }
-        guard CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
-        return (value as! AXUIElement)
+        systemProvider.copyElement(element, attribute)
     }
 
     private static func copyElementArray(_ element: AXUIElement, _ attribute: String) -> [AXUIElement]? {
-        copyAttribute(element, attribute) as? [AXUIElement]
+        systemProvider.copyElementArray(element, attribute)
     }
 }
