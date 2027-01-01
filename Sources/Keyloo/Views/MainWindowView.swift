@@ -40,6 +40,20 @@ public struct MainWindowView: View {
 private struct PermissionBannerContainer: View {
     @ObservedObject var permissions: PermissionsManager
 
+    @ViewBuilder
+    private var actionButtons: some View {
+        Button("Grant Access") {
+            permissions.requestAccessibilityPrompt()
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.small)
+        Button("Open Settings") {
+            permissions.openAccessibilitySettings()
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+    }
+
     var body: some View {
         if !permissions.isAccessibilityTrusted {
             let bannerMessage = HStack(alignment: .top, spacing: 12) {
@@ -57,28 +71,19 @@ private struct PermissionBannerContainer: View {
                 }
             }
 
-            let bannerActions = HStack(spacing: 8) {
-                Button("Grant Access") {
-                    permissions.requestAccessibilityPrompt()
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                Button("Open Settings") {
-                    permissions.openAccessibilitySettings()
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            }
-
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
                     bannerMessage
                     Spacer()
-                    bannerActions
+                    HStack(spacing: 8) {
+                        actionButtons
+                    }
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     bannerMessage
-                    bannerActions
+                    WrappingHStack(horizontalSpacing: 8, verticalSpacing: 6) {
+                        actionButtons
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -94,6 +99,46 @@ private struct PermissionBannerContainer: View {
 private struct StoreStatusBannersContainer: View {
     let appState: AppState
     @ObservedObject var libraryStore: MacroLibraryStore
+
+    @ViewBuilder
+    private var blockedActionButtons: some View {
+        if libraryStore.storeCorruptionBackupURL != nil {
+            Button("Reveal Backup") {
+                appState.revealCorruptedBackupInFinder()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        Button("Retry Load") {
+            appState.retryLoadMacros()
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        Button("Resume Saving") {
+            appState.acceptRecoveryAndResumeSaving()
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.small)
+        Button("Reset Defaults") {
+            appState.resetStoreToStarterDefaults()
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+    }
+
+    @ViewBuilder
+    private var saveErrorActionButtons: some View {
+        Button("Retry Save") {
+            appState.persistMacrosImmediately()
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.small)
+        Button("Dismiss") {
+            libraryStore.persistenceErrorMessage = nil
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+    }
 
     var body: some View {
         if libraryStore.isPersistenceBlocked {
@@ -123,40 +168,19 @@ private struct StoreStatusBannersContainer: View {
                 }
             }
 
-            let blockedActions = HStack(spacing: 8) {
-                if libraryStore.storeCorruptionBackupURL != nil {
-                    Button("Reveal Backup") {
-                        appState.revealCorruptedBackupInFinder()
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                }
-                Button("Retry Load") {
-                    appState.retryLoadMacros()
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                Button("Resume Saving") {
-                    appState.acceptRecoveryAndResumeSaving()
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                Button("Reset Defaults") {
-                    appState.resetStoreToStarterDefaults()
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            }
-
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
                     blockedMessage
                     Spacer()
-                    blockedActions
+                    HStack(spacing: 8) {
+                        blockedActionButtons
+                    }
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     blockedMessage
-                    blockedActions
+                    WrappingHStack(horizontalSpacing: 8, verticalSpacing: 6) {
+                        blockedActionButtons
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -176,28 +200,19 @@ private struct StoreStatusBannersContainer: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            let saveErrorActions = HStack(spacing: 8) {
-                Button("Retry Save") {
-                    appState.persistMacrosImmediately()
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                Button("Dismiss") {
-                    libraryStore.persistenceErrorMessage = nil
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            }
-
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) {
                     saveErrorMessage
                     Spacer()
-                    saveErrorActions
+                    HStack(spacing: 8) {
+                        saveErrorActionButtons
+                    }
                 }
                 VStack(alignment: .leading, spacing: 8) {
                     saveErrorMessage
-                    saveErrorActions
+                    WrappingHStack(horizontalSpacing: 8, verticalSpacing: 6) {
+                        saveErrorActionButtons
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
