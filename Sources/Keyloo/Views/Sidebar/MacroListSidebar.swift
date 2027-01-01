@@ -29,12 +29,13 @@ public struct MacroListSidebar: View {
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
                 if !searchStore.searchQuery.isEmpty {
-                    Button {
+                    AccessibleIconButton(
+                        systemImage: "xmark.circle.fill",
+                        label: "Clear search",
+                        iconFont: .system(size: 11),
+                        iconColor: .secondary
+                    ) {
                         searchStore.searchQuery = ""
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 11))
-                            .foregroundColor(.secondary)
                     }
                     .buttonStyle(.plain)
                 }

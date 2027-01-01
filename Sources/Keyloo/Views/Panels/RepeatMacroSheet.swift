@@ -24,8 +24,13 @@ public struct RepeatMacroSheet: View {
                 TextField("Count", value: $count, format: .number)
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 70)
-                Stepper("", value: $count, in: 1...500)
-                    .labelsHidden()
+                AccessibleLabeledStepper(
+                    label: "Repeat count",
+                    value: $count,
+                    in: 1...500
+                ) { currentCount in
+                    "\(currentCount) \(currentCount == 1 ? "time" : "times")"
+                }
                 Text("times")
             }
 
