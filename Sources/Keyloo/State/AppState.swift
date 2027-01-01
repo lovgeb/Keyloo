@@ -495,16 +495,26 @@ public final class AppState {
         shortcutRecognizer.cyborgContinueHotkey = currentPreferences.cyborgContinueHotkey
         let entries:
             [(id: String, name: String, keystroke: Keystroke?, action: @MainActor @Sendable (AppState) -> Void)] = [
-            ("quick-launcher", "Quick Launcher", currentPreferences.quickLauncherHotkey, { $0.toggleQuickLauncher() }),
-            ("quick-record", "Quick Record", currentPreferences.quickRecordHotkey, { $0.toggleQuickRecord() }),
-            ("run-last", "Run Last Recorded", currentPreferences.runLastRecordedHotkey, { $0.runLastRecordedMacro() }),
-            (
-                "repeat-last",
-                "Repeat Last Recorded",
-                currentPreferences.repeatLastRecordedHotkey,
-                { $0.promptRepeatLastRecordedMacro() }
-            )
-        ]
+                (
+                    "quick-launcher",
+                    "Quick Launcher",
+                    currentPreferences.quickLauncherHotkey,
+                    { $0.toggleQuickLauncher() }
+                ),
+                ("quick-record", "Quick Record", currentPreferences.quickRecordHotkey, { $0.toggleQuickRecord() }),
+                (
+                    "run-last",
+                    "Run Last Recorded",
+                    currentPreferences.runLastRecordedHotkey,
+                    { $0.runLastRecordedMacro() }
+                ),
+                (
+                    "repeat-last",
+                    "Repeat Last Recorded",
+                    currentPreferences.repeatLastRecordedHotkey,
+                    { $0.promptRepeatLastRecordedMacro() }
+                )
+            ]
         shortcutRecognizer.globalActions = entries.compactMap { entry in
             guard let keystroke = entry.keystroke else { return nil }
             let action = entry.action

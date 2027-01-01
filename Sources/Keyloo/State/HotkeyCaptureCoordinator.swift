@@ -46,9 +46,10 @@ public final class HotkeyCaptureCoordinator: ObservableObject {
         self.installLocalMonitor = installLocalMonitor
         self.removeLocalMonitor = removeLocalMonitor
         self.notificationCenter = notificationCenter
-        self.announceHandler = announceHandler ?? { message in
-            AccessibilityAnnouncer.shared.announce(message, priority: .high)
-        }
+        self.announceHandler =
+            announceHandler ?? { message in
+                AccessibilityAnnouncer.shared.announce(message, priority: .high)
+            }
     }
 
     public var isCapturing: Bool {
