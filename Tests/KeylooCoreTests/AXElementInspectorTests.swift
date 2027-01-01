@@ -585,4 +585,108 @@ final class AXElementInspectorTests: XCTestCase {
         )
         XCTAssertNil(provider.requestedAttributesByNodeID["item-59"])
     }
+
+    func testBuildTargetWithKnownSiblingsAndNilIndexResolvesIndexAndNeighborsWithoutParentFetch() {
+        let window = MockAXNode(id: "window", role: "AXWindow", title: "Settings")
+        let toolbar = MockAXNode(id: "toolbar", role: "AXToolbar")
+        let sibling1 = MockAXNode(id: "sib-1", role: "AXButton", title: "Back")
+        let targetNode = MockAXNode(id: "target", role: "AXButton", title: "Save")
+        let sibling2 = MockAXNode(id: "sib-2", role: "AXButton", description: "Cancel")
+
+        window.addChild(toolbar)
+        toolbar.addChild(sibling1)
+        toolbar.addChild(targetNode)
+        toolbar.addChild(sibling2)
+
+        let provider = MockAXProvider(supportsBatching: true)
+        let target = AXElementInspector.buildTarget(
+            from: targetNode,
+            windowTitle: "Settings",
+            knownRole: "AXButton",
+            includeValuePreview: false,
+            includeNeighbors: true,
+            knownAncestors: ["AXWindow", "AXToolbar"],
+            knownIndex: nil,
+            knownSiblings: toolbar.children,
+            provider: provider
+        )
+
+        XCTAssertEqual(target.indexInParent, 1)
+        XCTAssertEqual(target.neighborTitles, ["Back", "Cancel"])
+        XCTAssertEqual(provider.elementCalls, 0)
+        XCTAssertEqual(provider.elementArrayCalls, 0)
+        XCTAssertFalse(provider.requestedAttributes.contains(kAXParentAttribute))
+        XCTAssertFalse(provider.requestedAttributes.contains(kAXChildrenAttribute))
+    }
+
+    func testBuildTargetWithKnownIndexAndNoNeighborsSkipsParentAndChildrenFetch() {
+        let window = MockAXNode(id: "window", role: "AXWindow", title: "Settings")
+        let toolbar = MockAXNode(id: "toolbar", role: "AXToolbar")
+        let sibling1 = MockAXNode(id: "sib-1", role: "AXButton", title: "Back")
+        let targetNode = MockAXNode(id: "target", role: "AXButton", title: "Save")
+        let sibling2 = MockAXNode(id: "sib-2", role: "AXButton", description: "Cancel")
+
+        window.addChild(toolbar)
+        toolbar.addChild(sibling1)
+        toolbar.addChild(targetNode)
+        toolbar.addChild(sibling2)
+
+        let provider = MockAXProvider(supportsBatching: true)
+        let target = AXElementInspector.buildTarget(
+            from: targetNode,
+            windowTitle: "Settings",
+            knownRole: "AXButton",
+            includeValuePreview: false,
+            includeNeighbors: false,
+            knownAncestors: ["AXWindow", "AXToolbar"],
+            knownIndex: 1,
+            knownSiblings: nil,
+            provider: provider
+        )
+
+        XCTAssertEqual(target.indexInParent, 1)
+        XCTAssertTrue(target.neighborTitles.isEmpty)
+        XCTAssertEqual(provider.elementCalls, 0)
+        XCTAssertEqual(provider.elementArrayCalls, 0)
+        XCTAssertFalse(provider.requestedAttributes.contains(kAXParentAttribute))
+        XCTAssertFalse(provider.requestedAttributes.contains(kAXChildrenAttribute))
+    }
+
+    func testBuildTargetReusesFirstParentWhenResolvingSiblingsWithoutKnownAncestors() {
+        let window = MockAXNode(id: "window", role: "AXWindow", title: "Settings")
+        let toolbar = MockAXNode(id: "toolbar", role: "AXToolbar")
+        let sibling1 = MockAXNode(id: "sib-1", role: "AXButton", title: "Back")
+        let targetNode = MockAXNode(id: "target", role: "AXButton", title: "Save")
+        let sibling2 = MockAXNode(id: "sib-2", role: "AXButton", description: "Cancel")
+
+        window.addChild(toolbar)
+        toolbar.addChild(sibling1)
+        toolbar.addChild(targetNode)
+        toolbar.addChild(sibling2)
+
+        let provider = MockAXProvider(supportsBatching: true)
+        let target = AXElementInspector.buildTarget(
+            from: targetNode,
+            windowTitle: "Settings",
+            knownRole: "AXButton",
+            includeValuePreview: false,
+            includeNeighbors: true,
+            knownAncestors: nil,
+            knownIndex: nil,
+            knownSiblings: nil,
+            provider: provider
+        )
+
+        XCTAssertEqual(target.ancestorRoles, ["AXWindow", "AXToolbar"])
+        XCTAssertEqual(target.indexInParent, 1)
+        XCTAssertEqual(target.neighborTitles, ["Back", "Cancel"])
+        let targetParentRequests = provider.requestedAttributesByNodeID["target", default: []]
+            .filter { $0 == kAXParentAttribute }
+        XCTAssertEqual(
+            targetParentRequests.count,
+            1,
+            "buildTarget should reuse fetchedFirstParent instead of querying kAXParentAttribute twice on target"
+        )
+        XCTAssertEqual(provider.elementArrayCalls, 1)
+    }
 }
