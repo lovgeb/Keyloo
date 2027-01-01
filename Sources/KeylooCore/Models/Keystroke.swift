@@ -92,6 +92,14 @@ public struct Keystroke: Codable, Hashable, Sendable {
     }
 }
 
+/// Capture behavior mode for `HotkeyRecorderView` and `HotkeyCaptureAction`.
+public enum HotkeyRecorderMode: Equatable, Sendable {
+    /// Optional shortcut binding: shows Clear button when set; unmodified Escape cancels and unmodified Delete clears.
+    case clearableShortcut
+    /// Required keystroke binding (e.g. Press Key steps): hides Clear button and records unmodified Escape and Delete.
+    case requiredKeystroke
+}
+
 /// Pure decision helper mapping a keyDown event during hotkey capture to a recorder action.
 public enum HotkeyCaptureAction: Equatable, Sendable {
     /// Cancel capture and pass the event through to AppKit (e.g., Tab / Shift+Tab focus navigation).
@@ -118,6 +126,31 @@ public enum HotkeyCaptureAction: Equatable, Sendable {
         }
         if allowsClear && keyCode == KeyCode.delete.virtualKeyCode && modifiers.hotkeyComparable.isEmpty {
             return .clear
+        }
+        if let key = KeyCode(keyCode: keyCode) {
+            return .record(Keystroke(key: key, modifiers: modifiers))
+        }
+        return .ignore
+    }
+
+    public static func evaluate(
+        keyCode: UInt16,
+        modifiers: ModifierFlags,
+        mode: HotkeyRecorderMode
+    ) -> HotkeyCaptureAction {
+        if keyCode == KeyCode.tab.virtualKeyCode && !modifiers.hasNonShiftModifier {
+            return .cancelAndPassThrough
+        }
+        switch mode {
+        case .clearableShortcut:
+            if keyCode == KeyCode.escape.virtualKeyCode && modifiers.hotkeyComparable.isEmpty {
+                return .cancel
+            }
+            if keyCode == KeyCode.delete.virtualKeyCode && modifiers.hotkeyComparable.isEmpty {
+                return .clear
+            }
+        case .requiredKeystroke:
+            break
         }
         if let key = KeyCode(keyCode: keyCode) {
             return .record(Keystroke(key: key, modifiers: modifiers))

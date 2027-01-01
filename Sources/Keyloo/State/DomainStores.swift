@@ -80,11 +80,17 @@ public struct KeylooPreferences: Codable, Equatable {
     public var enableURLTriggers: Bool = false
     public var confirmURLTriggers: Bool = true
 
-    public var quickLauncherHotkey: Keystroke = Keystroke(key: .space, modifiers: [.option, .command])
-    public var quickRecordHotkey: Keystroke = Keystroke(key: .r, modifiers: [.control, .option, .command])
-    public var runLastRecordedHotkey: Keystroke = Keystroke(key: .l, modifiers: [.control, .option, .command])
-    public var repeatLastRecordedHotkey: Keystroke = Keystroke(key: .p, modifiers: [.control, .option, .command])
-    public var cyborgContinueHotkey: Keystroke = Keystroke(key: .return, modifiers: [.control, .option])
+    public static let defaultQuickLauncherHotkey = Keystroke(key: .space, modifiers: [.option, .command])
+    public static let defaultQuickRecordHotkey = Keystroke(key: .r, modifiers: [.control, .option, .command])
+    public static let defaultRunLastRecordedHotkey = Keystroke(key: .l, modifiers: [.control, .option, .command])
+    public static let defaultRepeatLastRecordedHotkey = Keystroke(key: .p, modifiers: [.control, .option, .command])
+    public static let defaultCyborgContinueHotkey = Keystroke(key: .return, modifiers: [.control, .option])
+
+    public var quickLauncherHotkey: Keystroke? = KeylooPreferences.defaultQuickLauncherHotkey
+    public var quickRecordHotkey: Keystroke? = KeylooPreferences.defaultQuickRecordHotkey
+    public var runLastRecordedHotkey: Keystroke? = KeylooPreferences.defaultRunLastRecordedHotkey
+    public var repeatLastRecordedHotkey: Keystroke? = KeylooPreferences.defaultRepeatLastRecordedHotkey
+    public var cyborgContinueHotkey: Keystroke = KeylooPreferences.defaultCyborgContinueHotkey
 
     public init() {}
 
@@ -117,20 +123,41 @@ public struct KeylooPreferences: Codable, Equatable {
         self.enableURLTriggers = try container.decodeIfPresent(Bool.self, forKey: .enableURLTriggers) ?? false
         self.confirmURLTriggers = try container.decodeIfPresent(Bool.self, forKey: .confirmURLTriggers) ?? true
         self.quickLauncherHotkey =
-            try container.decodeIfPresent(Keystroke.self, forKey: .quickLauncherHotkey)
-            ?? Keystroke(key: .space, modifiers: [.option, .command])
+            container.contains(.quickLauncherHotkey)
+            ? try container.decodeIfPresent(Keystroke.self, forKey: .quickLauncherHotkey)
+            : Self.defaultQuickLauncherHotkey
         self.quickRecordHotkey =
-            try container.decodeIfPresent(Keystroke.self, forKey: .quickRecordHotkey)
-            ?? Keystroke(key: .r, modifiers: [.control, .option, .command])
+            container.contains(.quickRecordHotkey)
+            ? try container.decodeIfPresent(Keystroke.self, forKey: .quickRecordHotkey)
+            : Self.defaultQuickRecordHotkey
         self.runLastRecordedHotkey =
-            try container.decodeIfPresent(Keystroke.self, forKey: .runLastRecordedHotkey)
-            ?? Keystroke(key: .l, modifiers: [.control, .option, .command])
+            container.contains(.runLastRecordedHotkey)
+            ? try container.decodeIfPresent(Keystroke.self, forKey: .runLastRecordedHotkey)
+            : Self.defaultRunLastRecordedHotkey
         self.repeatLastRecordedHotkey =
-            try container.decodeIfPresent(Keystroke.self, forKey: .repeatLastRecordedHotkey)
-            ?? Keystroke(key: .p, modifiers: [.control, .option, .command])
+            container.contains(.repeatLastRecordedHotkey)
+            ? try container.decodeIfPresent(Keystroke.self, forKey: .repeatLastRecordedHotkey)
+            : Self.defaultRepeatLastRecordedHotkey
         self.cyborgContinueHotkey =
             try container.decodeIfPresent(Keystroke.self, forKey: .cyborgContinueHotkey)
-            ?? Keystroke(key: .return, modifiers: [.control, .option])
+            ?? Self.defaultCyborgContinueHotkey
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(launchAtLogin, forKey: .launchAtLogin)
+        try container.encode(showMenuBarIcon, forKey: .showMenuBarIcon)
+        try container.encode(hideMainWindowOnClose, forKey: .hideMainWindowOnClose)
+        try container.encode(enableMouseWiggleAbort, forKey: .enableMouseWiggleAbort)
+        try container.encode(insertWaitThresholdEnabled, forKey: .insertWaitThresholdEnabled)
+        try container.encode(insertWaitThresholdSeconds, forKey: .insertWaitThresholdSeconds)
+        try container.encode(enableURLTriggers, forKey: .enableURLTriggers)
+        try container.encode(confirmURLTriggers, forKey: .confirmURLTriggers)
+        try container.encode(quickLauncherHotkey, forKey: .quickLauncherHotkey)
+        try container.encode(quickRecordHotkey, forKey: .quickRecordHotkey)
+        try container.encode(runLastRecordedHotkey, forKey: .runLastRecordedHotkey)
+        try container.encode(repeatLastRecordedHotkey, forKey: .repeatLastRecordedHotkey)
+        try container.encode(cyborgContinueHotkey, forKey: .cyborgContinueHotkey)
     }
 
     public func hasDifferentGlobalHotkeys(from other: KeylooPreferences) -> Bool {
@@ -160,13 +187,21 @@ public final class PreferencesStore: ObservableObject {
     public init() {}
 
     public var globalActionDefinitions: [(name: String, keystroke: Keystroke)] {
-        [
-            ("Quick Launcher", preferences.quickLauncherHotkey),
-            ("Quick Record", preferences.quickRecordHotkey),
-            ("Run Last Recorded", preferences.runLastRecordedHotkey),
-            ("Repeat Last Recorded", preferences.repeatLastRecordedHotkey),
-            ("Continue Cyborg Wait", preferences.cyborgContinueHotkey)
-        ]
+        var definitions: [(name: String, keystroke: Keystroke)] = []
+        if let quickLauncherHotkey = preferences.quickLauncherHotkey {
+            definitions.append(("Quick Launcher", quickLauncherHotkey))
+        }
+        if let quickRecordHotkey = preferences.quickRecordHotkey {
+            definitions.append(("Quick Record", quickRecordHotkey))
+        }
+        if let runLastRecordedHotkey = preferences.runLastRecordedHotkey {
+            definitions.append(("Run Last Recorded", runLastRecordedHotkey))
+        }
+        if let repeatLastRecordedHotkey = preferences.repeatLastRecordedHotkey {
+            definitions.append(("Repeat Last Recorded", repeatLastRecordedHotkey))
+        }
+        definitions.append(("Continue Cyborg Wait", preferences.cyborgContinueHotkey))
+        return definitions
     }
 }
 
