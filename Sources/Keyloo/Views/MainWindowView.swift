@@ -31,9 +31,7 @@ public struct MainWindowView: View {
             ToastOverlayView(feedbackStore: appState.feedbackStore)
         }
         .background {
-            RepeatSheetPresenter(appState: appState, selectionStore: appState.selectionStore)
             ImportSheetPresenter(appState: appState, libraryStore: appState.libraryStore)
-            AlertPresenter(feedbackStore: appState.feedbackStore)
         }
     }
 }
@@ -275,23 +273,6 @@ private struct ToastOverlayView: View {
 }
 
 @MainActor
-private struct RepeatSheetPresenter: View {
-    let appState: AppState
-    @ObservedObject var selectionStore: MacroSelectionStore
-
-    var body: some View {
-        Color.clear
-            .allowsHitTesting(false)
-            .sheet(isPresented: $selectionStore.isRepeatSheetVisible) {
-                if let id = selectionStore.repeatTargetMacroID,
-                   let macro = appState.macros.first(where: { $0.id == id }) {
-                    RepeatMacroSheet(appState: appState, macro: macro)
-                }
-            }
-    }
-}
-
-@MainActor
 private struct ImportSheetPresenter: View {
     let appState: AppState
     @ObservedObject var libraryStore: MacroLibraryStore
@@ -312,32 +293,6 @@ private struct ImportSheetPresenter: View {
                         sourceName: libraryStore.pendingImportSourceName ?? "Macro Bundle"
                     )
                 }
-            }
-    }
-}
-
-@MainActor
-private struct AlertPresenter: View {
-    @ObservedObject var feedbackStore: FeedbackStore
-
-    var body: some View {
-        Color.clear
-            .allowsHitTesting(false)
-            .alert(
-                feedbackStore.alertTitle ?? "Notice",
-                isPresented: Binding(
-                    get: { feedbackStore.alertMessage != nil },
-                    set: {
-                        if !$0 {
-                            feedbackStore.alertMessage = nil
-                            feedbackStore.alertTitle = nil
-                        }
-                    }
-                )
-            ) {
-                Button("OK", role: .cancel) {}
-            } message: {
-                Text(feedbackStore.alertMessage ?? "")
             }
     }
 }

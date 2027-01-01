@@ -341,6 +341,90 @@ final class QuickLauncherMatcherTests: XCTestCase {
         XCTAssertNil(QuickLauncherMatcher.selectionAnnouncement(for: results, selectedIndex: 2))
     }
 
+    func testContextMatchKindDistinguishesAppWebsiteAndNone() {
+        let globalMacro = Macro(
+            name: "Global Snippet",
+            keyboardShortcutScope: .global
+        )
+        let appMacro = Macro(
+            name: "Safari Tab Action",
+            keyboardShortcutScope: .app(bundleID: "com.apple.Safari", appName: "Safari")
+        )
+        let siteMacro = Macro(
+            name: "GitHub PR Action",
+            keyboardShortcutScope: .website(host: "github.com")
+        )
+        let all = [globalMacro, appMacro, siteMacro]
+
+        // Matching Safari + github.com distinguishes .app vs .website vs .none
+        let matched = QuickLauncherMatcher.match(
+            query: "",
+            in: all,
+            activeAppBundleID: "com.apple.Safari",
+            activeWebsiteHost: "github.com"
+        )
+        let byID = Dictionary(uniqueKeysWithValues: matched.map { ($0.macro.id, $0) })
+
+        XCTAssertEqual(byID[globalMacro.id]?.contextMatchKind, QuickLauncherContextMatchKind.none)
+        XCTAssertEqual(byID[globalMacro.id]?.matchesCurrentContext, false)
+        XCTAssertNil(byID[globalMacro.id]?.contextMatchKind.badgeTitle)
+
+        XCTAssertEqual(byID[appMacro.id]?.contextMatchKind, .app)
+        XCTAssertEqual(byID[appMacro.id]?.matchesCurrentContext, true)
+        XCTAssertEqual(byID[appMacro.id]?.contextMatchKind.badgeTitle, "CURRENT APP")
+
+        XCTAssertEqual(byID[siteMacro.id]?.contextMatchKind, .website)
+        XCTAssertEqual(byID[siteMacro.id]?.matchesCurrentContext, true)
+        XCTAssertEqual(byID[siteMacro.id]?.contextMatchKind.badgeTitle, "CURRENT SITE")
+
+        // Nil external context (e.g. Keyloo frontmost or cleared on hide) gives .none for all scopes
+        let cleared = QuickLauncherMatcher.match(
+            query: "",
+            in: all,
+            activeAppBundleID: nil,
+            activeWebsiteHost: nil
+        )
+        for result in cleared {
+            XCTAssertEqual(result.contextMatchKind, .none)
+            XCTAssertFalse(result.matchesCurrentContext)
+            XCTAssertNil(result.contextMatchKind.badgeTitle)
+        }
+    }
+
+    func testQuickLauncherContextResolveClearsStaleSelfAndNilContext() {
+        let keylooApp = AppReference(bundleID: "app.keyloo.Keyloo", name: "Keyloo")
+        let safariApp = AppReference(bundleID: "com.apple.Safari", name: "Safari")
+
+        // When frontmost app is nil, context is cleared
+        XCTAssertEqual(
+            QuickLauncherContext.resolve(
+                frontmostApp: nil,
+                selfBundleID: "app.keyloo.Keyloo",
+                cachedWebsiteHost: "github.com"
+            ),
+            .empty
+        )
+
+        // When Keyloo itself is frontmost (case-insensitive bundle ID match), context is cleared
+        XCTAssertEqual(
+            QuickLauncherContext.resolve(
+                frontmostApp: keylooApp,
+                selfBundleID: "app.keyloo.keyloo",
+                cachedWebsiteHost: "github.com"
+            ),
+            .empty
+        )
+
+        // When an external browser is frontmost, both app and website host are preserved
+        let external = QuickLauncherContext.resolve(
+            frontmostApp: safariApp,
+            selfBundleID: "app.keyloo.Keyloo",
+            cachedWebsiteHost: "github.com"
+        )
+        XCTAssertEqual(external.activeApp, safariApp)
+        XCTAssertEqual(external.activeWebsiteHost, "github.com")
+    }
+
     func testMatchPerformance500Macros() {
         let macros = Self.makeSyntheticMacros(count: 500)
         measure {

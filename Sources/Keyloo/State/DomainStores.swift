@@ -57,6 +57,7 @@ public final class MacroSearchStore: ObservableObject {
 @MainActor
 public final class PreferencesStore: ObservableObject {
     @Published public var preferences: KeylooPreferences = KeylooPreferences()
+    @Published public var loginItemState: LoginItemState = .disabled
 
     public init() {}
 

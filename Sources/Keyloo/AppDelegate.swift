@@ -3,27 +3,35 @@ import KeylooCore
 import SwiftUI
 
 @MainActor
-public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation {
+public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate, NSMenuItemValidation {
     public let appState = AppState()
 
     private var statusItem: NSStatusItem?
+    private var statusMenu: NSMenu?
+    private var runMacrosSubmenu: NSMenu?
     private var continueCyborgMenuItem: NSMenuItem?
     private var mainWindow: NSWindow?
     private var preferencesWindow: NSWindow?
     private var hudPanel: FloatingHUDPanel?
     private var quickLauncherPanel: QuickLauncherPanel?
+    private var repeatMacroPanel: RepeatMacroPanel?
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.regular)
-
         wireCallbacks()
         setupMainMenu()
+        appState.refreshLoginItemStatus()
         syncStatusBarItem()
-        showMainWindow()
+        if !appState.preferences.showMenuBarIcon {
+            showMainWindow()
+        } else {
+            syncActivationPolicy()
+        }
     }
 
     public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        return !appState.preferences.showMenuBarIcon
+        return BackgroundModePolicy.shouldTerminateAfterLastWindowClosed(
+            showMenuBarIcon: appState.preferences.showMenuBarIcon
+        )
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
@@ -44,11 +52,43 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     public func windowShouldClose(_ sender: NSWindow) -> Bool {
-        if sender === mainWindow && appState.preferences.hideMainWindowOnClose && appState.preferences.showMenuBarIcon {
+        if sender === mainWindow {
+            if BackgroundModePolicy.shouldHideMainWindowOnClose(
+                hideMainWindowOnClose: appState.preferences.hideMainWindowOnClose,
+                showMenuBarIcon: appState.preferences.showMenuBarIcon
+            ) {
+                sender.orderOut(nil)
+                syncActivationPolicy(excluding: sender)
+                appState.updateHUDVisibility()
+                return false
+            }
+            return true
+        }
+        if sender === preferencesWindow {
             sender.orderOut(nil)
+            syncActivationPolicy(excluding: sender)
             return false
         }
         return true
+    }
+
+    public func windowWillClose(_ notification: Notification) {
+        Task { @MainActor [weak self] in
+            self?.syncActivationPolicy()
+            self?.appState.updateHUDVisibility()
+        }
+    }
+
+    public func windowDidBecomeKey(_ notification: Notification) {
+        if (notification.object as? NSWindow) === mainWindow {
+            appState.updateHUDVisibility()
+        }
+    }
+
+    public func windowDidResignKey(_ notification: Notification) {
+        if (notification.object as? NSWindow) === mainWindow {
+            appState.updateHUDVisibility()
+        }
     }
 
     private func wireCallbacks() {
@@ -56,10 +96,42 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         appState.onShowPreferences = { [weak self] in self?.showPreferencesWindow() }
         appState.onShowQuickLauncher = { [weak self] in self?.showQuickLauncherPanel() }
         appState.onHideQuickLauncher = { [weak self] in self?.quickLauncherPanel?.hidePanel() }
+        appState.onShowRepeatPanel = { [weak self] macro in self?.showRepeatMacroPanel(for: macro) }
+        appState.onHideRepeatPanel = { [weak self] in self?.repeatMacroPanel?.hidePanel() }
         appState.onShowHUD = { [weak self] in self?.showHUDPanel() }
         appState.onHideHUD = { [weak self] in self?.hudPanel?.hidePanel() }
+        appState.onPresentAlert = { [weak self] title, message in
+            self?.presentAlert(title: title, message: message)
+        }
         appState.onStatusIconStateChanged = { [weak self] in
             self?.syncStatusBarItem()
+        }
+        appState.isMainWindowKey = { [weak self] in
+            self?.mainWindow?.isVisible == true && self?.mainWindow?.isKeyWindow == true
+        }
+    }
+
+    // MARK: - Activation Policy
+
+    private func hasVisibleStandardWindow(excluding closingWindow: NSWindow? = nil) -> Bool {
+        let standardWindows = [mainWindow, preferencesWindow].compactMap { $0 }
+        return standardWindows.contains { $0 !== closingWindow && $0.isVisible }
+    }
+
+    private func ensureRegularActivationPolicy() {
+        if NSApp.activationPolicy() != .regular {
+            NSApp.setActivationPolicy(.regular)
+        }
+    }
+
+    private func syncActivationPolicy(excluding closingWindow: NSWindow? = nil) {
+        let mode = BackgroundModePolicy.activationMode(
+            hasVisibleStandardWindow: hasVisibleStandardWindow(excluding: closingWindow),
+            showMenuBarIcon: appState.preferences.showMenuBarIcon
+        )
+        let targetPolicy: NSApplication.ActivationPolicy = (mode == .regular) ? .regular : .accessory
+        if NSApp.activationPolicy() != targetPolicy {
+            NSApp.setActivationPolicy(targetPolicy)
         }
     }
 
@@ -82,6 +154,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             window.isReleasedWhenClosed = false
             mainWindow = window
         }
+        ensureRegularActivationPolicy()
         mainWindow?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -96,10 +169,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             window.minSize = KeylooLayoutBounds.preferencesMinSize
             window.setContentSize(KeylooLayoutBounds.preferencesIdealSize)
             window.center()
+            window.delegate = self
             window.setFrameAutosaveName(KeylooLayoutBounds.preferencesAutosaveName)
             window.isReleasedWhenClosed = false
             preferencesWindow = window
         }
+        appState.refreshLoginItemStatus()
+        ensureRegularActivationPolicy()
         preferencesWindow?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -116,6 +192,47 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             quickLauncherPanel = QuickLauncherPanel(appState: appState)
         }
         quickLauncherPanel?.positionAndFocus()
+    }
+
+    private func showRepeatMacroPanel(for macro: Macro) {
+        if repeatMacroPanel == nil {
+            repeatMacroPanel = RepeatMacroPanel(appState: appState)
+        }
+        repeatMacroPanel?.positionAndFocus(for: macro)
+    }
+
+    private func presentAlert(title: String, message: String) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = title
+        alert.informativeText = message
+        alert.addButton(withTitle: "OK")
+
+        let hostWindow: NSWindow?
+        if let prefs = preferencesWindow, prefs.isVisible && prefs.isKeyWindow {
+            hostWindow = prefs
+        } else if let main = mainWindow, main.isVisible {
+            hostWindow = main
+        } else if let prefs = preferencesWindow, prefs.isVisible {
+            hostWindow = prefs
+        } else {
+            hostWindow = nil
+        }
+
+        if let hostWindow = hostWindow {
+            alert.beginSheetModal(for: hostWindow) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.appState.alertTitle = nil
+                    self?.appState.alertMessage = nil
+                }
+            }
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+            _ = alert.runModal()
+            appState.alertTitle = nil
+            appState.alertMessage = nil
+            syncActivationPolicy()
+        }
     }
 
     // MARK: - Main Application Menu
@@ -228,14 +345,22 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         updateContinueCyborgMenuItem()
         if appState.preferences.showMenuBarIcon {
             if statusItem == nil {
-                statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+                let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+                let menu = NSMenu()
+                menu.delegate = self
+                item.menu = menu
+                statusItem = item
+                statusMenu = menu
             }
             updateStatusIcon()
             rebuildStatusMenu()
         } else if let existing = statusItem {
             NSStatusBar.system.removeStatusItem(existing)
             statusItem = nil
+            statusMenu = nil
+            runMacrosSubmenu = nil
         }
+        syncActivationPolicy()
     }
 
     private func updateContinueCyborgMenuItem() {
@@ -307,9 +432,21 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         button.contentTintColor = appState.recorder.isRecording ? .systemRed : nil
     }
 
+    public func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === statusMenu {
+            populateStatusMenu(menu)
+        } else if menu === runMacrosSubmenu {
+            populateRunMacrosSubmenu(menu)
+        }
+    }
+
     private func rebuildStatusMenu() {
-        guard let item = statusItem else { return }
-        let menu = NSMenu()
+        guard let menu = statusMenu else { return }
+        populateStatusMenu(menu)
+    }
+
+    private func populateStatusMenu(_ menu: NSMenu) {
+        menu.removeAllItems()
 
         let openItem = NSMenuItem(title: "Open Keyloo Editor", action: #selector(menuOpenEditor), keyEquivalent: "")
         openItem.target = self
@@ -356,19 +493,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         menu.addItem(repeatLast)
 
         let runSubmenuItem = NSMenuItem(title: "Run Macro", action: nil, keyEquivalent: "")
-        let submenu = NSMenu()
-        if appState.macros.isEmpty {
-            let empty = NSMenuItem(title: "No macros yet", action: nil, keyEquivalent: "")
-            empty.isEnabled = false
-            submenu.addItem(empty)
-        } else {
-            for macro in appState.macros {
-                let mItem = NSMenuItem(title: macro.name, action: #selector(menuRunSpecificMacro(_:)), keyEquivalent: "")
-                mItem.target = self
-                mItem.representedObject = macro.id
-                submenu.addItem(mItem)
-            }
-        }
+        let submenu = NSMenu(title: "Run Macro")
+        submenu.delegate = self
+        populateRunMacrosSubmenu(submenu)
+        runMacrosSubmenu = submenu
         runSubmenuItem.submenu = submenu
         menu.addItem(runSubmenuItem)
 
@@ -381,8 +509,22 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         let quitItem = NSMenuItem(title: "Quit Keyloo", action: #selector(menuQuit), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
+    }
 
-        item.menu = menu
+    private func populateRunMacrosSubmenu(_ submenu: NSMenu) {
+        submenu.removeAllItems()
+        if appState.macros.isEmpty {
+            let empty = NSMenuItem(title: "No macros yet", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            submenu.addItem(empty)
+        } else {
+            for macro in appState.macros {
+                let mItem = NSMenuItem(title: macro.name, action: #selector(menuRunSpecificMacro(_:)), keyEquivalent: "")
+                mItem.target = self
+                mItem.representedObject = macro.id
+                submenu.addItem(mItem)
+            }
+        }
     }
 
     @objc private func menuOpenEditor() { showMainWindow() }
@@ -404,7 +546,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     @objc private func menuRunSpecificMacro(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? UUID,
-              let macro = appState.macros.first(where: { $0.id == id }) else { return }
+              let macro = appState.macros.first(where: { $0.id == id }) else {
+            appState.showToast("That macro no longer exists")
+            return
+        }
         appState.runMacro(macro)
     }
 }

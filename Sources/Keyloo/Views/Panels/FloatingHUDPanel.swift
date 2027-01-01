@@ -2,81 +2,49 @@ import AppKit
 import KeylooEngine
 import SwiftUI
 
-public final class FloatingHUDPanel: NSPanel {
+public final class FloatingHUDPanel: FloatingHostingPanel {
     private let appState: AppState
-    private let hostingController: NSHostingController<AnyView>
-    private var isContentMounted: Bool = false
 
     public init(appState: AppState) {
         self.appState = appState
-        self.hostingController = NSHostingController(
-            rootView: AnyView(
-                EmptyView().frame(
-                    minWidth: KeylooLayoutBounds.hudMinWidth,
-                    idealWidth: KeylooLayoutBounds.hudIdealWidth,
-                    minHeight: KeylooLayoutBounds.hudMinHeight
-                )
-            )
-        )
-        self.hostingController.sizingOptions = [.intrinsicContentSize]
         super.init(
-            contentRect: NSRect(
-                x: 0,
-                y: 0,
+            contentSize: NSSize(
                 width: KeylooLayoutBounds.hudIdealWidth,
                 height: KeylooLayoutBounds.hudMinHeight
             ),
             styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
+            sizingOptions: [.intrinsicContentSize],
+            makePlaceholderContent: {
+                AnyView(
+                    EmptyView().frame(
+                        minWidth: KeylooLayoutBounds.hudMinWidth,
+                        idealWidth: KeylooLayoutBounds.hudIdealWidth,
+                        minHeight: KeylooLayoutBounds.hudMinHeight
+                    )
+                )
+            }
         )
-        level = .floating
-        isOpaque = false
-        backgroundColor = .clear
-        hasShadow = true
-        isMovableByWindowBackground = true
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         hidesOnDeactivate = false
-
-        contentViewController = hostingController
     }
 
     public func showPanel() {
-        if !isContentMounted {
-            let appState = self.appState
-            hostingController.rootView = AnyView(
+        let appState = self.appState
+        mountContentIfNeeded {
+            AnyView(
                 FloatingHUDView(
                     recorder: appState.recorder,
                     runner: appState.runner,
                     preferencesStore: appState.preferencesStore,
+                    feedbackStore: appState.feedbackStore,
                     onStopRecording: { [weak appState] in
                         appState?.stopRecording()
                     }
                 )
             )
-            isContentMounted = true
         }
-        hostingController.view.layoutSubtreeIfNeeded()
-        let fittingSize = hostingController.view.fittingSize
-        if fittingSize.width > 0 && fittingSize.height > 0 {
-            setContentSize(fittingSize)
-        }
+        layoutHostedViewIfNeeded(resizeToFittingSize: true)
         positionNearTopCenter()
         orderFrontRegardless()
-    }
-
-    public func hidePanel() {
-        orderOut(nil)
-        if isContentMounted {
-            hostingController.rootView = AnyView(
-                EmptyView().frame(
-                    minWidth: KeylooLayoutBounds.hudMinWidth,
-                    idealWidth: KeylooLayoutBounds.hudIdealWidth,
-                    minHeight: KeylooLayoutBounds.hudMinHeight
-                )
-            )
-            isContentMounted = false
-        }
     }
 
     public func positionNearTopCenter() {
@@ -93,6 +61,7 @@ private struct FloatingHUDView: View {
     @ObservedObject var recorder: MacroRecorder
     @ObservedObject var runner: MacroRunner
     @ObservedObject var preferencesStore: PreferencesStore
+    @ObservedObject var feedbackStore: FeedbackStore
     let onStopRecording: @MainActor () -> Void
     private var metrics = KeylooScaledMetrics()
 
@@ -104,6 +73,8 @@ private struct FloatingHUDView: View {
                 cyborgWaitContent
             } else if runner.isRunning {
                 runningContent
+            } else if let toast = feedbackStore.statusMessage {
+                toastContent(toast)
             }
         }
         .padding(.horizontal, 16)
@@ -121,6 +92,20 @@ private struct FloatingHUDView: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(Color.white.opacity(0.22), lineWidth: 0.8)
         )
+    }
+
+    private func toastContent(_ message: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "info.circle.fill")
+                .font(KeylooTypography.controlIcon)
+                .foregroundColor(KeylooTheme.accentText)
+                .accessibilityHidden(true)
+            Text(message)
+                .font(KeylooTypography.calloutMedium)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
     }
 
     private var recordingContent: some View {
