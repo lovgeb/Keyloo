@@ -22,6 +22,27 @@ final class DateFormatAndURLTests: XCTestCase {
         XCTAssertEqual(DateFormatSpec.timestamp.format(date, timeZone: utc), "2026-12-30 14:05")
     }
 
+    func testDateFormatPartDisplayLabels() {
+        XCTAssertEqual(DateFormatPart.weekdayShort.displayLabel, "Mon")
+        XCTAssertEqual(DateFormatPart.weekdayFull.displayLabel, "Monday")
+        XCTAssertEqual(DateFormatPart.monthNumeric.displayLabel, "M")
+        XCTAssertEqual(DateFormatPart.monthPadded.displayLabel, "MM")
+        XCTAssertEqual(DateFormatPart.monthShort.displayLabel, "Dec")
+        XCTAssertEqual(DateFormatPart.monthFull.displayLabel, "December")
+        XCTAssertEqual(DateFormatPart.dayNumeric.displayLabel, "D")
+        XCTAssertEqual(DateFormatPart.dayPadded.displayLabel, "DD")
+        XCTAssertEqual(DateFormatPart.yearTwoDigit.displayLabel, "YY")
+        XCTAssertEqual(DateFormatPart.yearFull.displayLabel, "YYYY")
+        XCTAssertEqual(DateFormatPart.hour24.displayLabel, "HH")
+        XCTAssertEqual(DateFormatPart.hour12.displayLabel, "h")
+        XCTAssertEqual(DateFormatPart.minute.displayLabel, "mm")
+        XCTAssertEqual(DateFormatPart.second.displayLabel, "ss")
+        XCTAssertEqual(DateFormatPart.amPm.displayLabel, "AM/PM")
+        XCTAssertEqual(DateFormatPart.literal("-").displayLabel, "-")
+        XCTAssertEqual(DateFormatPart.literal(" ").displayLabel, " ")
+        XCTAssertEqual(DateFormatPart.literal("").displayLabel, "")
+    }
+
     func testDateFormatPartAccessibleTokenNames() {
         XCTAssertEqual(DateFormatPart.yearFull.accessibleTokenName, "YYYY")
         XCTAssertEqual(DateFormatPart.monthPadded.accessibleTokenName, "MM")
