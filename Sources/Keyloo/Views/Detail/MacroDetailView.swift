@@ -268,6 +268,8 @@ public struct MacroDetailView: View {
                     if case .executeMacro = $0.kind { return true }
                     return false
                 }
+                let defaultShortcutName = libraryStore.availableShortcuts.first ?? ""
+                let firstOtherMacroID = libraryStore.macros.first(where: { $0.id != macro.id })?.id
                 let otherMacros: [MacroReference] =
                     hasExecuteMacroAction
                     ? libraryStore.macros.compactMap { m in
@@ -319,6 +321,8 @@ public struct MacroDetailView: View {
                                 action: action,
                                 availableShortcuts: rowShortcuts,
                                 otherMacros: rowOtherMacros,
+                                defaultShortcutName: defaultShortcutName,
+                                firstOtherMacroID: firstOtherMacroID,
                                 failureInfo: stepFailureInfo,
                                 isHighlighted: isHighlighted,
                                 onUpdate: { updated in
@@ -327,17 +331,32 @@ public struct MacroDetailView: View {
                                 onDelete: {
                                     appState.deleteAction(id: action.id, from: macro.id)
                                 },
+                                onDuplicate: {
+                                    appState.duplicateAction(id: action.id, in: macro.id)
+                                },
+                                onToggleEnabled: {
+                                    appState.toggleActionEnabled(id: action.id, in: macro.id)
+                                },
                                 onMoveUp: {
-                                    if appState.moveAction(id: action.id, in: macro.id, offset: -1) {
+                                    if appState.moveActionUp(id: action.id, in: macro.id) {
                                         AccessibilityAnnouncer.shared.announce(
                                             "Moved step \(index + 1) up", priority: .medium)
                                     }
                                 },
                                 onMoveDown: {
-                                    if appState.moveAction(id: action.id, in: macro.id, offset: 1) {
+                                    if appState.moveActionDown(id: action.id, in: macro.id) {
                                         AccessibilityAnnouncer.shared.announce(
                                             "Moved step \(index + 1) down", priority: .medium)
                                     }
+                                },
+                                onInsertAbove: { kind in
+                                    appState.insertAction(kind, in: macro.id, at: index)
+                                },
+                                onInsertBelow: { kind in
+                                    appState.insertAction(kind, in: macro.id, at: index + 1)
+                                },
+                                onMissingOtherMacro: {
+                                    appState.showToast("Create another macro first")
                                 },
                                 onConvertTypedTextToPaste: {
                                     appState.convertTypedTextToPaste(actionID: action.id, in: macro.id)
@@ -476,82 +495,19 @@ public struct MacroDetailView: View {
 
     private func addStepMenu(macroID: UUID) -> some View {
         Menu {
-            Section("Input") {
-                Button("Press Key") {
-                    appState.addAction(.systemKeystroke(Keystroke(key: .return, modifiers: [])), to: macroID)
-                }
-                Button("Type Text") {
-                    appState.addAction(.typedText(text: ""), to: macroID)
-                }
-                Button("Paste Text") {
-                    appState.addAction(.pasteText(text: "", strategy: .customText), to: macroID)
-                }
-                Button("Insert Date") {
-                    appState.addAction(.insertDate(format: .isoDate), to: macroID)
-                }
-            }
-            Section("Mouse & Menus") {
-                Button("Click Element / Coordinate") {
-                    appState.addAction(
-                        .systemClick(
-                            button: .left,
-                            clickCount: 1,
-                            modifiers: [],
-                            strategy: .screenRelative,
-                            elementTarget: nil,
-                            windowRelative: ClickCoordinateDefaults.windowRelative,
-                            screenPoint: ClickCoordinateDefaults.screenPoint,
-                            originalWindowSize: nil
-                        ),
-                        to: macroID
-                    )
-                }
-                Button("Click Menu Item") {
-                    appState.addAction(.menuItemClick(menuPath: ["File", "New Window"]), to: macroID)
-                }
-                Button("Click Menu Bar Item") {
-                    appState.addAction(.menuBarItemSelect(itemTitle: "", menuPath: []), to: macroID)
-                }
-                Button("Click Dock Item") {
-                    appState.addAction(
-                        .dockItemClick(itemName: "Finder", targetBundleID: "com.apple.finder"), to: macroID)
-                }
-            }
-            Section("Flow & Automation") {
-                Button("Wait") {
-                    appState.addAction(.manualWait(seconds: 1.0), to: macroID)
-                }
-                Button("Pause for User (Cyborg Wait)") {
-                    appState.addAction(
-                        .cyborgWait(prompt: "Finish this step, then press Return", continueOnEnter: true), to: macroID)
-                }
-                Button("Activate App") {
-                    let app = AppReference(bundleID: "com.apple.finder", name: "Finder")
-                    appState.addAction(.activateApp(app: app, windowTitle: nil), to: macroID)
-                }
-                Button("Open URL") {
-                    appState.addAction(.openURL(urlString: "https://example.com", browserBundleID: nil), to: macroID)
-                }
-            }
-            Section("Scripts & Sub-Macros") {
-                Button("Run AppleScript") {
-                    appState.addAction(
-                        .executeAppleScript(script: "display notification \"Hello!\" with title \"Keyloo\""),
-                        to: macroID)
-                }
-                Button("Run Apple Shortcut") {
+            StepCreationMenuItems(
+                defaultShortcutName: libraryStore.availableShortcuts.first ?? "",
+                firstOtherMacroID: libraryStore.macros.first(where: { $0.id != macroID })?.id,
+                onRefreshShortcuts: {
                     appState.refreshShortcutsList()
-                    appState.addAction(
-                        .executeAppleShortcut(shortcutName: libraryStore.availableShortcuts.first ?? ""), to: macroID)
+                },
+                onMissingOtherMacro: {
+                    appState.showToast("Create another macro first")
+                },
+                onSelectKind: { kind in
+                    appState.addAction(kind, to: macroID)
                 }
-                Button("Run Another Macro") {
-                    if let other = libraryStore.macros.first(where: { $0.id != macroID }) {
-                        appState.addAction(.executeMacro(macroID: other.id), to: macroID)
-                    } else {
-                        appState.showToast("Create another macro first")
-                    }
-                }
-            }
+            )
         } label: {
             Label("Add Step", systemImage: "plus.circle.fill")
                 .font(KeylooTypography.calloutMedium)

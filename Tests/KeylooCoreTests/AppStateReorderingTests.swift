@@ -134,4 +134,65 @@ final class AppStateReorderingTests: XCTestCase {
         XCTAssertTrue(appState.moveSelectedItem(offset: 1))
         XCTAssertEqual(appState.macros.map(\.id), [m2.id, m1.id])
     }
+
+    func testStepInsertDuplicateToggleAndMoveHelpersWithUndoRedo() throws {
+        let appRef = AppReference(bundleID: "com.apple.Notes", name: "Notes")
+        let a1 = MacroAction(
+            kind: .typedText(text: "First"),
+            appScope: appRef,
+            waitBeforeSeconds: 1.5,
+            shouldAutoLaunchApp: true,
+            isEnabled: true
+        )
+        let a2 = MacroAction(kind: .typedText(text: "Second"))
+        let macro = Macro(name: "Edit Flow", actions: [a1, a2])
+        let appState = try makeAppState(macros: [macro])
+
+        // 1. Insert with bounds clamping (negative -> 0, overflow -> count, middle -> exact index)
+        appState.insertAction(.manualWait(seconds: 0.5), in: macro.id, at: -5)
+        XCTAssertEqual(appState.macros[0].actions.count, 3)
+        XCTAssertEqual(appState.macros[0].actions[0].kind, .manualWait(seconds: 0.5))
+
+        appState.insertAction(.manualWait(seconds: 2.0), in: macro.id, at: 99)
+        XCTAssertEqual(appState.macros[0].actions.count, 4)
+        XCTAssertEqual(appState.macros[0].actions[3].kind, .manualWait(seconds: 2.0))
+
+        appState.insertAction(.typedText(text: "Middle"), in: macro.id, at: 2)
+        XCTAssertEqual(appState.macros[0].actions.count, 5)
+        XCTAssertEqual(appState.macros[0].actions[2].kind, .typedText(text: "Middle"))
+
+        // Undo removes the middle insert in one step
+        appState.undo()
+        XCTAssertEqual(appState.macros[0].actions.count, 4)
+
+        // 2. Duplicate inserts copy at index + 1 with distinct UUID and identical config
+        appState.duplicateAction(id: a1.id, in: macro.id)
+        XCTAssertEqual(appState.macros[0].actions.count, 5)
+        let original = appState.macros[0].actions[1]
+        let duplicated = appState.macros[0].actions[2]
+        XCTAssertEqual(original.id, a1.id)
+        XCTAssertNotEqual(duplicated.id, original.id)
+        XCTAssertEqual(duplicated.kind, original.kind)
+        XCTAssertEqual(duplicated.appScope, original.appScope)
+        XCTAssertEqual(duplicated.waitBeforeSeconds, original.waitBeforeSeconds)
+        XCTAssertEqual(duplicated.shouldAutoLaunchApp, original.shouldAutoLaunchApp)
+        XCTAssertEqual(duplicated.isEnabled, original.isEnabled)
+
+        // Undo removes duplicated step in one step
+        appState.undo()
+        XCTAssertEqual(appState.macros[0].actions.count, 4)
+
+        // 3. Toggle enabled flips isEnabled and Undo restores prior state
+        appState.toggleActionEnabled(id: a1.id, in: macro.id)
+        XCTAssertFalse(appState.macros[0].actions[1].isEnabled)
+        appState.undo()
+        XCTAssertTrue(appState.macros[0].actions[1].isEnabled)
+
+        // 4. moveActionUp / moveActionDown shift by one and respect boundaries
+        XCTAssertTrue(appState.moveActionUp(id: a1.id, in: macro.id))
+        XCTAssertEqual(appState.macros[0].actions[0].id, a1.id)
+        XCTAssertFalse(appState.moveActionUp(id: a1.id, in: macro.id))
+        XCTAssertTrue(appState.moveActionDown(id: a1.id, in: macro.id))
+        XCTAssertEqual(appState.macros[0].actions[1].id, a1.id)
+    }
 }
