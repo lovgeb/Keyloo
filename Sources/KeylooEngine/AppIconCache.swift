@@ -2,17 +2,6 @@ import AppKit
 import Combine
 import Foundation
 
-/// Metadata for a running regular macOS application shown in app pickers.
-public struct RunningAppInfo: Equatable, Hashable, Sendable {
-    public let bundleID: String
-    public let name: String
-
-    public init(bundleID: String, name: String) {
-        self.bundleID = bundleID
-        self.name = name
-    }
-}
-
 /// Cache state for a given application bundle identifier.
 public enum AppIconCacheState: Equatable, Sendable {
     case uncached
@@ -25,39 +14,13 @@ private struct UncheckedSendableImage: @unchecked Sendable {
     let image: NSImage
 }
 
-private final class WorkspaceObserverBag: @unchecked Sendable {
-    private let notificationCenter: NotificationCenter
-    private let lock = NSLock()
-    private var tokens: [NSObjectProtocol] = []
-
-    init(notificationCenter: NotificationCenter) {
-        self.notificationCenter = notificationCenter
-    }
-
-    func add(_ token: NSObjectProtocol) {
-        lock.lock()
-        tokens.append(token)
-        lock.unlock()
-    }
-
-    deinit {
-        lock.lock()
-        let currentTokens = tokens
-        tokens.removeAll()
-        lock.unlock()
-        for token in currentTokens {
-            notificationCenter.removeObserver(token)
-        }
-    }
-}
-
 /// Caches macOS application icons asynchronously (including negative-cache entries for
-/// uninstalled bundle IDs) and maintains an event-driven list of running regular applications
-/// so SwiftUI view rendering never performs synchronous `NSWorkspace` / LaunchServices IPC.
+/// uninstalled bundle IDs) with per-bundle-identifier subscriptions, and caches installed
+/// web browsers asynchronously so SwiftUI view rendering never performs synchronous
+/// `NSWorkspace` / LaunchServices IPC.
 @MainActor
 public final class AppIconCache: ObservableObject {
     public typealias IconLoader = @Sendable (_ bundleID: String) -> NSImage?
-    public typealias RunningAppsProvider = @MainActor () -> [RunningAppInfo]
     public typealias WebBrowsersProvider = @Sendable () -> [(bundleID: String, name: String)]
 
     /// Optional notification `userInfo` key carrying a launched bundle identifier as a `String`
@@ -72,14 +35,17 @@ public final class AppIconCache: ObservableObject {
         case missing
     }
 
-    /// Monotonically incremented whenever a cached icon becomes available or a negative cache
-    /// entry is invalidated, notifying observing SwiftUI views to re-read `icon(forBundleID:)`.
-    @Published public private(set) var iconCacheRevision: UInt64 = 0
+    private struct IconSubscriber {
+        let id: UUID
+        let bundleID: String
+        let continuation: AsyncStream<NSImage>.Continuation
+    }
 
-    /// Sorted, deduplicated list of currently running regular applications, refreshed only when
-    /// `NSWorkspace.didLaunchApplicationNotification` or
-    /// `NSWorkspace.didTerminateApplicationNotification` fires.
-    @Published public private(set) var runningApps: [RunningAppInfo] = []
+    /// Monotonically incremented whenever a cached icon becomes available or a negative cache
+    /// entry is invalidated. Intentionally not `@Published` so icon loads do not broadcast
+    /// `objectWillChange` across unrelated SwiftUI views; views subscribe per bundle ID via
+    /// `iconUpdates(forBundleID:)`.
+    public private(set) var iconCacheRevision: UInt64 = 0
 
     /// Cached, deduplicated, case-insensitively sorted list of installed web browsers loaded
     /// asynchronously on `workerQueue`.
@@ -91,11 +57,11 @@ public final class AppIconCache: ObservableObject {
     public let fallbackIcon: NSImage
 
     private var entries: [String: IconCacheEntry] = [:]
+    private var subscribers: [String: [UUID: IconSubscriber]] = [:]
     private var nextLoadToken: UInt64 = 1
     private var isLoadingWebBrowsers = false
     private var needsWebBrowsersRefresh = false
     private let iconLoader: IconLoader
-    private let runningAppsProvider: RunningAppsProvider
     private let webBrowsersProvider: WebBrowsersProvider
     private let workerQueue: DispatchQueue
     private let pendingLoadGroup = DispatchGroup()
@@ -104,7 +70,6 @@ public final class AppIconCache: ObservableObject {
 
     public init(
         iconLoader: @escaping IconLoader = { AppIconCache.defaultIconLoader(bundleID: $0) },
-        runningAppsProvider: @escaping RunningAppsProvider = { AppIconCache.defaultRunningApps() },
         webBrowsersProvider: @escaping WebBrowsersProvider = { AppIconCache.defaultInstalledWebBrowsers() },
         notificationCenter: NotificationCenter? = nil,
         workerQueue: DispatchQueue = DispatchQueue(
@@ -117,14 +82,11 @@ public final class AppIconCache: ObservableObject {
         icon.isTemplate = true
         self.fallbackIcon = icon
         self.iconLoader = iconLoader
-        self.runningAppsProvider = runningAppsProvider
         self.webBrowsersProvider = webBrowsersProvider
         self.workerQueue = workerQueue
 
         let center = notificationCenter ?? NSWorkspace.shared.notificationCenter
         self.observerBag = WorkspaceObserverBag(notificationCenter: center)
-
-        self.runningApps = Self.normalizeRunningApps(runningAppsProvider())
 
         let launchToken = center.addObserver(
             forName: NSWorkspace.didLaunchApplicationNotification,
@@ -145,23 +107,19 @@ public final class AppIconCache: ObservableObject {
             }
         }
         observerBag.add(launchToken)
+    }
 
-        let terminateToken = center.addObserver(
-            forName: NSWorkspace.didTerminateApplicationNotification,
-            object: nil,
-            queue: nil
-        ) { [weak self] _ in
-            if Thread.isMainThread {
-                MainActor.assumeIsolated {
-                    self?.refreshRunningApps()
-                }
-            } else {
-                Task { @MainActor [weak self] in
-                    self?.refreshRunningApps()
-                }
-            }
+    /// Returns a cached application icon immediately if already loaded, or `nil` without
+    /// triggering a background lookup or performing synchronous workspace IPC.
+    public func cachedIcon(forBundleID bundleID: String?) -> NSImage? {
+        guard let bundleID = bundleID, !bundleID.isEmpty else {
+            return nil
         }
-        observerBag.add(terminateToken)
+        let normalizedKey = Self.normalizedBundleKey(bundleID)
+        if case .loaded(let image) = entries[normalizedKey] {
+            return image
+        }
+        return nil
     }
 
     /// Returns a cached application icon immediately without performing synchronous workspace IPC.
@@ -170,7 +128,8 @@ public final class AppIconCache: ObservableObject {
         guard let bundleID = bundleID, !bundleID.isEmpty else {
             return fallbackIcon
         }
-        if let entry = entries[bundleID] {
+        let normalizedKey = Self.normalizedBundleKey(bundleID)
+        if let entry = entries[normalizedKey] {
             switch entry {
             case .loaded(let image):
                 return image
@@ -182,15 +141,54 @@ public final class AppIconCache: ObservableObject {
         return fallbackIcon
     }
 
-    /// Returns the cached, sorted, deduplicated list of running regular applications with zero
-    /// workspace queries during SwiftUI rendering.
-    public func installedApps() -> [RunningAppInfo] {
-        runningApps
+    /// Returns a per-bundle-identifier stream of resolved icons.
+    /// - Yields immediately and finishes for nil/empty bundle IDs (`fallbackIcon`) or already-loaded icons.
+    /// - On an uncached miss, registers a scoped subscriber for `bundleID` and schedules one coalesced
+    ///   background lookup.
+    /// - On a negative cache hit (`.missing`), stays subscribed without re-querying until
+    ///   `NSWorkspace.didLaunchApplicationNotification` invalidates that bundle ID and loads the real icon.
+    public func iconUpdates(forBundleID bundleID: String?) -> AsyncStream<NSImage> {
+        guard let bundleID = bundleID, !bundleID.isEmpty else {
+            let fallback = fallbackIcon
+            return AsyncStream { continuation in
+                continuation.yield(fallback)
+                continuation.finish()
+            }
+        }
+
+        let normalizedKey = Self.normalizedBundleKey(bundleID)
+        if case .loaded(let image) = entries[normalizedKey] {
+            return AsyncStream { continuation in
+                continuation.yield(image)
+                continuation.finish()
+            }
+        }
+
+        return AsyncStream { continuation in
+            let subscriberID = UUID()
+            let subscriber = IconSubscriber(
+                id: subscriberID,
+                bundleID: bundleID,
+                continuation: continuation
+            )
+            subscribers[normalizedKey, default: [:]][subscriberID] = subscriber
+
+            continuation.onTermination = { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.removeSubscriber(id: subscriberID, normalizedKey: normalizedKey)
+                }
+            }
+
+            if entries[normalizedKey] == nil {
+                startIconLoad(for: bundleID)
+            }
+        }
     }
 
     /// Returns the current cache state for `bundleID` without triggering a load.
     public func cacheState(forBundleID bundleID: String) -> AppIconCacheState {
-        guard let entry = entries[bundleID] else {
+        let normalizedKey = Self.normalizedBundleKey(bundleID)
+        guard let entry = entries[normalizedKey] else {
             return .uncached
         }
         switch entry {
@@ -233,9 +231,10 @@ public final class AppIconCache: ObservableObject {
     // MARK: - Background Icon Loading
 
     private func startIconLoad(for bundleID: String) {
+        let normalizedKey = Self.normalizedBundleKey(bundleID)
         let token = nextLoadToken
         nextLoadToken &+= 1
-        entries[bundleID] = .loading(token: token)
+        entries[normalizedKey] = .loading(token: token)
 
         let loader = iconLoader
         let group = pendingLoadGroup
@@ -244,7 +243,7 @@ public final class AppIconCache: ObservableObject {
             let loaded = loader(bundleID).map(UncheckedSendableImage.init)
             Task { @MainActor [weak self] in
                 self?.completeIconLoad(
-                    for: bundleID,
+                    forNormalizedKey: normalizedKey,
                     token: token,
                     loadedImage: loaded?.image
                 )
@@ -253,15 +252,36 @@ public final class AppIconCache: ObservableObject {
         }
     }
 
-    private func completeIconLoad(for bundleID: String, token: UInt64, loadedImage: NSImage?) {
-        guard case .loading(let currentToken) = entries[bundleID], currentToken == token else {
+    private func completeIconLoad(forNormalizedKey normalizedKey: String, token: UInt64, loadedImage: NSImage?) {
+        guard case .loading(let currentToken) = entries[normalizedKey], currentToken == token else {
             return
         }
         if let image = loadedImage {
-            entries[bundleID] = .loaded(image)
+            entries[normalizedKey] = .loaded(image)
             iconCacheRevision &+= 1
+            notifySubscribers(forNormalizedKey: normalizedKey, image: image)
         } else {
-            entries[bundleID] = .missing
+            entries[normalizedKey] = .missing
+        }
+    }
+
+    private func notifySubscribers(forNormalizedKey normalizedKey: String, image: NSImage) {
+        guard let activeSubscribers = subscribers.removeValue(forKey: normalizedKey) else {
+            return
+        }
+        for subscriber in activeSubscribers.values {
+            subscriber.continuation.yield(image)
+            subscriber.continuation.finish()
+        }
+    }
+
+    private func removeSubscriber(id: UUID, normalizedKey: String) {
+        guard var bucket = subscribers[normalizedKey] else { return }
+        bucket.removeValue(forKey: id)
+        if bucket.isEmpty {
+            subscribers.removeValue(forKey: normalizedKey)
+        } else {
+            subscribers[normalizedKey] = bucket
         }
     }
 
@@ -308,19 +328,15 @@ public final class AppIconCache: ObservableObject {
     // MARK: - Workspace Notifications
 
     private func handleApplicationDidLaunch(bundleID: String?) {
-        refreshRunningApps()
         refreshWebBrowsersIfNeeded()
 
         guard let bundleID = bundleID, !bundleID.isEmpty else { return }
+        let normalizedKey = Self.normalizedBundleKey(bundleID)
         var invalidated = false
-        let matchingKeys = entries.keys.filter {
-            $0.caseInsensitiveCompare(bundleID) == .orderedSame
-        }
-        for key in matchingKeys {
-            guard let entry = entries[key] else { continue }
+        if let entry = entries[normalizedKey] {
             switch entry {
             case .missing, .loading:
-                entries.removeValue(forKey: key)
+                entries.removeValue(forKey: normalizedKey)
                 invalidated = true
             case .loaded:
                 break
@@ -328,13 +344,10 @@ public final class AppIconCache: ObservableObject {
         }
         if invalidated {
             iconCacheRevision &+= 1
-        }
-    }
-
-    private func refreshRunningApps() {
-        let updated = Self.normalizeRunningApps(runningAppsProvider())
-        if runningApps != updated {
-            runningApps = updated
+            if let activeSubscribers = subscribers[normalizedKey],
+               let targetBundleID = activeSubscribers.values.first?.bundleID {
+                startIconLoad(for: targetBundleID)
+            }
         }
     }
 
@@ -347,15 +360,6 @@ public final class AppIconCache: ObservableObject {
         let img = NSWorkspace.shared.icon(forFile: appURL.path)
         img.size = NSSize(width: 32, height: 32)
         return img
-    }
-
-    public static func defaultRunningApps() -> [RunningAppInfo] {
-        NSWorkspace.shared.runningApplications.compactMap { app in
-            guard let id = app.bundleIdentifier,
-                  let name = app.localizedName,
-                  app.activationPolicy == .regular else { return nil }
-            return RunningAppInfo(bundleID: id, name: name)
-        }
     }
 
     public nonisolated static func defaultInstalledWebBrowsers() -> [(bundleID: String, name: String)] {
@@ -379,6 +383,10 @@ public final class AppIconCache: ObservableObject {
         return browsers.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
+    private nonisolated static func normalizedBundleKey(_ bundleID: String) -> String {
+        bundleID.lowercased()
+    }
+
     private nonisolated static func normalizeWebBrowsers(
         _ browsers: [(bundleID: String, name: String)]
     ) -> [(bundleID: String, name: String)] {
@@ -400,22 +408,6 @@ public final class AppIconCache: ObservableObject {
         guard lhs.count == rhs.count else { return false }
         return zip(lhs, rhs).allSatisfy {
             $0.bundleID == $1.bundleID && $0.name == $1.name
-        }
-    }
-
-    private static func normalizeRunningApps(_ apps: [RunningAppInfo]) -> [RunningAppInfo] {
-        var seen = Set<String>()
-        var unique: [RunningAppInfo] = []
-        unique.reserveCapacity(apps.count)
-        for item in apps where !item.bundleID.isEmpty && seen.insert(item.bundleID).inserted {
-            unique.append(item)
-        }
-        return unique.sorted {
-            let order = $0.name.localizedCaseInsensitiveCompare($1.name)
-            if order == .orderedSame {
-                return $0.bundleID.localizedCaseInsensitiveCompare($1.bundleID) == .orderedAscending
-            }
-            return order == .orderedAscending
         }
     }
 }

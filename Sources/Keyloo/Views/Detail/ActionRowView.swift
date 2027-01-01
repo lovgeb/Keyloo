@@ -15,7 +15,6 @@ public struct MacroReference: Equatable, Identifiable, Sendable {
 
 @MainActor
 public struct ActionRowView: View, Equatable {
-    @ObservedObject private var iconCache = AppIconCache.shared
     public let index: Int
     public let totalCount: Int
     public let action: MacroAction
@@ -115,7 +114,7 @@ public struct ActionRowView: View, Equatable {
 
                     if let scope = action.appScope {
                         HStack(spacing: 4) {
-                            AppIconView(bundleID: scope.bundleID, size: metrics.appIconInline, iconCache: iconCache)
+                            AppIconView(bundleID: scope.bundleID, size: metrics.appIconInline)
                             Text(scope.name)
                                 .font(KeylooTypography.captionMedium)
                                 .foregroundColor(.secondary)
@@ -437,22 +436,8 @@ public struct ActionRowView: View, Equatable {
             }
 
         case .activateApp(let app, let windowTitle):
-            HStack(spacing: metrics.controlSpacing) {
-                Picker("App", selection: Binding(
-                    get: { app.bundleID },
-                    set: { newID in
-                        let name = iconCache.installedApps().first(where: { $0.bundleID == newID })?.name ?? newID
-                        updateKind(.activateApp(app: AppReference(bundleID: newID, name: name), windowTitle: windowTitle))
-                    }
-                )) {
-                    Text(app.name).tag(app.bundleID)
-                    ForEach(iconCache.installedApps().filter { $0.bundleID != app.bundleID }, id: \.bundleID) { item in
-                        Text(item.name).tag(item.bundleID)
-                    }
-                }
-                .labelsHidden()
-                .font(KeylooTypography.callout)
-                .frame(maxWidth: metrics.wideControlMaxWidth)
+            ActivateAppPickerView(app: app) { newApp in
+                updateKind(.activateApp(app: newApp, windowTitle: windowTitle))
             }
 
         case .insertDate(let format):
@@ -645,11 +630,6 @@ public struct ActionRowView: View, Equatable {
             .frame(maxWidth: metrics.macroPickerMaxWidth)
 
         case .openURL(let urlString, let browserBundleID):
-            let browsers = iconCache.installedWebBrowsers()
-            let trimmedBrowserID = browserBundleID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let isKnownBrowser = trimmedBrowserID.isEmpty
-                || browsers.contains(where: { $0.bundleID.caseInsensitiveCompare(trimmedBrowserID) == .orderedSame })
-
             VStack(alignment: .leading, spacing: metrics.compactSpacing) {
                 TextField(
                     "https://example.com",
@@ -674,62 +654,8 @@ public struct ActionRowView: View, Equatable {
                     }
                 }
 
-                HStack(spacing: metrics.controlSpacing) {
-                    Text("Browser:")
-                        .font(KeylooTypography.footnote)
-                        .foregroundColor(.secondary)
-
-                    Picker("Browser", selection: Binding(
-                        get: { isKnownBrowser ? trimmedBrowserID : "" },
-                        set: { newID in
-                            updateKind(.openURL(urlString: urlString, browserBundleID: newID.isEmpty ? nil : newID))
-                        }
-                    )) {
-                        Text("Default Browser").tag("")
-                        ForEach(browsers, id: \.bundleID) { browser in
-                            Text(browser.name).tag(browser.bundleID)
-                        }
-                    }
-                    .labelsHidden()
-                    .font(KeylooTypography.callout)
-                    .frame(maxWidth: metrics.browserPickerMaxWidth)
-                }
-
-                if iconCache.hasLoadedWebBrowsers && !isKnownBrowser {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: metrics.compactSpacing) {
-                            Image(systemName: "exclamationmark.shield.fill")
-                                .font(KeylooTypography.smallIcon)
-                                .foregroundColor(KeylooTheme.recordText)
-                            Text("Unverified browser: \(trimmedBrowserID)")
-                                .font(KeylooTypography.footnote)
-                                .foregroundColor(KeylooTheme.recordText)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Button("Reset to Default") {
-                                updateKind(.openURL(urlString: urlString, browserBundleID: nil))
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .frame(minHeight: 24)
-                        }
-                        VStack(alignment: .leading, spacing: metrics.compactSpacing) {
-                            HStack(alignment: .top, spacing: metrics.compactSpacing) {
-                                Image(systemName: "exclamationmark.shield.fill")
-                                    .font(KeylooTypography.smallIcon)
-                                    .foregroundColor(KeylooTheme.recordText)
-                                Text("Unverified browser: \(trimmedBrowserID)")
-                                    .font(KeylooTypography.footnote)
-                                    .foregroundColor(KeylooTheme.recordText)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            Button("Reset to Default") {
-                                updateKind(.openURL(urlString: urlString, browserBundleID: nil))
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .frame(minHeight: 24)
-                        }
-                    }
+                OpenURLBrowserPickerView(browserBundleID: browserBundleID) { newBrowserBundleID in
+                    updateKind(.openURL(urlString: urlString, browserBundleID: newBrowserBundleID))
                 }
             }
         }
@@ -832,6 +758,129 @@ public struct ActionRowView: View, Equatable {
                     "AppleScript compile error: \(message)",
                     priority: .high
                 )
+            }
+        }
+    }
+}
+
+@MainActor
+private struct ActivateAppPickerView: View {
+    @ObservedObject private var runningAppsStore: RunningAppsStore
+    let app: AppReference
+    let onSelectApp: @MainActor (AppReference) -> Void
+    private var metrics = KeylooScaledMetrics()
+
+    init(
+        app: AppReference,
+        runningAppsStore: RunningAppsStore = .shared,
+        onSelectApp: @escaping @MainActor (AppReference) -> Void
+    ) {
+        self.app = app
+        self._runningAppsStore = ObservedObject(wrappedValue: runningAppsStore)
+        self.onSelectApp = onSelectApp
+    }
+
+    var body: some View {
+        HStack(spacing: metrics.controlSpacing) {
+            Picker("App", selection: Binding(
+                get: { app.bundleID },
+                set: { newID in
+                    let name = runningAppsStore.installedApps().first(where: { $0.bundleID == newID })?.name ?? newID
+                    onSelectApp(AppReference(bundleID: newID, name: name))
+                }
+            )) {
+                Text(app.name).tag(app.bundleID)
+                ForEach(runningAppsStore.installedApps().filter { $0.bundleID != app.bundleID }, id: \.bundleID) { item in
+                    Text(item.name).tag(item.bundleID)
+                }
+            }
+            .labelsHidden()
+            .font(KeylooTypography.callout)
+            .frame(maxWidth: metrics.wideControlMaxWidth)
+        }
+    }
+}
+
+@MainActor
+private struct OpenURLBrowserPickerView: View {
+    @ObservedObject private var iconCache: AppIconCache
+    let browserBundleID: String?
+    let onSelectBrowser: @MainActor (String?) -> Void
+    private var metrics = KeylooScaledMetrics()
+
+    init(
+        browserBundleID: String?,
+        iconCache: AppIconCache = .shared,
+        onSelectBrowser: @escaping @MainActor (String?) -> Void
+    ) {
+        self.browserBundleID = browserBundleID
+        self._iconCache = ObservedObject(wrappedValue: iconCache)
+        self.onSelectBrowser = onSelectBrowser
+    }
+
+    var body: some View {
+        let browsers = iconCache.installedWebBrowsers()
+        let trimmedBrowserID = browserBundleID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let isKnownBrowser = trimmedBrowserID.isEmpty
+            || browsers.contains(where: { $0.bundleID.caseInsensitiveCompare(trimmedBrowserID) == .orderedSame })
+
+        VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+            HStack(spacing: metrics.controlSpacing) {
+                Text("Browser:")
+                    .font(KeylooTypography.footnote)
+                    .foregroundColor(.secondary)
+
+                Picker("Browser", selection: Binding(
+                    get: { isKnownBrowser ? trimmedBrowserID : "" },
+                    set: { newID in
+                        onSelectBrowser(newID.isEmpty ? nil : newID)
+                    }
+                )) {
+                    Text("Default Browser").tag("")
+                    ForEach(browsers, id: \.bundleID) { browser in
+                        Text(browser.name).tag(browser.bundleID)
+                    }
+                }
+                .labelsHidden()
+                .font(KeylooTypography.callout)
+                .frame(maxWidth: metrics.browserPickerMaxWidth)
+            }
+
+            if iconCache.hasLoadedWebBrowsers && !isKnownBrowser {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: metrics.compactSpacing) {
+                        Image(systemName: "exclamationmark.shield.fill")
+                            .font(KeylooTypography.smallIcon)
+                            .foregroundColor(KeylooTheme.recordText)
+                        Text("Unverified browser: \(trimmedBrowserID)")
+                            .font(KeylooTypography.footnote)
+                            .foregroundColor(KeylooTheme.recordText)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button("Reset to Default") {
+                            onSelectBrowser(nil)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .frame(minHeight: 24)
+                    }
+                    VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+                        HStack(alignment: .top, spacing: metrics.compactSpacing) {
+                            Image(systemName: "exclamationmark.shield.fill")
+                                .font(KeylooTypography.smallIcon)
+                                .foregroundColor(KeylooTheme.recordText)
+                            Text("Unverified browser: \(trimmedBrowserID)")
+                                .font(KeylooTypography.footnote)
+                                .foregroundColor(KeylooTheme.recordText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Button("Reset to Default") {
+                            onSelectBrowser(nil)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .frame(minHeight: 24)
+                    }
+                }
             }
         }
     }
