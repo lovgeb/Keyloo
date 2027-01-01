@@ -71,7 +71,7 @@ private struct RepeatMacroPanelView: View {
 
     @State private var count: Int = 3
     @FocusState private var isCountFocused: Bool
-    private var metrics = KeylooScaledMetrics()
+    var metrics = KeylooScaledMetrics()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {

@@ -66,7 +66,7 @@ private struct ConflictPaletteView: View {
     let appState: AppState
     @ObservedObject var store: ConflictPaletteStore
     @State private var selectedIndex: Int = 0
-    private var metrics = KeylooScaledMetrics()
+    var metrics = KeylooScaledMetrics()
 
     var body: some View {
         VStack(spacing: 0) {

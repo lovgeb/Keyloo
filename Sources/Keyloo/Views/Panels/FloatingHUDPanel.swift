@@ -213,7 +213,7 @@ private struct FloatingHUDView: View {
     let onErrorHUDHoverChanged: @MainActor (Bool) -> Void
     let onContentSizeChanged: @MainActor (CGSize) -> Void
     @State private var isHoveringErrorHUD: Bool = false
-    private var metrics = KeylooScaledMetrics()
+    var metrics = KeylooScaledMetrics()
 
     private var isShowingFailure: Bool {
         !recorder.isRecording && !runner.isWaitingForCyborg && !runner.isRunning && runner.lastFailure != nil

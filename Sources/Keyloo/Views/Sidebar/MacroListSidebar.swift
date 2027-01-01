@@ -329,7 +329,7 @@ private struct MacroSidebarRow: View {
     let macro: Macro
     let isSelected: Bool
     let conflicts: [HotkeyConflict]
-    private var metrics = KeylooScaledMetrics()
+    var metrics = KeylooScaledMetrics()
 
     private var conflictBadgeKind: ConflictBadgeKind? {
         guard !conflicts.isEmpty else { return nil }
