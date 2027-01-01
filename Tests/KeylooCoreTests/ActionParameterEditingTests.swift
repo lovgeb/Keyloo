@@ -175,8 +175,7 @@ final class ActionParameterEditingTests: XCTestCase {
 
     @MainActor
     func testHotkeyRecorderViewAllowsClearDefaultsAndOverride() {
-        var keystroke: Keystroke? = Keystroke(key: .return, modifiers: [])
-        let binding = Binding(get: { keystroke }, set: { keystroke = $0 })
+        let binding: Binding<Keystroke?> = .constant(Keystroke(key: .return, modifiers: []))
 
         let defaultRecorder = HotkeyRecorderView(keystroke: binding)
         XCTAssertTrue(defaultRecorder.allowsClear)
