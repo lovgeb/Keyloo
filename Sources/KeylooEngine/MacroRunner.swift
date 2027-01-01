@@ -47,6 +47,35 @@ public enum MacroRunnerError: LocalizedError, Equatable {
             return message
         }
     }
+
+    public var runErrorKind: MacroRunErrorKind? {
+        switch self {
+        case .aborted:
+            return nil
+        case .accessibilityPermissionMissing:
+            return .accessibilityPermissionMissing
+        case .elementNotFound:
+            return .elementNotFound
+        case .menuItemNotFound:
+            return .menuItemNotFound
+        case .dockItemNotFound:
+            return .dockItemNotFound
+        case .appNotFound:
+            return .appNotFound
+        case .invalidURL:
+            return .invalidURL
+        case .invalidBrowser:
+            return .invalidBrowser
+        case .macroNotFound:
+            return .macroNotFound
+        case .recursiveMacroCycle:
+            return .recursiveMacroCycle
+        case .executionLimitExceeded:
+            return .executionLimitExceeded
+        case .scriptError:
+            return .scriptError
+        }
+    }
 }
 
 public protocol MacroActionExecutor: Sendable {
@@ -833,6 +862,8 @@ public final class MacroRunner: ObservableObject {
     @Published public private(set) var totalSteps: Int = 0
     @Published public private(set) var currentIteration: Int = 1
     @Published public private(set) var totalIterations: Int = 1
+    @Published public private(set) var lastError: String?
+    @Published public private(set) var lastFailure: MacroRunFailure?
     public private(set) var lastRunWasAborted: Bool = false
 
     public var onRunLogAppended: ((UUID, MacroRunLog) -> Void)?
@@ -844,6 +875,11 @@ public final class MacroRunner: ObservableObject {
 
     public init(executor: MacroActionExecutor = LiveMacroActionExecutor()) {
         self.executor = executor
+    }
+
+    public func clearLastFailure() {
+        lastFailure = nil
+        lastError = nil
     }
 
     public func run(
@@ -859,6 +895,8 @@ public final class MacroRunner: ObservableObject {
 
         abortFlag = false
         lastRunWasAborted = false
+        lastFailure = nil
+        lastError = nil
         isRunning = true
         isWaitingForCyborg = false
         cyborgPrompt = ""
@@ -871,6 +909,8 @@ public final class MacroRunner: ObservableObject {
         var executedCount = 0
         var runError: Error?
         var wasAborted = false
+        var activeRootActionID: UUID?
+        var activeRootStepIndex: Int?
 
         let lookup = Dictionary(allMacros.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
@@ -884,7 +924,9 @@ public final class MacroRunner: ObservableObject {
                     visited: [macro.id],
                     depth: 0,
                     isRoot: true,
-                    executedCount: &executedCount
+                    executedCount: &executedCount,
+                    activeRootActionID: &activeRootActionID,
+                    activeRootStepIndex: &activeRootStepIndex
                 )
             }
         } catch MacroRunnerError.aborted {
@@ -898,13 +940,54 @@ public final class MacroRunner: ObservableObject {
         }
 
         let duration = max(0, Date().timeIntervalSince1970 - startTime)
+        let failureErrorKind: MacroRunErrorKind?
+        let failedActionID: UUID?
+        let failedStepIndex: Int?
+        let errorMessage: String?
+
+        if wasAborted {
+            failureErrorKind = nil
+            failedActionID = nil
+            failedStepIndex = nil
+            errorMessage = "Aborted by user"
+            lastFailure = nil
+            lastError = nil
+        } else if let error = runError {
+            let resolvedKind = (error as? MacroRunnerError)?.runErrorKind ?? .unknown
+            let localizedMessage = error.localizedDescription
+            failureErrorKind = resolvedKind
+            failedActionID = activeRootActionID
+            failedStepIndex = activeRootStepIndex
+            errorMessage = localizedMessage
+            lastError = localizedMessage
+            lastFailure = MacroRunFailure(
+                macroID: macro.id,
+                macroName: macro.name,
+                failedActionID: activeRootActionID,
+                failedStepIndex: activeRootStepIndex,
+                errorKind: resolvedKind,
+                message: localizedMessage,
+                occurredAt: Date()
+            )
+        } else {
+            failureErrorKind = nil
+            failedActionID = nil
+            failedStepIndex = nil
+            errorMessage = nil
+            lastFailure = nil
+            lastError = nil
+        }
+
         let log = MacroRunLog(
             startedAt: startedAt,
             durationSeconds: duration,
             succeeded: runError == nil,
             aborted: wasAborted,
-            errorMessage: wasAborted ? "Aborted by user" : runError?.localizedDescription,
-            executedActionCount: executedCount
+            errorMessage: errorMessage,
+            executedActionCount: executedCount,
+            failedActionID: failedActionID,
+            failedStepIndex: failedStepIndex,
+            errorKind: failureErrorKind
         )
 
         lastRunWasAborted = wasAborted
@@ -950,17 +1033,21 @@ public final class MacroRunner: ObservableObject {
         visited: Set<UUID>,
         depth: Int,
         isRoot: Bool,
-        executedCount: inout Int
+        executedCount: inout Int,
+        activeRootActionID: inout UUID?,
+        activeRootStepIndex: inout Int?
     ) async throws {
         for (index, action) in macro.actions.enumerated() {
             if abortFlag || Task.isCancelled { throw MacroRunnerError.aborted }
+            if isRoot {
+                currentStepIndex = index + 1
+                activeRootActionID = action.id
+                activeRootStepIndex = index + 1
+            }
             if executedCount >= MacroLimits.maxTotalExecutedActions {
                 throw MacroRunnerError.executionLimitExceeded(
                     "Stopped after reaching the maximum limit of \(MacroLimits.maxTotalExecutedActions) executed steps."
                 )
-            }
-            if isRoot {
-                currentStepIndex = index + 1
             }
 
             switch action.kind {
@@ -989,7 +1076,9 @@ public final class MacroRunner: ObservableObject {
                     visited: nextVisited,
                     depth: depth + 1,
                     isRoot: false,
-                    executedCount: &executedCount
+                    executedCount: &executedCount,
+                    activeRootActionID: &activeRootActionID,
+                    activeRootStepIndex: &activeRootStepIndex
                 )
 
             default:

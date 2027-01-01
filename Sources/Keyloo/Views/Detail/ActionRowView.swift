@@ -13,6 +13,16 @@ public struct MacroReference: Equatable, Identifiable, Sendable {
     }
 }
 
+public struct ActionStepFailureInfo: Equatable, Hashable, Sendable {
+    public let errorKind: MacroRunErrorKind
+    public let message: String
+
+    public init(errorKind: MacroRunErrorKind, message: String) {
+        self.errorKind = errorKind
+        self.message = message
+    }
+}
+
 @MainActor
 public struct ActionRowView: View, Equatable {
     public let index: Int
@@ -20,6 +30,8 @@ public struct ActionRowView: View, Equatable {
     public let action: MacroAction
     public let availableShortcuts: [String]
     public let otherMacros: [MacroReference]
+    public let failureInfo: ActionStepFailureInfo?
+    public let isHighlighted: Bool
 
     private let onUpdate: @MainActor (MacroAction) -> Void
     private let onDelete: @MainActor () -> Void
@@ -31,6 +43,8 @@ public struct ActionRowView: View, Equatable {
     private let onConvertClickToCoordinate: @MainActor () -> Void
     private let onHotkeyRecordingChanged: (Bool) -> Void
     private let onRefreshShortcuts: @MainActor () -> Void
+    private let onOpenAccessibility: @MainActor () -> Void
+    private let onRetryMacro: @MainActor () -> Void
 
     @State private var showDatePopover = false
     @State private var compileResult: AppleScriptCompileResult?
@@ -45,6 +59,8 @@ public struct ActionRowView: View, Equatable {
         action: MacroAction,
         availableShortcuts: [String] = [],
         otherMacros: [MacroReference] = [],
+        failureInfo: ActionStepFailureInfo? = nil,
+        isHighlighted: Bool = false,
         onUpdate: @escaping @MainActor (MacroAction) -> Void,
         onDelete: @escaping @MainActor () -> Void,
         onMoveUp: @escaping @MainActor () -> Void = {},
@@ -54,13 +70,17 @@ public struct ActionRowView: View, Equatable {
         onRepickClickElement: @escaping @MainActor () -> Void,
         onConvertClickToCoordinate: @escaping @MainActor () -> Void,
         onHotkeyRecordingChanged: @escaping (Bool) -> Void,
-        onRefreshShortcuts: @escaping @MainActor () -> Void
+        onRefreshShortcuts: @escaping @MainActor () -> Void,
+        onOpenAccessibility: @escaping @MainActor () -> Void = {},
+        onRetryMacro: @escaping @MainActor () -> Void = {}
     ) {
         self.index = index
         self.totalCount = totalCount
         self.action = action
         self.availableShortcuts = availableShortcuts
         self.otherMacros = otherMacros
+        self.failureInfo = failureInfo
+        self.isHighlighted = isHighlighted
         self.onUpdate = onUpdate
         self.onDelete = onDelete
         self.onMoveUp = onMoveUp
@@ -71,6 +91,8 @@ public struct ActionRowView: View, Equatable {
         self.onConvertClickToCoordinate = onConvertClickToCoordinate
         self.onHotkeyRecordingChanged = onHotkeyRecordingChanged
         self.onRefreshShortcuts = onRefreshShortcuts
+        self.onOpenAccessibility = onOpenAccessibility
+        self.onRetryMacro = onRetryMacro
     }
 
     nonisolated public static func == (lhs: ActionRowView, rhs: ActionRowView) -> Bool {
@@ -79,6 +101,8 @@ public struct ActionRowView: View, Equatable {
             && lhs.action == rhs.action
             && lhs.availableShortcuts == rhs.availableShortcuts
             && lhs.otherMacros == rhs.otherMacros
+            && lhs.failureInfo == rhs.failureInfo
+            && lhs.isHighlighted == rhs.isHighlighted
     }
 
     private func updateKind(_ newKind: MacroActionKind) {
@@ -88,20 +112,46 @@ public struct ActionRowView: View, Equatable {
     }
 
     public var body: some View {
+        let hasFailure = failureInfo != nil
+        let borderColor: Color = {
+            if hasFailure {
+                return Color.keylooRecordIcon
+            }
+            if isHighlighted {
+                return Color.keylooAccent
+            }
+            return Color(NSColor.separatorColor).opacity(0.6)
+        }()
+        let borderWidth: CGFloat = {
+            if hasFailure {
+                return isHighlighted ? 2.0 : 1.5
+            }
+            if isHighlighted {
+                return 1.5
+            }
+            return 0.7
+        }()
+
         HStack(alignment: .top, spacing: metrics.sectionSpacing) {
             // Step number badge
             Text("\(index + 1)")
                 .font(KeylooTypography.footnoteRoundedBold)
-                .foregroundColor(.secondary)
+                .foregroundColor(hasFailure ? KeylooTheme.recordText : .secondary)
                 .padding(.horizontal, 4)
                 .frame(minWidth: metrics.stepBadgeSize, minHeight: metrics.stepBadgeSize)
-                .background(Capsule().fill(Color(NSColor.separatorColor).opacity(0.35)))
+                .background(
+                    Capsule().fill(
+                        hasFailure
+                            ? KeylooTheme.destructiveSubtleFill
+                            : Color(NSColor.separatorColor).opacity(0.35)
+                    )
+                )
                 .padding(.top, 2)
 
             // Icon
             Image(systemName: action.kind.sfSymbolName)
                 .font(KeylooTypography.rowIcon)
-                .foregroundColor(KeylooTheme.accentText)
+                .foregroundColor(hasFailure ? Color.keylooRecordIcon : KeylooTheme.accentText)
                 .frame(minWidth: metrics.stepBadgeSize, minHeight: metrics.stepBadgeSize)
                 .padding(.top, 2)
 
@@ -127,6 +177,10 @@ public struct ActionRowView: View, Equatable {
                 }
 
                 editorBody
+
+                if let failure = failureInfo {
+                    failureBanner(failure)
+                }
             }
 
             // More menu
@@ -179,7 +233,7 @@ public struct ActionRowView: View, Equatable {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 10)
-                .stroke(Color(NSColor.separatorColor).opacity(0.6), lineWidth: 0.7)
+                .stroke(borderColor, lineWidth: borderWidth)
         )
         .accessibilityAction(named: Text("Move Up")) {
             if index > 0 {
@@ -191,6 +245,80 @@ public struct ActionRowView: View, Equatable {
                 onMoveDown()
             }
         }
+    }
+
+    private func failureBanner(_ failure: ActionStepFailureInfo) -> some View {
+        let isClickAction: Bool = {
+            if case .systemClick = action.kind { return true }
+            return false
+        }()
+
+        let messageRow = HStack(alignment: .top, spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(KeylooTypography.smallIcon)
+                .foregroundColor(Color.keylooRecordIcon)
+                .padding(.top, 1)
+                .accessibilityHidden(true)
+            Text(failure.message)
+                .font(KeylooTypography.footnoteMedium)
+                .foregroundColor(KeylooTheme.recordText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+
+        let recoveryButtons = HStack(spacing: metrics.compactSpacing) {
+            if failure.errorKind == .accessibilityPermissionMissing {
+                Button("Open Accessibility") {
+                    onOpenAccessibility()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(KeylooTheme.accentFill)
+                .controlSize(.small)
+
+                Button("Retry Macro") {
+                    onRetryMacro()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            } else if failure.errorKind == .elementNotFound && isClickAction {
+                Button("Re-pick Element") {
+                    onRepickClickElement()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(KeylooTheme.accentFill)
+                .controlSize(.small)
+
+                Button("Retry Macro") {
+                    onRetryMacro()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            } else {
+                Button("Retry Macro") {
+                    onRetryMacro()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(KeylooTheme.accentFill)
+                .controlSize(.small)
+            }
+        }
+
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: metrics.controlSpacing) {
+                messageRow
+                Spacer(minLength: metrics.compactSpacing)
+                recoveryButtons
+            }
+            VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+                messageRow
+                recoveryButtons
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 7)
+                .fill(KeylooTheme.destructiveSubtleFill)
+        )
     }
 
     @ViewBuilder

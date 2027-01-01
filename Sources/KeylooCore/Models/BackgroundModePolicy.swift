@@ -57,16 +57,17 @@ public enum BackgroundModePolicy {
         !hideMainWindowOnClose
     }
 
-    /// Determines whether the floating HUD panel should be visible for background activity or toasts.
+    /// Determines whether the floating HUD panel should be visible for background activity, run failures, or toasts.
     /// Avoids duplicating transient toasts while the main editor window is key.
     public static func shouldShowFloatingHUD(
         isRecording: Bool,
         isRunning: Bool,
         isWaitingForCyborg: Bool,
+        hasFailure: Bool = false,
         hasStatusMessage: Bool,
         isMainWindowKey: Bool
     ) -> Bool {
-        if isRecording || isRunning || isWaitingForCyborg {
+        if isRecording || isRunning || isWaitingForCyborg || hasFailure {
             return true
         }
         return hasStatusMessage && !isMainWindowKey

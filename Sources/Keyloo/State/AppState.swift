@@ -92,6 +92,7 @@ public final class AppState {
         set {
             if selectionStore.selectedMacroID != newValue {
                 selectionStore.focusedActionID = nil
+                selectionStore.clearHighlightedAction()
             }
             selectionStore.selectedMacroID = newValue
         }
@@ -220,6 +221,7 @@ public final class AppState {
 
     public static let concealedPasteboardType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
     public static let transientPasteboardType = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
+    public static let errorHUDAutoDismissSeconds: TimeInterval = 8.0
 
     private struct LegacyURLTriggerSecretPayload: Decodable {
         let urlTriggerSecret: String?
@@ -228,6 +230,8 @@ public final class AppState {
     private var recordingTargetMacroID: UUID?
     private var cancellables = Set<AnyCancellable>()
     private var toastTask: Task<Void, Never>?
+    private var errorHUDDismissTask: Task<Void, Never>?
+    private var isHoveringErrorHUD: Bool = false
     private var importTask: Task<Void, Never>?
     private var wasRecording: Bool = false
     private var wasRunning: Bool = false
@@ -409,6 +413,29 @@ public final class AppState {
                         "\(prompt). \(resumeInstruction).",
                         priority: .high
                     )
+                }
+            }
+            .store(in: &cancellables)
+
+        // React to execution failures for persistent error HUD, VoiceOver announcements, and auto-dismiss
+        runner.$lastFailure
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] failure in
+                guard let self = self else { return }
+                if let failure {
+                    self.updateHUDVisibility()
+                    let stepLabel = failure.failedStepIndex.map { " at step \($0)" } ?? ""
+                    AccessibilityAnnouncer.shared.announce(
+                        "Macro \(failure.macroName) failed\(stepLabel): \(failure.message)",
+                        priority: .high
+                    )
+                    self.scheduleErrorHUDAutoDismiss(for: failure.id)
+                } else {
+                    self.errorHUDDismissTask?.cancel()
+                    self.errorHUDDismissTask = nil
+                    self.isHoveringErrorHUD = false
+                    self.updateHUDVisibility()
                 }
             }
             .store(in: &cancellables)
@@ -843,6 +870,9 @@ public final class AppState {
         }
         if selectedMacroID == macro.id {
             selectedMacroID = macros.first?.id
+        }
+        if runner.lastFailure?.macroID == macro.id {
+            dismissRunFailure()
         }
     }
 
@@ -1537,11 +1567,97 @@ public final class AppState {
 
     // MARK: - Alerts, Toasts & HUD
 
+    public func dismissRunFailure() {
+        errorHUDDismissTask?.cancel()
+        errorHUDDismissTask = nil
+        isHoveringErrorHUD = false
+        runner.clearLastFailure()
+        updateHUDVisibility()
+    }
+
+    public func setErrorHUDHovering(_ hovering: Bool) {
+        isHoveringErrorHUD = hovering
+        if hovering {
+            errorHUDDismissTask?.cancel()
+            errorHUDDismissTask = nil
+        } else if let failureID = runner.lastFailure?.id {
+            scheduleErrorHUDAutoDismiss(for: failureID)
+        }
+    }
+
+    private func scheduleErrorHUDAutoDismiss(for failureID: UUID) {
+        errorHUDDismissTask?.cancel()
+        guard runner.lastFailure?.id == failureID, !isHoveringErrorHUD else { return }
+        let delayNanoseconds = UInt64(Self.errorHUDAutoDismissSeconds * 1_000_000_000)
+        errorHUDDismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: delayNanoseconds)
+            guard let self,
+                  !Task.isCancelled,
+                  !self.isHoveringErrorHUD,
+                  self.runner.lastFailure?.id == failureID else {
+                return
+            }
+            self.dismissRunFailure()
+        }
+    }
+
+    public func canRepickFailedAction(for failure: MacroRunFailure) -> Bool {
+        guard failure.errorKind == .elementNotFound,
+              let actionID = failure.failedActionID,
+              let macro = macros.first(where: { $0.id == failure.macroID }),
+              let action = macro.actions.first(where: { $0.id == actionID }) else {
+            return false
+        }
+        if case .systemClick = action.kind {
+            return true
+        }
+        return false
+    }
+
+    public func inspectFailure(_ failure: MacroRunFailure) {
+        selectedMacroID = failure.macroID
+        if let actionID = failure.failedActionID {
+            selectionStore.highlightAction(actionID)
+        }
+        onShowMainWindow?()
+    }
+
+    public func highlightAction(id actionID: UUID, in macroID: UUID) {
+        if selectedMacroID != macroID {
+            selectedMacroID = macroID
+        }
+        selectionStore.highlightAction(actionID)
+    }
+
+    public func retryFailedMacro(_ failure: MacroRunFailure) {
+        guard let macro = macros.first(where: { $0.id == failure.macroID }) else {
+            dismissRunFailure()
+            showToast("That macro no longer exists")
+            return
+        }
+        errorHUDDismissTask?.cancel()
+        errorHUDDismissTask = nil
+        runMacro(macro)
+    }
+
+    public func repickFailedElement(_ failure: MacroRunFailure) {
+        guard let actionID = failure.failedActionID,
+              canRepickFailedAction(for: failure) else {
+            inspectFailure(failure)
+            return
+        }
+        dismissRunFailure()
+        selectedMacroID = failure.macroID
+        selectionStore.highlightAction(actionID)
+        repickClickElement(actionID: actionID, in: failure.macroID)
+    }
+
     public func updateHUDVisibility() {
         let shouldShow = BackgroundModePolicy.shouldShowFloatingHUD(
             isRecording: recorder.isRecording,
             isRunning: runner.isRunning,
             isWaitingForCyborg: runner.isWaitingForCyborg,
+            hasFailure: runner.lastFailure != nil,
             hasStatusMessage: feedbackStore.statusMessage != nil,
             isMainWindowKey: isMainWindowKey?() ?? false
         )

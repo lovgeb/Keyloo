@@ -1,5 +1,51 @@
 import Foundation
 
+public enum MacroRunErrorKind: String, Codable, Hashable, Sendable {
+    case accessibilityPermissionMissing
+    case elementNotFound
+    case menuItemNotFound
+    case dockItemNotFound
+    case appNotFound
+    case invalidURL
+    case invalidBrowser
+    case macroNotFound
+    case recursiveMacroCycle
+    case executionLimitExceeded
+    case scriptError
+    case unknown
+}
+
+public struct MacroRunFailure: Identifiable, Equatable, Hashable, Sendable {
+    public let id: UUID
+    public let macroID: UUID
+    public let macroName: String
+    public let failedActionID: UUID?
+    public let failedStepIndex: Int?
+    public let errorKind: MacroRunErrorKind
+    public let message: String
+    public let occurredAt: Date
+
+    public init(
+        id: UUID = UUID(),
+        macroID: UUID,
+        macroName: String,
+        failedActionID: UUID? = nil,
+        failedStepIndex: Int? = nil,
+        errorKind: MacroRunErrorKind,
+        message: String,
+        occurredAt: Date = Date()
+    ) {
+        self.id = id
+        self.macroID = macroID
+        self.macroName = macroName
+        self.failedActionID = failedActionID
+        self.failedStepIndex = failedStepIndex
+        self.errorKind = errorKind
+        self.message = message
+        self.occurredAt = occurredAt
+    }
+}
+
 public struct MacroRunLog: Identifiable, Codable, Hashable, Sendable {
     public var id: UUID
     public var startedAt: Date
@@ -8,6 +54,22 @@ public struct MacroRunLog: Identifiable, Codable, Hashable, Sendable {
     public var aborted: Bool
     public var errorMessage: String?
     public var executedActionCount: Int
+    public var failedActionID: UUID?
+    public var failedStepIndex: Int?
+    public var errorKind: MacroRunErrorKind?
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case startedAt
+        case durationSeconds
+        case succeeded
+        case aborted
+        case errorMessage
+        case executedActionCount
+        case failedActionID
+        case failedStepIndex
+        case errorKind
+    }
 
     public init(
         id: UUID = UUID(),
@@ -16,7 +78,10 @@ public struct MacroRunLog: Identifiable, Codable, Hashable, Sendable {
         succeeded: Bool,
         aborted: Bool = false,
         errorMessage: String? = nil,
-        executedActionCount: Int
+        executedActionCount: Int,
+        failedActionID: UUID? = nil,
+        failedStepIndex: Int? = nil,
+        errorKind: MacroRunErrorKind? = nil
     ) {
         self.id = id
         self.startedAt = startedAt
@@ -25,6 +90,27 @@ public struct MacroRunLog: Identifiable, Codable, Hashable, Sendable {
         self.aborted = aborted
         self.errorMessage = errorMessage
         self.executedActionCount = executedActionCount
+        self.failedActionID = failedActionID
+        self.failedStepIndex = failedStepIndex
+        self.errorKind = errorKind
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(UUID.self, forKey: .id)
+        self.startedAt = try container.decode(Date.self, forKey: .startedAt)
+        self.durationSeconds = try container.decode(Double.self, forKey: .durationSeconds)
+        self.succeeded = try container.decode(Bool.self, forKey: .succeeded)
+        self.aborted = try container.decodeIfPresent(Bool.self, forKey: .aborted) ?? false
+        self.errorMessage = try container.decodeIfPresent(String.self, forKey: .errorMessage)
+        self.executedActionCount = try container.decode(Int.self, forKey: .executedActionCount)
+        self.failedActionID = try container.decodeIfPresent(UUID.self, forKey: .failedActionID)
+        self.failedStepIndex = try container.decodeIfPresent(Int.self, forKey: .failedStepIndex)
+        if let rawKind = try container.decodeIfPresent(String.self, forKey: .errorKind) {
+            self.errorKind = MacroRunErrorKind(rawValue: rawKind) ?? .unknown
+        } else {
+            self.errorKind = nil
+        }
     }
 }
 

@@ -33,10 +33,21 @@ public final class MacroLibraryStore: ObservableObject {
 public final class MacroSelectionStore: ObservableObject {
     @Published public var selectedMacroID: UUID?
     @Published public var focusedActionID: UUID?
+    @Published public var highlightedActionID: UUID?
+    @Published public private(set) var highlightRevision: UInt64 = 0
     @Published public var isRepeatSheetVisible: Bool = false
     @Published public var repeatTargetMacroID: UUID?
 
     public init() {}
+
+    public func highlightAction(_ actionID: UUID) {
+        highlightedActionID = actionID
+        highlightRevision &+= 1
+    }
+
+    public func clearHighlightedAction() {
+        highlightedActionID = nil
+    }
 }
 
 /// Domain store for the sidebar search query so typing only invalidates the sidebar.
