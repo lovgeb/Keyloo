@@ -30,13 +30,20 @@ public struct ActionRowView: View, Equatable {
     public let action: MacroAction
     public let availableShortcuts: [String]
     public let otherMacros: [MacroReference]
+    public let defaultShortcutName: String
+    public let firstOtherMacroID: UUID?
     public let failureInfo: ActionStepFailureInfo?
     public let isHighlighted: Bool
 
     private let onUpdate: @MainActor (MacroAction) -> Void
     private let onDelete: @MainActor () -> Void
+    private let onDuplicate: @MainActor () -> Void
+    private let onToggleEnabled: @MainActor () -> Void
     private let onMoveUp: @MainActor () -> Void
     private let onMoveDown: @MainActor () -> Void
+    private let onInsertAbove: @MainActor (MacroActionKind) -> Void
+    private let onInsertBelow: @MainActor (MacroActionKind) -> Void
+    private let onMissingOtherMacro: @MainActor () -> Void
     private let onConvertTypedTextToPaste: @MainActor () -> Void
     private let onConvertTypedTextToKeystrokes: @MainActor () -> Void
     private let onRepickClickElement: @MainActor () -> Void
@@ -60,12 +67,19 @@ public struct ActionRowView: View, Equatable {
         action: MacroAction,
         availableShortcuts: [String] = [],
         otherMacros: [MacroReference] = [],
+        defaultShortcutName: String = "",
+        firstOtherMacroID: UUID? = nil,
         failureInfo: ActionStepFailureInfo? = nil,
         isHighlighted: Bool = false,
         onUpdate: @escaping @MainActor (MacroAction) -> Void,
         onDelete: @escaping @MainActor () -> Void,
+        onDuplicate: @escaping @MainActor () -> Void = {},
+        onToggleEnabled: @escaping @MainActor () -> Void = {},
         onMoveUp: @escaping @MainActor () -> Void = {},
         onMoveDown: @escaping @MainActor () -> Void = {},
+        onInsertAbove: @escaping @MainActor (MacroActionKind) -> Void = { _ in },
+        onInsertBelow: @escaping @MainActor (MacroActionKind) -> Void = { _ in },
+        onMissingOtherMacro: @escaping @MainActor () -> Void = {},
         onConvertTypedTextToPaste: @escaping @MainActor () -> Void,
         onConvertTypedTextToKeystrokes: @escaping @MainActor () -> Void,
         onRepickClickElement: @escaping @MainActor () -> Void,
@@ -80,12 +94,19 @@ public struct ActionRowView: View, Equatable {
         self.action = action
         self.availableShortcuts = availableShortcuts
         self.otherMacros = otherMacros
+        self.defaultShortcutName = defaultShortcutName
+        self.firstOtherMacroID = firstOtherMacroID
         self.failureInfo = failureInfo
         self.isHighlighted = isHighlighted
         self.onUpdate = onUpdate
         self.onDelete = onDelete
+        self.onDuplicate = onDuplicate
+        self.onToggleEnabled = onToggleEnabled
         self.onMoveUp = onMoveUp
         self.onMoveDown = onMoveDown
+        self.onInsertAbove = onInsertAbove
+        self.onInsertBelow = onInsertBelow
+        self.onMissingOtherMacro = onMissingOtherMacro
         self.onConvertTypedTextToPaste = onConvertTypedTextToPaste
         self.onConvertTypedTextToKeystrokes = onConvertTypedTextToKeystrokes
         self.onRepickClickElement = onRepickClickElement
@@ -102,6 +123,8 @@ public struct ActionRowView: View, Equatable {
             && lhs.action == rhs.action
             && lhs.availableShortcuts == rhs.availableShortcuts
             && lhs.otherMacros == rhs.otherMacros
+            && lhs.defaultShortcutName == rhs.defaultShortcutName
+            && lhs.firstOtherMacroID == rhs.firstOtherMacroID
             && lhs.failureInfo == rhs.failureInfo
             && lhs.isHighlighted == rhs.isHighlighted
     }
@@ -138,6 +161,15 @@ public struct ActionRowView: View, Equatable {
         }()
 
         HStack(alignment: .top, spacing: metrics.sectionSpacing) {
+            // Drag handle
+            Image(systemName: "line.3.horizontal")
+                .font(KeylooTypography.smallIcon)
+                .foregroundColor(.secondary.opacity(0.65))
+                .frame(minHeight: metrics.stepBadgeSize)
+                .padding(.top, 2)
+                .help("Drag to reorder step")
+                .accessibilityHidden(true)
+
             // Step number badge
             Text("\(index + 1)")
                 .font(KeylooTypography.footnoteRoundedBold)
@@ -166,6 +198,14 @@ public struct ActionRowView: View, Equatable {
                     Text(action.kind.categoryName)
                         .font(KeylooTypography.footnoteSemibold)
                         .foregroundColor(.secondary)
+
+                    if !action.isEnabled {
+                        StatusBadge(
+                            "Disabled",
+                            tone: .warning,
+                            font: KeylooTypography.captionMedium
+                        )
+                    }
 
                     if let scope = action.appScope {
                         HStack(spacing: 4) {
@@ -242,39 +282,11 @@ public struct ActionRowView: View, Equatable {
                 iconColor: .secondary,
                 iconSize: CGSize(width: menuDimension, height: menuDimension)
             ) {
-                Button("Move Up") {
-                    onMoveUp()
-                }
-                .disabled(index <= 0)
-                Button("Move Down") {
-                    onMoveDown()
-                }
-                .disabled(index >= totalCount - 1)
-                Divider()
-                if case .typedText = action.kind {
-                    Button("Convert to Paste Action") {
-                        onConvertTypedTextToPaste()
-                    }
-                    Button("Split into Keystrokes") {
-                        onConvertTypedTextToKeystrokes()
-                    }
-                    Divider()
-                }
-                if case .systemClick = action.kind {
-                    Button("Re-pick Element on Screen") {
-                        onRepickClickElement()
-                    }
-                    Button("Convert to Coordinates") {
-                        onConvertClickToCoordinate()
-                    }
-                    Divider()
-                }
-                Button("Delete Step", role: .destructive) {
-                    onDelete()
-                }
+                rowMenuItems
             }
             .fixedSize()
         }
+        .opacity(action.isEnabled ? 1.0 : 0.55)
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(
@@ -285,6 +297,15 @@ public struct ActionRowView: View, Equatable {
             RoundedRectangle(cornerRadius: 10)
                 .stroke(borderColor, lineWidth: borderWidth)
         )
+        .contextMenu {
+            rowMenuItems
+        }
+        .accessibilityAction(named: Text("Duplicate Step")) {
+            onDuplicate()
+        }
+        .accessibilityAction(named: Text(action.isEnabled ? "Disable Step" : "Enable Step")) {
+            onToggleEnabled()
+        }
         .accessibilityAction(named: Text("Move Up")) {
             if index > 0 {
                 onMoveUp()
@@ -294,6 +315,66 @@ public struct ActionRowView: View, Equatable {
             if index < totalCount - 1 {
                 onMoveDown()
             }
+        }
+    }
+
+    @ViewBuilder
+    private var rowMenuItems: some View {
+        Button("Duplicate Step") {
+            onDuplicate()
+        }
+        Button(action.isEnabled ? "Disable Step" : "Enable Step") {
+            onToggleEnabled()
+        }
+        Divider()
+        Button("Move Up") {
+            onMoveUp()
+        }
+        .disabled(index <= 0)
+        Button("Move Down") {
+            onMoveDown()
+        }
+        .disabled(index >= totalCount - 1)
+        Divider()
+        Menu("Insert Step Above") {
+            StepCreationMenuItems(
+                defaultShortcutName: defaultShortcutName,
+                firstOtherMacroID: firstOtherMacroID,
+                onRefreshShortcuts: onRefreshShortcuts,
+                onMissingOtherMacro: onMissingOtherMacro,
+                onSelectKind: onInsertAbove
+            )
+        }
+        Menu("Insert Step Below") {
+            StepCreationMenuItems(
+                defaultShortcutName: defaultShortcutName,
+                firstOtherMacroID: firstOtherMacroID,
+                onRefreshShortcuts: onRefreshShortcuts,
+                onMissingOtherMacro: onMissingOtherMacro,
+                onSelectKind: onInsertBelow
+            )
+        }
+        Divider()
+        if case .typedText = action.kind {
+            Button("Convert to Paste Action") {
+                onConvertTypedTextToPaste()
+            }
+            Button("Split into Keystrokes") {
+                onConvertTypedTextToKeystrokes()
+            }
+            Divider()
+        }
+        if case .systemClick = action.kind {
+            Button("Re-pick Element on Screen") {
+                onRepickClickElement()
+            }
+            Button("Convert to Coordinates") {
+                onConvertClickToCoordinate()
+            }
+            Divider()
+        }
+        Button("Delete Step", role: .destructive) {
+            onDelete()
         }
     }
 

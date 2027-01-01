@@ -1209,4 +1209,58 @@ final class MacroRunnerTests: XCTestCase {
         XCTAssertNil(cancelRunner.lastFailure)
         XCTAssertNil(cancelRunner.lastError)
     }
+
+    @MainActor
+    func testRunnerSkipsDisabledStepsIncludingCyborgWaitAndExecuteMacro() async {
+        let mock = MockExecutor()
+        let runner = MacroRunner(executor: mock)
+
+        let missingMacroID = UUID()
+        let subMacro = Macro(
+            name: "Sub",
+            actions: [
+                MacroAction(kind: .typedText(text: "SubDisabled"), isEnabled: false),
+                MacroAction(kind: .typedText(text: "SubEnabled"), isEnabled: true)
+            ]
+        )
+        let skippedSubMacro = Macro(
+            name: "SkippedSub",
+            actions: [MacroAction(kind: .typedText(text: "ShouldNotRun"))]
+        )
+
+        let rootMacro = Macro(
+            name: "Disabled Steps",
+            actions: [
+                MacroAction(kind: .typedText(text: "Step1"), isEnabled: true),
+                MacroAction(kind: .typedText(text: "DisabledText"), isEnabled: false),
+                MacroAction(
+                    kind: .cyborgWait(prompt: "Should not pause", continueOnEnter: true),
+                    isEnabled: false
+                ),
+                MacroAction(kind: .executeMacro(macroID: skippedSubMacro.id), isEnabled: false),
+                MacroAction(kind: .executeMacro(macroID: missingMacroID), isEnabled: false),
+                MacroAction(kind: .executeMacro(macroID: subMacro.id), isEnabled: true),
+                MacroAction(kind: .typedText(text: "StepLast"), isEnabled: true)
+            ]
+        )
+
+        let log = await runner.run(
+            macro: rootMacro,
+            allMacros: [rootMacro, subMacro, skippedSubMacro]
+        )
+        XCTAssertTrue(log.succeeded)
+        XCTAssertFalse(log.aborted)
+        XCTAssertFalse(runner.isWaitingForCyborg)
+        XCTAssertEqual(runner.totalSteps, 3)
+        // Executed: Step1 (1) + executeMacro(subMacro) (1) + SubEnabled (1) + StepLast (1) = 4
+        XCTAssertEqual(log.executedActionCount, 4)
+        XCTAssertEqual(
+            mock.recorded,
+            [
+                .typedText(text: "Step1"),
+                .typedText(text: "SubEnabled"),
+                .typedText(text: "StepLast")
+            ]
+        )
+    }
 }

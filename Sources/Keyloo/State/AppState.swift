@@ -710,7 +710,7 @@ public final class AppState {
         persistMacros(syncMacroHotkeys: needsMacroHotkeySync)
     }
 
-    private func mutateSingleAction(
+    func mutateSingleAction(
         id actionID: UUID,
         in macroID: UUID,
         _ block: (inout MacroAction) -> Void
@@ -733,7 +733,7 @@ public final class AppState {
         persistMacros(syncMacroHotkeys: false)
     }
 
-    private func mutateActions(
+    func mutateActions(
         in macroID: UUID,
         _ block: (inout [MacroAction]) -> Void
     ) {
