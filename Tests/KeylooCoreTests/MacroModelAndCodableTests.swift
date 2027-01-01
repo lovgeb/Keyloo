@@ -945,4 +945,77 @@ final class MacroModelAndCodableTests: XCTestCase {
         XCTAssertLessThan(
             elapsed, 2.0, "Indexed prepareImport for 500+500 macros should complete well under 2s (took \(elapsed)s)")
     }
+
+    func testMacroRunLogBackwardCompatibleDecodingAndRoundTrip() throws {
+        let logID = UUID()
+        let actionID = UUID()
+
+        // 1. Legacy JSON without failedActionID, failedStepIndex, or errorKind decodes cleanly
+        let legacyJSON = """
+        {
+          "id": "\(logID.uuidString)",
+          "startedAt": "2027-01-01T12:00:00Z",
+          "durationSeconds": 1.25,
+          "succeeded": false,
+          "aborted": false,
+          "errorMessage": "Legacy error message",
+          "executedActionCount": 2
+        }
+        """
+
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let legacyDecoded = try decoder.decode(MacroRunLog.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(legacyDecoded.id, logID)
+        XCTAssertEqual(legacyDecoded.durationSeconds, 1.25, accuracy: 0.0001)
+        XCTAssertFalse(legacyDecoded.succeeded)
+        XCTAssertFalse(legacyDecoded.aborted)
+        XCTAssertEqual(legacyDecoded.errorMessage, "Legacy error message")
+        XCTAssertEqual(legacyDecoded.executedActionCount, 2)
+        XCTAssertNil(legacyDecoded.failedActionID)
+        XCTAssertNil(legacyDecoded.failedStepIndex)
+        XCTAssertNil(legacyDecoded.errorKind)
+
+        // 2. Round-trip with failure attribution fields populated
+        let attributedLog = MacroRunLog(
+            id: logID,
+            startedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            durationSeconds: 0.45,
+            succeeded: false,
+            aborted: false,
+            errorMessage: "Could not find UI element \"Save\".",
+            executedActionCount: 2,
+            failedActionID: actionID,
+            failedStepIndex: 3,
+            errorKind: .elementNotFound
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let encoded = try encoder.encode(attributedLog)
+        let roundTripped = try decoder.decode(MacroRunLog.self, from: encoded)
+        XCTAssertEqual(roundTripped, attributedLog)
+        XCTAssertEqual(roundTripped.failedActionID, actionID)
+        XCTAssertEqual(roundTripped.failedStepIndex, 3)
+        XCTAssertEqual(roundTripped.errorKind, .elementNotFound)
+
+        // 3. Unknown future errorKind string falls back to .unknown
+        let futureJSON = """
+        {
+          "id": "\(logID.uuidString)",
+          "startedAt": "2027-01-01T12:00:00Z",
+          "durationSeconds": 0.1,
+          "succeeded": false,
+          "aborted": false,
+          "errorMessage": "Future error",
+          "executedActionCount": 1,
+          "failedActionID": "\(actionID.uuidString)",
+          "failedStepIndex": 1,
+          "errorKind": "someFutureErrorKind"
+        }
+        """
+        let futureDecoded = try decoder.decode(MacroRunLog.self, from: Data(futureJSON.utf8))
+        XCTAssertEqual(futureDecoded.failedActionID, actionID)
+        XCTAssertEqual(futureDecoded.failedStepIndex, 1)
+        XCTAssertEqual(futureDecoded.errorKind, .unknown)
+    }
 }

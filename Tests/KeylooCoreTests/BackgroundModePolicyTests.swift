@@ -106,6 +106,28 @@ final class BackgroundModePolicyTests: XCTestCase {
                 isMainWindowKey: false
             )
         )
+
+        // Execution failure always shows floating HUD even when main window is key
+        XCTAssertTrue(
+            BackgroundModePolicy.shouldShowFloatingHUD(
+                isRecording: false,
+                isRunning: false,
+                isWaitingForCyborg: false,
+                hasFailure: true,
+                hasStatusMessage: false,
+                isMainWindowKey: true
+            )
+        )
+        XCTAssertTrue(
+            BackgroundModePolicy.shouldShowFloatingHUD(
+                isRecording: false,
+                isRunning: false,
+                isWaitingForCyborg: false,
+                hasFailure: true,
+                hasStatusMessage: false,
+                isMainWindowKey: false
+            )
+        )
     }
 
     func testLoginItemStateEnabledOrPendingFlag() {

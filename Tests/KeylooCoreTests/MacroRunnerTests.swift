@@ -803,4 +803,165 @@ final class MacroRunnerTests: XCTestCase {
         XCTAssertEqual(pasteboard.string(forType: .string), originalPlainText)
         XCTAssertNotEqual(pasteboard.string(forType: .string), "Aborted Text")
     }
+
+    // MARK: - Step Failure Attribution & lastFailure Tests
+
+    private final class ConfigurableMockExecutor: MacroActionExecutor, @unchecked Sendable {
+        private let lock = NSLock()
+        private var handler: @Sendable (MacroAction, Macro) throws -> Void
+
+        init(handler: @escaping @Sendable (MacroAction, Macro) throws -> Void) {
+            self.handler = handler
+        }
+
+        func setHandler(_ newHandler: @escaping @Sendable (MacroAction, Macro) throws -> Void) {
+            lock.withLock { handler = newHandler }
+        }
+
+        func execute(action: MacroAction, in macro: Macro, isAborted: @Sendable () -> Bool) async throws {
+            if isAborted() { throw MacroRunnerError.aborted }
+            let currentHandler = lock.withLock { handler }
+            try currentHandler(action, macro)
+        }
+    }
+
+    @MainActor
+    func testRunnerAttributesElementNotFoundFailureToStepAndClearsOnSuccess() async {
+        let step1 = MacroAction(kind: .typedText(text: "One"))
+        let step2 = MacroAction(kind: .typedText(text: "Two"))
+        let step3 = MacroAction(
+            kind: .systemClick(
+                button: .left,
+                clickCount: 1,
+                modifiers: [],
+                strategy: .element,
+                elementTarget: AXElementTarget(role: "AXButton", title: "Save"),
+                windowRelative: nil,
+                screenPoint: nil,
+                originalWindowSize: nil
+            )
+        )
+        let macro = Macro(name: "Click Flow", actions: [step1, step2, step3])
+
+        let mock = ConfigurableMockExecutor { action, _ in
+            if action.id == step3.id {
+                throw MacroRunnerError.elementNotFound("\"Save\" button")
+            }
+        }
+        let runner = MacroRunner(executor: mock)
+
+        let failedLog = await runner.run(macro: macro, allMacros: [macro])
+        XCTAssertFalse(failedLog.succeeded)
+        XCTAssertFalse(failedLog.aborted)
+        XCTAssertEqual(failedLog.executedActionCount, 2)
+        XCTAssertEqual(failedLog.failedActionID, step3.id)
+        XCTAssertEqual(failedLog.failedStepIndex, 3)
+        XCTAssertEqual(failedLog.errorKind, .elementNotFound)
+        XCTAssertEqual(failedLog.errorMessage, MacroRunnerError.elementNotFound("\"Save\" button").localizedDescription)
+
+        let failure = runner.lastFailure
+        XCTAssertNotNil(failure)
+        XCTAssertEqual(failure?.macroID, macro.id)
+        XCTAssertEqual(failure?.macroName, "Click Flow")
+        XCTAssertEqual(failure?.failedActionID, step3.id)
+        XCTAssertEqual(failure?.failedStepIndex, 3)
+        XCTAssertEqual(failure?.errorKind, .elementNotFound)
+        XCTAssertEqual(failure?.message, failedLog.errorMessage)
+        XCTAssertEqual(runner.lastError, failedLog.errorMessage)
+
+        // Subsequent successful run clears lastFailure and lastError
+        mock.setHandler { _, _ in }
+        let successLog = await runner.run(macro: macro, allMacros: [macro])
+        XCTAssertTrue(successLog.succeeded)
+        XCTAssertFalse(successLog.aborted)
+        XCTAssertNil(successLog.failedActionID)
+        XCTAssertNil(successLog.failedStepIndex)
+        XCTAssertNil(successLog.errorKind)
+        XCTAssertNil(runner.lastFailure)
+        XCTAssertNil(runner.lastError)
+    }
+
+    @MainActor
+    func testRunnerAttributesAccessibilityPermissionFailureAndSupportsClear() async {
+        let step1 = MacroAction(kind: .typedText(text: "Starter"))
+        let macro = Macro(name: "Starter Macro", actions: [step1])
+
+        let mock = ConfigurableMockExecutor { _, _ in
+            throw MacroRunnerError.accessibilityPermissionMissing
+        }
+        let runner = MacroRunner(executor: mock)
+
+        let log = await runner.run(macro: macro, allMacros: [macro])
+        XCTAssertFalse(log.succeeded)
+        XCTAssertFalse(log.aborted)
+        XCTAssertEqual(log.failedActionID, step1.id)
+        XCTAssertEqual(log.failedStepIndex, 1)
+        XCTAssertEqual(log.errorKind, .accessibilityPermissionMissing)
+        XCTAssertEqual(runner.lastFailure?.errorKind, .accessibilityPermissionMissing)
+        XCTAssertEqual(runner.lastFailure?.failedActionID, step1.id)
+        XCTAssertEqual(runner.lastFailure?.failedStepIndex, 1)
+
+        runner.clearLastFailure()
+        XCTAssertNil(runner.lastFailure)
+        XCTAssertNil(runner.lastError)
+    }
+
+    @MainActor
+    func testRunnerAttributesNestedMacroFailureToRootStep() async {
+        let subAction = MacroAction(kind: .executeAppleScript(script: "error \"boom\""))
+        let subMacro = Macro(name: "Sub Macro", actions: [subAction])
+        let rootStep1 = MacroAction(kind: .typedText(text: "Start"))
+        let rootStep2 = MacroAction(kind: .executeMacro(macroID: subMacro.id))
+        let rootMacro = Macro(name: "Root Macro", actions: [rootStep1, rootStep2])
+
+        let mock = ConfigurableMockExecutor { action, _ in
+            if action.id == subAction.id {
+                throw MacroRunnerError.scriptError("AppleScript boom")
+            }
+        }
+        let runner = MacroRunner(executor: mock)
+
+        let log = await runner.run(macro: rootMacro, allMacros: [rootMacro, subMacro])
+        XCTAssertFalse(log.succeeded)
+        XCTAssertFalse(log.aborted)
+        XCTAssertEqual(log.failedActionID, rootStep2.id)
+        XCTAssertEqual(log.failedStepIndex, 2)
+        XCTAssertEqual(log.errorKind, .scriptError)
+        XCTAssertEqual(runner.lastFailure?.macroID, rootMacro.id)
+        XCTAssertEqual(runner.lastFailure?.failedActionID, rootStep2.id)
+        XCTAssertEqual(runner.lastFailure?.failedStepIndex, 2)
+        XCTAssertEqual(runner.lastFailure?.errorKind, .scriptError)
+    }
+
+    @MainActor
+    func testRunnerTreatsAbortAndCancellationAsCancelledNotFailure() async {
+        let step1 = MacroAction(kind: .typedText(text: "Abort"))
+        let macro = Macro(name: "Cancelled Macro", actions: [step1])
+
+        let abortMock = ConfigurableMockExecutor { _, _ in
+            throw MacroRunnerError.aborted
+        }
+        let abortRunner = MacroRunner(executor: abortMock)
+        let abortLog = await abortRunner.run(macro: macro, allMacros: [macro])
+        XCTAssertFalse(abortLog.succeeded)
+        XCTAssertTrue(abortLog.aborted)
+        XCTAssertNil(abortLog.failedActionID)
+        XCTAssertNil(abortLog.failedStepIndex)
+        XCTAssertNil(abortLog.errorKind)
+        XCTAssertNil(abortRunner.lastFailure)
+        XCTAssertNil(abortRunner.lastError)
+
+        let cancelMock = ConfigurableMockExecutor { _, _ in
+            throw CancellationError()
+        }
+        let cancelRunner = MacroRunner(executor: cancelMock)
+        let cancelLog = await cancelRunner.run(macro: macro, allMacros: [macro])
+        XCTAssertFalse(cancelLog.succeeded)
+        XCTAssertTrue(cancelLog.aborted)
+        XCTAssertNil(cancelLog.failedActionID)
+        XCTAssertNil(cancelLog.failedStepIndex)
+        XCTAssertNil(cancelLog.errorKind)
+        XCTAssertNil(cancelRunner.lastFailure)
+        XCTAssertNil(cancelRunner.lastError)
+    }
 }

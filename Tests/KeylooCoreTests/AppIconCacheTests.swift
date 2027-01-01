@@ -700,11 +700,17 @@ final class AppIconCacheTests: XCTestCase {
         let action = MacroAction(id: actionID, kind: .typedText(text: "Hello"))
         let modifiedAction = MacroAction(id: actionID, kind: .typedText(text: "Updated"))
 
-        func makeRow(_ macroAction: MacroAction) -> ActionRowView {
+        func makeRow(
+            _ macroAction: MacroAction,
+            failureInfo: ActionStepFailureInfo? = nil,
+            isHighlighted: Bool = false
+        ) -> ActionRowView {
             ActionRowView(
                 index: 0,
                 totalCount: 1,
                 action: macroAction,
+                failureInfo: failureInfo,
+                isHighlighted: isHighlighted,
                 onUpdate: { _ in },
                 onDelete: {},
                 onConvertTypedTextToPaste: {},
@@ -719,9 +725,16 @@ final class AppIconCacheTests: XCTestCase {
         let lhs = makeRow(action)
         let rhs = makeRow(action)
         let different = makeRow(modifiedAction)
+        let failed = makeRow(
+            action,
+            failureInfo: ActionStepFailureInfo(errorKind: .elementNotFound, message: "Missing button")
+        )
+        let highlighted = makeRow(action, isHighlighted: true)
 
         XCTAssertEqual(lhs, rhs)
         XCTAssertNotEqual(lhs, different)
+        XCTAssertNotEqual(lhs, failed)
+        XCTAssertNotEqual(lhs, highlighted)
 
         for child in Mirror(reflecting: lhs).children {
             let typeName = String(describing: type(of: child.value))
