@@ -8,6 +8,7 @@ public struct ScopePickerPopover: View {
     @ObservedObject private var iconCache = AppIconCache.shared
 
     @State private var websiteHost: String = ""
+    private var metrics = KeylooScaledMetrics()
 
     public init(scope: Binding<ShortcutScope>) {
         self._scope = scope
@@ -16,7 +17,7 @@ public struct ScopePickerPopover: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Hotkey Scope")
-                .font(.system(size: 13, weight: .semibold))
+                .font(KeylooTypography.popoverTitle)
 
             Button {
                 scope = .global
@@ -29,13 +30,13 @@ public struct ScopePickerPopover: View {
             Divider()
 
             Text("Website (in supported browsers)")
-                .font(.system(size: 11, weight: .medium))
+                .font(KeylooTypography.footnoteMedium)
                 .foregroundColor(.secondary)
 
-            HStack(spacing: 6) {
+            HStack(spacing: metrics.compactSpacing) {
                 TextField("e.g. github.com", text: $websiteHost)
                     .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12))
+                    .font(KeylooTypography.callout)
                 Button("Set") {
                     let normalized = ShortcutScope.normalizeHost(websiteHost)
                     if !normalized.isEmpty {
@@ -50,7 +51,7 @@ public struct ScopePickerPopover: View {
             Divider()
 
             Text("Specific App (running apps)")
-                .font(.system(size: 11, weight: .medium))
+                .font(KeylooTypography.footnoteMedium)
                 .foregroundColor(.secondary)
 
             ScrollView {
@@ -64,15 +65,16 @@ public struct ScopePickerPopover: View {
                             scope = .app(bundleID: app.bundleID, appName: app.name)
                             dismiss()
                         } label: {
-                            HStack(spacing: 8) {
-                                AppIconView(bundleID: app.bundleID, size: 18, iconCache: iconCache)
+                            HStack(spacing: metrics.controlSpacing) {
+                                AppIconView(bundleID: app.bundleID, size: metrics.appIconMedium, iconCache: iconCache)
                                 Text(app.name)
-                                    .font(.system(size: 12))
-                                    .lineLimit(1)
+                                    .font(KeylooTypography.callout)
+                                    .lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
                                 Spacer()
                                 if isSelected {
                                     Image(systemName: "checkmark")
-                                        .font(.system(size: 11, weight: .semibold))
+                                        .font(KeylooTypography.smallIconSemibold)
                                         .foregroundColor(.accentColor)
                                 }
                             }
@@ -85,10 +87,17 @@ public struct ScopePickerPopover: View {
                     }
                 }
             }
-            .frame(maxHeight: 180)
+            .frame(
+                minHeight: KeylooLayoutBounds.scopePopoverListMinHeight,
+                maxHeight: KeylooLayoutBounds.scopePopoverListMaxHeight
+            )
         }
         .padding(12)
-        .frame(width: 260)
+        .frame(
+            minWidth: KeylooLayoutBounds.scopePopoverMinWidth,
+            idealWidth: KeylooLayoutBounds.scopePopoverIdealWidth,
+            maxWidth: KeylooLayoutBounds.scopePopoverMaxWidth
+        )
         .onAppear {
             if case .website(let host) = scope {
                 websiteHost = host
@@ -97,18 +106,24 @@ public struct ScopePickerPopover: View {
     }
 
     private func scopeRow(icon: String, title: String, subtitle: String, selected: Bool) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: metrics.controlSpacing) {
             Image(systemName: icon)
-                .frame(width: 18)
+                .font(KeylooTypography.controlIcon)
+                .frame(width: metrics.appIconMedium)
                 .foregroundColor(.accentColor)
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.system(size: 12, weight: .medium))
-                Text(subtitle).font(.system(size: 10)).foregroundColor(.secondary)
+                Text(title)
+                    .font(KeylooTypography.calloutMedium)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(subtitle)
+                    .font(KeylooTypography.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
             if selected {
                 Image(systemName: "checkmark")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(KeylooTypography.smallIconSemibold)
                     .foregroundColor(.accentColor)
             }
         }

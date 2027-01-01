@@ -62,7 +62,7 @@ public struct StatusBadge: View {
     public init(
         _ title: String,
         tone: StatusBadgeTone,
-        font: Font = .system(size: 10, weight: .bold),
+        font: Font = KeylooTypography.captionBold,
         horizontalPadding: CGFloat = 6,
         verticalPadding: CGFloat = 2
     ) {

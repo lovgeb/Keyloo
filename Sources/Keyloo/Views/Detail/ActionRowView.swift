@@ -32,6 +32,7 @@ public struct ActionRowView: View, Equatable {
 
     @State private var showDatePopover = false
     @State private var compileResult: AppleScriptCompileResult?
+    private var metrics = KeylooScaledMetrics()
 
     public init(
         index: Int,
@@ -75,34 +76,35 @@ public struct ActionRowView: View, Equatable {
     }
 
     public var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: metrics.sectionSpacing) {
             // Step number badge
             Text("\(index + 1)")
-                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .font(KeylooTypography.footnoteRoundedBold)
                 .foregroundColor(.secondary)
-                .frame(width: 22, height: 22)
-                .background(Circle().fill(Color(NSColor.separatorColor).opacity(0.35)))
+                .padding(.horizontal, 4)
+                .frame(minWidth: metrics.stepBadgeSize, minHeight: metrics.stepBadgeSize)
+                .background(Capsule().fill(Color(NSColor.separatorColor).opacity(0.35)))
                 .padding(.top, 2)
 
             // Icon
             Image(systemName: action.kind.sfSymbolName)
-                .font(.system(size: 13, weight: .medium))
+                .font(KeylooTypography.rowIcon)
                 .foregroundColor(KeylooTheme.accentText)
-                .frame(width: 22, height: 22)
+                .frame(minWidth: metrics.stepBadgeSize, minHeight: metrics.stepBadgeSize)
                 .padding(.top, 2)
 
             // Main inline editor
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+                HStack(spacing: metrics.controlSpacing) {
                     Text(action.kind.categoryName)
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(KeylooTypography.footnoteSemibold)
                         .foregroundColor(.secondary)
 
                     if let scope = action.appScope {
                         HStack(spacing: 4) {
-                            AppIconView(bundleID: scope.bundleID, size: 12, iconCache: iconCache)
+                            AppIconView(bundleID: scope.bundleID, size: metrics.appIconInline, iconCache: iconCache)
                             Text(scope.name)
-                                .font(.system(size: 10, weight: .medium))
+                                .font(KeylooTypography.captionMedium)
                                 .foregroundColor(.secondary)
                         }
                         .padding(.horizontal, 6)
@@ -140,9 +142,9 @@ public struct ActionRowView: View, Equatable {
                 }
             } label: {
                 Image(systemName: "ellipsis")
-                    .font(.system(size: 13))
+                    .font(KeylooTypography.body)
                     .foregroundColor(.secondary)
-                    .frame(width: 24, height: 22)
+                    .frame(minWidth: metrics.stepBadgeSize, minHeight: metrics.stepBadgeSize)
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
@@ -163,9 +165,9 @@ public struct ActionRowView: View, Equatable {
     private var editorBody: some View {
         switch action.kind {
         case .systemKeystroke(let keystroke):
-            HStack(spacing: 8) {
+            HStack(spacing: metrics.controlSpacing) {
                 Text("Press")
-                    .font(.system(size: 13))
+                    .font(KeylooTypography.body)
                 HotkeyRecorderView(
                     keystroke: Binding(
                         get: { keystroke },
@@ -185,11 +187,11 @@ public struct ActionRowView: View, Equatable {
                 axis: .vertical
             )
             .textFieldStyle(.roundedBorder)
-            .font(.system(size: 12))
+            .font(KeylooTypography.callout)
             .lineLimit(1...4)
 
         case .pasteText(let text, let strategy):
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: metrics.compactSpacing) {
                 Picker("Strategy", selection: Binding(
                     get: { strategy },
                     set: { newStrategy in
@@ -202,7 +204,8 @@ public struct ActionRowView: View, Equatable {
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
-                .frame(maxWidth: 260)
+                .font(KeylooTypography.callout)
+                .frame(maxWidth: metrics.wideControlMaxWidth)
 
                 if strategy == .customText {
                     TextEditor(
@@ -211,15 +214,16 @@ public struct ActionRowView: View, Equatable {
                             set: { updateKind(.pasteText(text: $0, strategy: strategy)) }
                         )
                     )
-                    .font(.system(size: 12))
-                    .frame(minHeight: 54, maxHeight: 110)
+                    .font(KeylooTypography.callout)
+                    .frame(minHeight: metrics.textEditorMinHeight, maxHeight: metrics.textEditorMaxHeight)
                     .padding(4)
                     .background(RoundedRectangle(cornerRadius: 6).fill(Color(NSColor.textBackgroundColor)))
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(NSColor.separatorColor), lineWidth: 0.6))
                 } else {
                     Text("Pastes whatever is currently on your clipboard.")
-                        .font(.system(size: 11))
+                        .font(KeylooTypography.footnote)
                         .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
@@ -233,102 +237,124 @@ public struct ActionRowView: View, Equatable {
             let screenPoint,
             let originalWindowSize
         ):
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    Text(action.summary)
-                        .font(.system(size: 12, weight: .medium))
-                        .lineLimit(1)
-                    Spacer()
-                    Button("Re-pick") {
-                        onRepickClickElement()
+            let strategyPicker = Picker("Strategy", selection: Binding(
+                get: { strategy },
+                set: { newStrategy in
+                    updateKind(
+                        .systemClick(
+                            button: button,
+                            clickCount: clickCount,
+                            modifiers: modifiers,
+                            strategy: newStrategy,
+                            elementTarget: elementTarget,
+                            windowRelative: windowRelative,
+                            screenPoint: screenPoint,
+                            originalWindowSize: originalWindowSize
+                        )
+                    )
+                }
+            )) {
+                ForEach(ClickTargetStrategy.allCases, id: \.self) { st in
+                    Text(st.displayName).tag(st)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .font(KeylooTypography.callout)
+            .frame(maxWidth: metrics.wideControlMaxWidth)
+
+            let clicksPicker = Picker("Clicks", selection: Binding(
+                get: { clickCount },
+                set: { newCount in
+                    updateKind(
+                        .systemClick(
+                            button: button,
+                            clickCount: newCount,
+                            modifiers: modifiers,
+                            strategy: strategy,
+                            elementTarget: elementTarget,
+                            windowRelative: windowRelative,
+                            screenPoint: screenPoint,
+                            originalWindowSize: originalWindowSize
+                        )
+                    )
+                }
+            )) {
+                Text("1×").tag(1)
+                Text("2×").tag(2)
+                Text("3×").tag(3)
+            }
+            .labelsHidden()
+            .font(KeylooTypography.callout)
+            .frame(minWidth: metrics.compactPickerWidth, maxWidth: metrics.compactPickerWidth * 1.4)
+
+            VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: metrics.controlSpacing) {
+                        Text(action.summary)
+                            .font(KeylooTypography.calloutMedium)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Button("Re-pick") {
+                            onRepickClickElement()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
+                    VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+                        Text(action.summary)
+                            .font(KeylooTypography.calloutMedium)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button("Re-pick") {
+                            onRepickClickElement()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
                 }
 
-                HStack(spacing: 10) {
-                    Picker("Strategy", selection: Binding(
-                        get: { strategy },
-                        set: { newStrategy in
-                            updateKind(
-                                .systemClick(
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: metrics.controlSpacing) {
+                        strategyPicker
+                        if strategy == .windowRelative, let wp = windowRelative {
+                            cornerPicker(
+                                wp: wp,
+                                button: button,
+                                clickCount: clickCount,
+                                modifiers: modifiers,
+                                strategy: strategy,
+                                elementTarget: elementTarget,
+                                screenPoint: screenPoint,
+                                originalWindowSize: originalWindowSize
+                            )
+                        }
+                        clicksPicker
+                    }
+                    VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+                        strategyPicker
+                        HStack(spacing: metrics.controlSpacing) {
+                            if strategy == .windowRelative, let wp = windowRelative {
+                                cornerPicker(
+                                    wp: wp,
                                     button: button,
                                     clickCount: clickCount,
                                     modifiers: modifiers,
-                                    strategy: newStrategy,
-                                    elementTarget: elementTarget,
-                                    windowRelative: windowRelative,
-                                    screenPoint: screenPoint,
-                                    originalWindowSize: originalWindowSize
-                                )
-                            )
-                        }
-                    )) {
-                        ForEach(ClickTargetStrategy.allCases, id: \.self) { st in
-                            Text(st.displayName).tag(st)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .frame(maxWidth: 220)
-
-                    if strategy == .windowRelative, let wp = windowRelative {
-                        Picker("Corner", selection: Binding(
-                            get: { wp.baseCorner },
-                            set: { newCorner in
-                                let updated = RelativePoint(x: wp.x, y: wp.y, baseCorner: newCorner)
-                                updateKind(
-                                    .systemClick(
-                                        button: button,
-                                        clickCount: clickCount,
-                                        modifiers: modifiers,
-                                        strategy: strategy,
-                                        elementTarget: elementTarget,
-                                        windowRelative: updated,
-                                        screenPoint: screenPoint,
-                                        originalWindowSize: originalWindowSize
-                                    )
-                                )
-                            }
-                        )) {
-                            ForEach(RelativeCorner.allCases, id: \.self) { c in
-                                Text("\(c.shortSymbol) \(c.displayName)").tag(c)
-                            }
-                        }
-                        .labelsHidden()
-                        .frame(width: 125)
-                    }
-
-                    Picker("Clicks", selection: Binding(
-                        get: { clickCount },
-                        set: { newCount in
-                            updateKind(
-                                .systemClick(
-                                    button: button,
-                                    clickCount: newCount,
-                                    modifiers: modifiers,
                                     strategy: strategy,
                                     elementTarget: elementTarget,
-                                    windowRelative: windowRelative,
                                     screenPoint: screenPoint,
                                     originalWindowSize: originalWindowSize
                                 )
-                            )
+                            }
+                            clicksPicker
                         }
-                    )) {
-                        Text("1×").tag(1)
-                        Text("2×").tag(2)
-                        Text("3×").tag(3)
                     }
-                    .labelsHidden()
-                    .frame(width: 62)
                 }
             }
 
         case .menuItemClick(let path):
-            HStack(spacing: 6) {
+            HStack(spacing: metrics.compactSpacing) {
                 Text("Menu path:")
-                    .font(.system(size: 12))
+                    .font(KeylooTypography.callout)
                     .foregroundColor(.secondary)
                 TextField(
                     "File > Save As...",
@@ -341,13 +367,13 @@ public struct ActionRowView: View, Equatable {
                     )
                 )
                 .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12))
+                .font(KeylooTypography.callout)
             }
 
         case .menuBarItemSelect(let itemTitle, let path):
-            HStack(spacing: 6) {
+            HStack(spacing: metrics.compactSpacing) {
                 Text("Status item:")
-                    .font(.system(size: 12))
+                    .font(KeylooTypography.callout)
                     .foregroundColor(.secondary)
                 TextField(
                     "Menu bar title",
@@ -357,13 +383,13 @@ public struct ActionRowView: View, Equatable {
                     )
                 )
                 .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12))
+                .font(KeylooTypography.callout)
             }
 
         case .dockItemClick(let itemName, let targetBundleID):
-            HStack(spacing: 6) {
+            HStack(spacing: metrics.compactSpacing) {
                 Text("Dock icon:")
-                    .font(.system(size: 12))
+                    .font(KeylooTypography.callout)
                     .foregroundColor(.secondary)
                 TextField(
                     "App name",
@@ -373,11 +399,11 @@ public struct ActionRowView: View, Equatable {
                     )
                 )
                 .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12))
+                .font(KeylooTypography.callout)
             }
 
         case .activateApp(let app, let windowTitle):
-            HStack(spacing: 8) {
+            HStack(spacing: metrics.controlSpacing) {
                 Picker("App", selection: Binding(
                     get: { app.bundleID },
                     set: { newID in
@@ -391,65 +417,69 @@ public struct ActionRowView: View, Equatable {
                     }
                 }
                 .labelsHidden()
-                .frame(maxWidth: 220)
+                .font(KeylooTypography.callout)
+                .frame(maxWidth: metrics.wideControlMaxWidth)
             }
 
         case .insertDate(let format):
-            HStack(spacing: 8) {
-                Text("Type current date as")
-                    .font(.system(size: 13))
-                Button {
-                    showDatePopover.toggle()
-                } label: {
-                    HStack(spacing: 5) {
-                        Text(format.format(Date()))
-                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                            .foregroundColor(KeylooTheme.accentText)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 9))
-                            .foregroundColor(.secondary)
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(KeylooTheme.accentSubtleFill))
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: metrics.controlSpacing) {
+                    Text("Type current date as")
+                        .font(KeylooTypography.body)
+                    dateFormatButton(format: format)
                 }
-                .buttonStyle(.plain)
-                .popover(isPresented: $showDatePopover, arrowEdge: .bottom) {
-                    DateFormatEditorPopover(
-                        spec: Binding(
-                            get: { format },
-                            set: { updateKind(.insertDate(format: $0)) }
-                        )
-                    )
+                VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+                    Text("Type current date as")
+                        .font(KeylooTypography.body)
+                    dateFormatButton(format: format)
                 }
             }
 
         case .manualWait(let seconds):
-            HStack(spacing: 8) {
-                Text("Wait")
-                    .font(.system(size: 13))
-                TextField(
-                    "1.0",
-                    value: Binding(
-                        get: { seconds },
-                        set: { updateKind(.manualWait(seconds: max(0.05, $0))) }
-                    ),
-                    format: .number.precision(.fractionLength(0...2))
-                )
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 72)
-                Stepper("", value: Binding(
+            let waitField = TextField(
+                "1.0",
+                value: Binding(
                     get: { seconds },
-                    set: { updateKind(.manualWait(seconds: max(0.1, ($0 * 10).rounded() / 10))) }
-                ), in: 0.1...120, step: 0.5)
-                .labelsHidden()
-                Text("seconds")
-                    .font(.system(size: 13))
-                    .foregroundColor(.secondary)
+                    set: { updateKind(.manualWait(seconds: max(0.05, $0))) }
+                ),
+                format: .number.precision(.fractionLength(0...2))
+            )
+            .textFieldStyle(.roundedBorder)
+            .font(KeylooTypography.callout)
+            .frame(
+                minWidth: metrics.numericFieldWidth,
+                idealWidth: metrics.numericFieldWidth,
+                maxWidth: metrics.numericFieldWidth * 1.4
+            )
+
+            let waitStepper = Stepper("", value: Binding(
+                get: { seconds },
+                set: { updateKind(.manualWait(seconds: max(0.1, ($0 * 10).rounded() / 10))) }
+            ), in: 0.1...120, step: 0.5)
+            .labelsHidden()
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: metrics.controlSpacing) {
+                    Text("Wait")
+                        .font(KeylooTypography.body)
+                    waitField
+                    waitStepper
+                    Text("seconds")
+                        .font(KeylooTypography.body)
+                        .foregroundColor(.secondary)
+                }
+                VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+                    Text("Wait (seconds)")
+                        .font(KeylooTypography.body)
+                    HStack(spacing: metrics.controlSpacing) {
+                        waitField
+                        waitStepper
+                    }
+                }
             }
 
         case .cyborgWait(let prompt, let continueOnEnter):
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: metrics.compactSpacing) {
                 TextField(
                     "Prompt shown in floating HUD…",
                     text: Binding(
@@ -458,7 +488,7 @@ public struct ActionRowView: View, Equatable {
                     )
                 )
                 .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12))
+                .font(KeylooTypography.callout)
                 Toggle(
                     "Continue when Return is pressed",
                     isOn: Binding(
@@ -466,11 +496,11 @@ public struct ActionRowView: View, Equatable {
                         set: { updateKind(.cyborgWait(prompt: prompt, continueOnEnter: $0)) }
                     )
                 )
-                .font(.system(size: 11))
+                .font(KeylooTypography.footnote)
             }
 
         case .executeAppleScript(let script):
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: metrics.compactSpacing) {
                 TextEditor(
                     text: Binding(
                         get: { script },
@@ -480,13 +510,13 @@ public struct ActionRowView: View, Equatable {
                         }
                     )
                 )
-                .font(.system(size: 12, design: .monospaced))
-                .frame(minHeight: 72, maxHeight: 150)
+                .font(KeylooTypography.calloutMonospaced)
+                .frame(minHeight: metrics.scriptEditorMinHeight, maxHeight: metrics.scriptEditorMaxHeight)
                 .padding(4)
                 .background(RoundedRectangle(cornerRadius: 6).fill(Color(NSColor.textBackgroundColor)))
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(NSColor.separatorColor), lineWidth: 0.6))
 
-                HStack(spacing: 8) {
+                HStack(alignment: .top, spacing: metrics.controlSpacing) {
                     Button("Compile") {
                         let result = AppleScriptService.compile(script)
                         compileResult = result
@@ -507,21 +537,21 @@ public struct ActionRowView: View, Equatable {
                     .controlSize(.small)
 
                     if let res = compileResult {
-                        HStack(spacing: 4) {
+                        HStack(alignment: .top, spacing: 4) {
                             Image(systemName: res.succeeded ? "checkmark.circle.fill" : "xmark.circle.fill")
                                 .foregroundColor(res.succeeded ? KeylooTheme.successText : KeylooTheme.recordText)
-                                .font(.system(size: 11))
+                                .font(KeylooTypography.smallIcon)
                             Text(res.succeeded ? "Compiled successfully" : (res.errorMessage ?? "Compile error"))
-                                .font(.system(size: 11))
+                                .font(KeylooTypography.footnote)
                                 .foregroundColor(res.succeeded ? KeylooTheme.successText : KeylooTheme.recordText)
-                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
             }
 
         case .executeAppleShortcut(let shortcutName):
-            HStack(spacing: 8) {
+            HStack(spacing: metrics.controlSpacing) {
                 if availableShortcuts.isEmpty {
                     TextField(
                         "Shortcut name",
@@ -531,7 +561,7 @@ public struct ActionRowView: View, Equatable {
                         )
                     )
                     .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 12))
+                    .font(KeylooTypography.callout)
                 } else {
                     Picker("Shortcut", selection: Binding(
                         get: { shortcutName },
@@ -543,7 +573,8 @@ public struct ActionRowView: View, Equatable {
                         }
                     }
                     .labelsHidden()
-                    .frame(maxWidth: 260)
+                    .font(KeylooTypography.callout)
+                    .frame(maxWidth: metrics.wideControlMaxWidth)
                 }
 
                 Button {
@@ -566,7 +597,8 @@ public struct ActionRowView: View, Equatable {
                 }
             }
             .labelsHidden()
-            .frame(maxWidth: 280)
+            .font(KeylooTypography.callout)
+            .frame(maxWidth: metrics.macroPickerMaxWidth)
 
         case .openURL(let urlString, let browserBundleID):
             let browsers = iconCache.installedWebBrowsers()
@@ -574,7 +606,7 @@ public struct ActionRowView: View, Equatable {
             let isKnownBrowser = trimmedBrowserID.isEmpty
                 || browsers.contains(where: { $0.bundleID.caseInsensitiveCompare(trimmedBrowserID) == .orderedSame })
 
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: metrics.compactSpacing) {
                 TextField(
                     "https://example.com",
                     text: Binding(
@@ -583,23 +615,24 @@ public struct ActionRowView: View, Equatable {
                     )
                 )
                 .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12))
+                .font(KeylooTypography.callout)
 
                 if !urlString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     && !OpenURLValidator.isValidWebURL(urlString) {
-                    HStack(spacing: 4) {
+                    HStack(alignment: .top, spacing: 4) {
                         Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 11))
+                            .font(KeylooTypography.smallIcon)
                             .foregroundColor(KeylooTheme.warningText)
                         Text("Only http:// and https:// URLs with a valid host are allowed.")
-                            .font(.system(size: 11))
+                            .font(KeylooTypography.footnote)
                             .foregroundColor(KeylooTheme.warningText)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
 
-                HStack(spacing: 8) {
+                HStack(spacing: metrics.controlSpacing) {
                     Text("Browser:")
-                        .font(.system(size: 11))
+                        .font(KeylooTypography.footnote)
                         .foregroundColor(.secondary)
 
                     Picker("Browser", selection: Binding(
@@ -614,26 +647,109 @@ public struct ActionRowView: View, Equatable {
                         }
                     }
                     .labelsHidden()
-                    .frame(maxWidth: 200)
+                    .font(KeylooTypography.callout)
+                    .frame(maxWidth: metrics.browserPickerMaxWidth)
                 }
 
                 if !isKnownBrowser {
-                    HStack(spacing: 6) {
-                        Image(systemName: "exclamationmark.shield.fill")
-                            .font(.system(size: 11))
-                            .foregroundColor(KeylooTheme.recordText)
-                        Text("Unverified browser: \(trimmedBrowserID)")
-                            .font(.system(size: 11))
-                            .foregroundColor(KeylooTheme.recordText)
-                            .lineLimit(1)
-                        Button("Reset to Default") {
-                            updateKind(.openURL(urlString: urlString, browserBundleID: nil))
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: metrics.compactSpacing) {
+                            Image(systemName: "exclamationmark.shield.fill")
+                                .font(KeylooTypography.smallIcon)
+                                .foregroundColor(KeylooTheme.recordText)
+                            Text("Unverified browser: \(trimmedBrowserID)")
+                                .font(KeylooTypography.footnote)
+                                .foregroundColor(KeylooTheme.recordText)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Button("Reset to Default") {
+                                updateKind(.openURL(urlString: urlString, browserBundleID: nil))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
+                        VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+                            HStack(alignment: .top, spacing: metrics.compactSpacing) {
+                                Image(systemName: "exclamationmark.shield.fill")
+                                    .font(KeylooTypography.smallIcon)
+                                    .foregroundColor(KeylooTheme.recordText)
+                                Text("Unverified browser: \(trimmedBrowserID)")
+                                    .font(KeylooTypography.footnote)
+                                    .foregroundColor(KeylooTheme.recordText)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Button("Reset to Default") {
+                                updateKind(.openURL(urlString: urlString, browserBundleID: nil))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
                     }
                 }
             }
+        }
+    }
+
+    private func cornerPicker(
+        wp: RelativePoint,
+        button: MouseButton,
+        clickCount: Int,
+        modifiers: ModifierFlags,
+        strategy: ClickTargetStrategy,
+        elementTarget: AXElementTarget?,
+        screenPoint: CodablePoint?,
+        originalWindowSize: CodableSize?
+    ) -> some View {
+        Picker("Corner", selection: Binding(
+            get: { wp.baseCorner },
+            set: { newCorner in
+                let updated = RelativePoint(x: wp.x, y: wp.y, baseCorner: newCorner)
+                updateKind(
+                    .systemClick(
+                        button: button,
+                        clickCount: clickCount,
+                        modifiers: modifiers,
+                        strategy: strategy,
+                        elementTarget: elementTarget,
+                        windowRelative: updated,
+                        screenPoint: screenPoint,
+                        originalWindowSize: originalWindowSize
+                    )
+                )
+            }
+        )) {
+            ForEach(RelativeCorner.allCases, id: \.self) { c in
+                Text("\(c.shortSymbol) \(c.displayName)").tag(c)
+            }
+        }
+        .labelsHidden()
+        .font(KeylooTypography.callout)
+        .frame(minWidth: metrics.mediumPickerWidth, maxWidth: metrics.mediumPickerWidth * 1.4)
+    }
+
+    private func dateFormatButton(format: DateFormatSpec) -> some View {
+        Button {
+            showDatePopover.toggle()
+        } label: {
+            HStack(spacing: 5) {
+                Text(format.format(Date()))
+                    .font(KeylooTypography.calloutMonospacedSemibold)
+                    .foregroundColor(KeylooTheme.accentText)
+                Image(systemName: "chevron.down")
+                    .font(KeylooTypography.caption2)
+                    .foregroundColor(.secondary)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: 6).fill(KeylooTheme.accentSubtleFill))
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $showDatePopover, arrowEdge: .bottom) {
+            DateFormatEditorPopover(
+                spec: Binding(
+                    get: { format },
+                    set: { updateKind(.insertDate(format: $0)) }
+                )
+            )
         }
     }
 }
