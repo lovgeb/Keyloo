@@ -68,6 +68,107 @@ public final class MacroSearchStore: ObservableObject {
     }
 }
 
+/// User preferences persisted in UserDefaults.
+public struct KeylooPreferences: Codable, Equatable {
+    public var launchAtLogin: Bool = false
+    public var showMenuBarIcon: Bool = true
+    public var hideMainWindowOnClose: Bool = true
+    public var enableMouseWiggleAbort: Bool = true
+    public var insertWaitThresholdEnabled: Bool = false
+    public var insertWaitThresholdSeconds: Double = 2.0
+
+    public var enableURLTriggers: Bool = false
+    public var confirmURLTriggers: Bool = true
+
+    public static let defaultQuickLauncherHotkey = Keystroke(key: .space, modifiers: [.option, .command])
+    public static let defaultQuickRecordHotkey = Keystroke(key: .r, modifiers: [.control, .option, .command])
+    public static let defaultRunLastRecordedHotkey = Keystroke(key: .l, modifiers: [.control, .option, .command])
+    public static let defaultRepeatLastRecordedHotkey = Keystroke(key: .p, modifiers: [.control, .option, .command])
+    public static let defaultCyborgContinueHotkey = Keystroke(key: .return, modifiers: [.control, .option])
+
+    public var quickLauncherHotkey: Keystroke? = KeylooPreferences.defaultQuickLauncherHotkey
+    public var quickRecordHotkey: Keystroke? = KeylooPreferences.defaultQuickRecordHotkey
+    public var runLastRecordedHotkey: Keystroke? = KeylooPreferences.defaultRunLastRecordedHotkey
+    public var repeatLastRecordedHotkey: Keystroke? = KeylooPreferences.defaultRepeatLastRecordedHotkey
+    public var cyborgContinueHotkey: Keystroke = KeylooPreferences.defaultCyborgContinueHotkey
+
+    public init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case launchAtLogin
+        case showMenuBarIcon
+        case hideMainWindowOnClose
+        case enableMouseWiggleAbort
+        case insertWaitThresholdEnabled
+        case insertWaitThresholdSeconds
+        case enableURLTriggers
+        case confirmURLTriggers
+        case quickLauncherHotkey
+        case quickRecordHotkey
+        case runLastRecordedHotkey
+        case repeatLastRecordedHotkey
+        case cyborgContinueHotkey
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.launchAtLogin = try container.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
+        self.showMenuBarIcon = try container.decodeIfPresent(Bool.self, forKey: .showMenuBarIcon) ?? true
+        self.hideMainWindowOnClose = try container.decodeIfPresent(Bool.self, forKey: .hideMainWindowOnClose) ?? true
+        self.enableMouseWiggleAbort = try container.decodeIfPresent(Bool.self, forKey: .enableMouseWiggleAbort) ?? true
+        self.insertWaitThresholdEnabled =
+            try container.decodeIfPresent(Bool.self, forKey: .insertWaitThresholdEnabled) ?? false
+        self.insertWaitThresholdSeconds =
+            try container.decodeIfPresent(Double.self, forKey: .insertWaitThresholdSeconds) ?? 2.0
+        self.enableURLTriggers = try container.decodeIfPresent(Bool.self, forKey: .enableURLTriggers) ?? false
+        self.confirmURLTriggers = try container.decodeIfPresent(Bool.self, forKey: .confirmURLTriggers) ?? true
+        self.quickLauncherHotkey =
+            container.contains(.quickLauncherHotkey)
+            ? try container.decodeIfPresent(Keystroke.self, forKey: .quickLauncherHotkey)
+            : Self.defaultQuickLauncherHotkey
+        self.quickRecordHotkey =
+            container.contains(.quickRecordHotkey)
+            ? try container.decodeIfPresent(Keystroke.self, forKey: .quickRecordHotkey)
+            : Self.defaultQuickRecordHotkey
+        self.runLastRecordedHotkey =
+            container.contains(.runLastRecordedHotkey)
+            ? try container.decodeIfPresent(Keystroke.self, forKey: .runLastRecordedHotkey)
+            : Self.defaultRunLastRecordedHotkey
+        self.repeatLastRecordedHotkey =
+            container.contains(.repeatLastRecordedHotkey)
+            ? try container.decodeIfPresent(Keystroke.self, forKey: .repeatLastRecordedHotkey)
+            : Self.defaultRepeatLastRecordedHotkey
+        self.cyborgContinueHotkey =
+            try container.decodeIfPresent(Keystroke.self, forKey: .cyborgContinueHotkey)
+            ?? Self.defaultCyborgContinueHotkey
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(launchAtLogin, forKey: .launchAtLogin)
+        try container.encode(showMenuBarIcon, forKey: .showMenuBarIcon)
+        try container.encode(hideMainWindowOnClose, forKey: .hideMainWindowOnClose)
+        try container.encode(enableMouseWiggleAbort, forKey: .enableMouseWiggleAbort)
+        try container.encode(insertWaitThresholdEnabled, forKey: .insertWaitThresholdEnabled)
+        try container.encode(insertWaitThresholdSeconds, forKey: .insertWaitThresholdSeconds)
+        try container.encode(enableURLTriggers, forKey: .enableURLTriggers)
+        try container.encode(confirmURLTriggers, forKey: .confirmURLTriggers)
+        try container.encode(quickLauncherHotkey, forKey: .quickLauncherHotkey)
+        try container.encode(quickRecordHotkey, forKey: .quickRecordHotkey)
+        try container.encode(runLastRecordedHotkey, forKey: .runLastRecordedHotkey)
+        try container.encode(repeatLastRecordedHotkey, forKey: .repeatLastRecordedHotkey)
+        try container.encode(cyborgContinueHotkey, forKey: .cyborgContinueHotkey)
+    }
+
+    public func hasDifferentGlobalHotkeys(from other: KeylooPreferences) -> Bool {
+        quickLauncherHotkey != other.quickLauncherHotkey
+            || quickRecordHotkey != other.quickRecordHotkey
+            || runLastRecordedHotkey != other.runLastRecordedHotkey
+            || repeatLastRecordedHotkey != other.repeatLastRecordedHotkey
+            || cyborgContinueHotkey != other.cyborgContinueHotkey
+    }
+}
+
 /// Domain store for user preferences and derived global hotkey definitions.
 @MainActor
 public final class PreferencesStore: ObservableObject {
@@ -86,24 +187,139 @@ public final class PreferencesStore: ObservableObject {
     public init() {}
 
     public var globalActionDefinitions: [(name: String, keystroke: Keystroke)] {
-        [
-            ("Quick Launcher", preferences.quickLauncherHotkey),
-            ("Quick Record", preferences.quickRecordHotkey),
-            ("Run Last Recorded", preferences.runLastRecordedHotkey),
-            ("Repeat Last Recorded", preferences.repeatLastRecordedHotkey),
-            ("Continue Cyborg Wait", preferences.cyborgContinueHotkey)
-        ]
+        var definitions: [(name: String, keystroke: Keystroke)] = []
+        if let quickLauncherHotkey = preferences.quickLauncherHotkey {
+            definitions.append(("Quick Launcher", quickLauncherHotkey))
+        }
+        if let quickRecordHotkey = preferences.quickRecordHotkey {
+            definitions.append(("Quick Record", quickRecordHotkey))
+        }
+        if let runLastRecordedHotkey = preferences.runLastRecordedHotkey {
+            definitions.append(("Run Last Recorded", runLastRecordedHotkey))
+        }
+        if let repeatLastRecordedHotkey = preferences.repeatLastRecordedHotkey {
+            definitions.append(("Repeat Last Recorded", repeatLastRecordedHotkey))
+        }
+        definitions.append(("Continue Cyborg Wait", preferences.cyborgContinueHotkey))
+        return definitions
     }
 }
 
-/// Domain store for transient status toasts and modal alerts.
+/// Action button displayed on a modal alert for inline recovery (e.g. Open Settings, Grant Access).
+public struct AlertRecoveryAction {
+    public let title: String
+    public let handler: @MainActor () -> Void
+
+    public init(title: String, handler: @escaping @MainActor () -> Void) {
+        self.title = title
+        self.handler = handler
+    }
+}
+
+/// Structured alert payload including optional recovery action buttons.
+public struct AlertPresentation {
+    public let title: String
+    public let message: String
+    public let primaryAction: AlertRecoveryAction?
+    public let secondaryAction: AlertRecoveryAction?
+
+    public init(
+        title: String,
+        message: String,
+        primaryAction: AlertRecoveryAction? = nil,
+        secondaryAction: AlertRecoveryAction? = nil
+    ) {
+        self.title = title
+        self.message = message
+        self.primaryAction = primaryAction
+        self.secondaryAction = secondaryAction
+    }
+}
+
+/// Transient actionable HUD notice shown when a website-scoped hotkey cannot evaluate the active browser tab.
+public struct BrowserScopeNotice: Equatable, Identifiable, Sendable {
+    public enum Kind: Equatable, Sendable {
+        case automationDenied(bundleID: String)
+        case unsupportedBrowser(bundleID: String)
+    }
+
+    public let id: UUID
+    public let kind: Kind
+    public let title: String
+    public let message: String
+    public let showsOpenSettingsButton: Bool
+
+    public init(
+        id: UUID = UUID(),
+        kind: Kind,
+        title: String,
+        message: String,
+        showsOpenSettingsButton: Bool
+    ) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.message = message
+        self.showsOpenSettingsButton = showsOpenSettingsButton
+    }
+}
+
+/// Domain store for transient status toasts, actionable browser scope notices, and modal alerts.
 @MainActor
 public final class FeedbackStore: ObservableObject {
+    public static let defaultToastDurationSeconds: TimeInterval = 2.6
+    public static let actionToastDurationSeconds: TimeInterval = 6.0
+
     @Published public var statusMessage: String?
+    @Published public var statusActionTitle: String?
+    public var statusAction: (@MainActor () -> Void)?
+    @Published public var browserScopeNotice: BrowserScopeNotice?
     @Published public var alertTitle: String?
     @Published public var alertMessage: String?
+    @Published public var alertPrimaryAction: AlertRecoveryAction?
+    @Published public var alertSecondaryAction: AlertRecoveryAction?
+
+    private var toastTask: Task<Void, Never>?
 
     public init() {}
+
+    public func clearAlert() {
+        alertTitle = nil
+        alertMessage = nil
+        alertPrimaryAction = nil
+        alertSecondaryAction = nil
+    }
+
+    public func presentToast(
+        _ message: String,
+        duration: TimeInterval? = nil,
+        actionTitle: String? = nil,
+        action: (@MainActor () -> Void)? = nil,
+        onVisibilityChanged: (@MainActor () -> Void)? = nil
+    ) {
+        toastTask?.cancel()
+        statusMessage = message
+        statusActionTitle = action != nil ? actionTitle : nil
+        statusAction = action
+        onVisibilityChanged?()
+        let effectiveDuration =
+            duration ?? (action != nil ? Self.actionToastDurationSeconds : Self.defaultToastDurationSeconds)
+        let delayNanoseconds = UInt64(max(0.1, effectiveDuration) * 1_000_000_000)
+        toastTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: delayNanoseconds)
+            guard let self, !Task.isCancelled else { return }
+            self.dismissToast(onVisibilityChanged: onVisibilityChanged)
+        }
+    }
+
+    public func dismissToast(onVisibilityChanged: (@MainActor () -> Void)? = nil) {
+        toastTask?.cancel()
+        toastTask = nil
+        statusMessage = nil
+        statusActionTitle = nil
+        statusAction = nil
+        onVisibilityChanged?()
+    }
 }
 
 /// Domain store for Quick Launcher visibility and active app/website context.
@@ -123,6 +339,20 @@ public final class ConflictPaletteStore: ObservableObject {
     @Published public var triggeredKeystroke: Keystroke?
     @Published public var entries: [ConflictPaletteEntry] = []
     @Published public var activeAppWhenOpened: AppReference?
+
+    public init() {}
+}
+
+/// Identifies where an active recording session will save its captured steps.
+public enum RecordingTarget: Equatable, Sendable {
+    case newMacro
+    case appendToMacro(UUID)
+}
+
+/// Domain store for active recording target state so recording buttons reflect ownership.
+@MainActor
+public final class RecordingStore: ObservableObject {
+    @Published public var activeTarget: RecordingTarget?
 
     public init() {}
 }

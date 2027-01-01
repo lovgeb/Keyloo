@@ -974,6 +974,7 @@ final class MacroModelAndCodableTests: XCTestCase {
         XCTAssertEqual(legacyDecoded.executedActionCount, 2)
         XCTAssertNil(legacyDecoded.failedActionID)
         XCTAssertNil(legacyDecoded.failedStepIndex)
+        XCTAssertNil(legacyDecoded.failedActionSummary)
         XCTAssertNil(legacyDecoded.errorKind)
 
         // 2. Round-trip with failure attribution fields populated
@@ -987,6 +988,7 @@ final class MacroModelAndCodableTests: XCTestCase {
             executedActionCount: 2,
             failedActionID: actionID,
             failedStepIndex: 3,
+            failedActionSummary: "Click \"Save\" button",
             errorKind: .elementNotFound
         )
         let encoder = JSONEncoder()
@@ -996,6 +998,7 @@ final class MacroModelAndCodableTests: XCTestCase {
         XCTAssertEqual(roundTripped, attributedLog)
         XCTAssertEqual(roundTripped.failedActionID, actionID)
         XCTAssertEqual(roundTripped.failedStepIndex, 3)
+        XCTAssertEqual(roundTripped.failedActionSummary, "Click \"Save\" button")
         XCTAssertEqual(roundTripped.errorKind, .elementNotFound)
 
         // 3. Unknown future errorKind string falls back to .unknown
@@ -1017,5 +1020,130 @@ final class MacroModelAndCodableTests: XCTestCase {
         XCTAssertEqual(futureDecoded.failedActionID, actionID)
         XCTAssertEqual(futureDecoded.failedStepIndex, 1)
         XCTAssertEqual(futureDecoded.errorKind, .unknown)
+    }
+
+    func testMacroActionIsEnabledCodableBackwardCompatibilityAndConversions() throws {
+        let actionID = UUID()
+        let decoder = JSONDecoder()
+        let encoder = JSONEncoder()
+
+        // 1. Legacy JSON without isEnabled decodes as true
+        let legacyJSON = """
+            {
+              "id": "\(actionID.uuidString)",
+              "kind": {
+                "typedText": {
+                  "text": "Legacy step"
+                }
+              },
+              "waitBeforeSeconds": 0.5,
+              "shouldAutoLaunchApp": false
+            }
+            """
+        let legacyDecoded = try decoder.decode(MacroAction.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(legacyDecoded.id, actionID)
+        XCTAssertTrue(legacyDecoded.isEnabled)
+        XCTAssertEqual(legacyDecoded.waitBeforeSeconds, 0.5, accuracy: 0.0001)
+
+        // 2. Round-trip with isEnabled = false preserves false
+        let disabledTyped = MacroAction(
+            id: actionID,
+            kind: .typedText(text: "Hi"),
+            isEnabled: false
+        )
+        let encoded = try encoder.encode(disabledTyped)
+        let roundTripped = try decoder.decode(MacroAction.self, from: encoded)
+        XCTAssertEqual(roundTripped, disabledTyped)
+        XCTAssertFalse(roundTripped.isEnabled)
+
+        // 3. Conversions preserve isEnabled = false
+        let convertedPaste = try XCTUnwrap(disabledTyped.convertedTypedTextToPaste())
+        XCTAssertFalse(convertedPaste.isEnabled)
+
+        let convertedKeys = try XCTUnwrap(disabledTyped.convertedTypedTextToKeystrokes())
+        XCTAssertEqual(convertedKeys.count, 2)
+        XCTAssertTrue(convertedKeys.allSatisfy { !$0.isEnabled })
+
+        let disabledClick = MacroAction(
+            kind: .systemClick(
+                button: .left,
+                clickCount: 1,
+                modifiers: [],
+                strategy: .element,
+                elementTarget: AXElementTarget(role: "AXButton", title: "OK"),
+                windowRelative: RelativePoint(x: 40, y: 20),
+                screenPoint: CodablePoint(x: 200, y: 150),
+                originalWindowSize: nil
+            ),
+            isEnabled: false
+        )
+        let convertedClick = try XCTUnwrap(disabledClick.convertedClickToCoordinate())
+        XCTAssertFalse(convertedClick.isEnabled)
+    }
+
+    func testUndoRedoCoalescesRapidEditsWithinIdleWindow() {
+        var currentTime = Date(timeIntervalSince1970: 1_000)
+        let history = UndoRedoManager<String>(maxHistory: 50, coalescingWindow: 1.0, now: { currentTime })
+
+        // Typing 100 consecutive characters on the same field within the idle window uses 1 undo entry.
+        var text = ""
+        for idx in 1...100 {
+            let previous = text
+            text.append("a")
+            currentTime = currentTime.addingTimeInterval(0.1)
+            history.record(previousState: previous, newState: text, coalescingKey: "macro:1:name")
+            XCTAssertEqual(history.undoCount, 1, "Character \(idx) should coalesce into the first undo entry")
+        }
+
+        XCTAssertEqual(history.undo(currentState: text), "")
+        XCTAssertNil(history.undo(currentState: ""))
+        XCTAssertEqual(history.redo(currentState: ""), text)
+    }
+
+    func testUndoRedoBreaksCoalescingOnTimeoutFieldOrUndo() {
+        var currentTime = Date(timeIntervalSince1970: 2_000)
+        let history = UndoRedoManager<String>(maxHistory: 50, coalescingWindow: 1.0, now: { currentTime })
+
+        // 1. Structural mutation (nil key) followed by 120 coalesced chars preserves the earlier entry.
+        history.record(previousState: "with-deleted-macro", newState: "after-delete")
+        var state = "after-delete"
+        for step in 0..<120 {
+            let previous = state
+            state = "script-\(step)"
+            currentTime = currentTime.addingTimeInterval(0.15)
+            history.record(previousState: previous, newState: state, coalescingKey: "action:1:appleScript")
+        }
+        XCTAssertEqual(history.undoCount, 2)
+
+        // 2. Idle pause past coalescingWindow breaks the group.
+        currentTime = currentTime.addingTimeInterval(1.5)
+        history.record(previousState: state, newState: "after-pause", coalescingKey: "action:1:appleScript")
+        XCTAssertEqual(history.undoCount, 3)
+
+        // 3. Switching to a different field key breaks the group even within the idle window.
+        currentTime = currentTime.addingTimeInterval(0.1)
+        history.record(previousState: "after-pause", newState: "other-field", coalescingKey: "action:2:typedText")
+        XCTAssertEqual(history.undoCount, 4)
+
+        // 4. Structural edit (nil key) breaks the group.
+        currentTime = currentTime.addingTimeInterval(0.1)
+        history.record(previousState: "other-field", newState: "structural", coalescingKey: nil)
+        XCTAssertEqual(history.undoCount, 5)
+
+        // 5. Undo breaks coalescing so a subsequent edit with the same key starts a fresh entry.
+        let undone = history.undo(currentState: "structural")
+        XCTAssertEqual(undone, "other-field")
+        XCTAssertEqual(history.undoCount, 4)
+        currentTime = currentTime.addingTimeInterval(0.1)
+        history.record(previousState: "other-field", newState: "after-undo", coalescingKey: "action:2:typedText")
+        XCTAssertEqual(history.undoCount, 5)
+
+        // Unwind all the way back to verify the initial structural entry was never evicted.
+        XCTAssertEqual(history.undo(currentState: "after-undo"), "other-field")
+        XCTAssertEqual(history.undo(currentState: "other-field"), "after-pause")
+        XCTAssertEqual(history.undo(currentState: "after-pause"), state)
+        XCTAssertEqual(history.undo(currentState: state), "after-delete")
+        XCTAssertEqual(history.undo(currentState: "after-delete"), "with-deleted-macro")
+        XCTAssertNil(history.undo(currentState: "with-deleted-macro"))
     }
 }

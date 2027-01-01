@@ -363,6 +363,12 @@ public final class AppIconCache: ObservableObject {
         return img
     }
 
+    public nonisolated static func defaultInstalledApps(
+        in directories: [URL] = RunningAppsStore.defaultApplicationDirectories
+    ) -> [RunningAppInfo] {
+        RunningAppsStore.defaultDiskInstalledApps(in: directories)
+    }
+
     public nonisolated static func defaultInstalledWebBrowsers() -> [(bundleID: String, name: String)] {
         guard let probeURL = URL(string: "https://example.com") else { return [] }
         let urls = NSWorkspace.shared.urlsForApplications(toOpen: probeURL)

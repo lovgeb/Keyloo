@@ -190,10 +190,7 @@ public struct PreferencesView: View {
             hotkeyRow(
                 "Quick Launcher",
                 actionName: "Quick Launcher",
-                keystroke: Binding(
-                    get: { preferencesStore.preferences.quickLauncherHotkey },
-                    set: { if let k = $0 { preferencesStore.preferences.quickLauncherHotkey = k } }
-                ),
+                keystroke: $preferencesStore.preferences.quickLauncherHotkey,
                 currentKeystroke: preferencesStore.preferences.quickLauncherHotkey,
                 macros: macros,
                 globalActions: allGlobalActions
@@ -201,10 +198,7 @@ public struct PreferencesView: View {
             hotkeyRow(
                 "Quick Record / Stop",
                 actionName: "Quick Record",
-                keystroke: Binding(
-                    get: { preferencesStore.preferences.quickRecordHotkey },
-                    set: { if let k = $0 { preferencesStore.preferences.quickRecordHotkey = k } }
-                ),
+                keystroke: $preferencesStore.preferences.quickRecordHotkey,
                 currentKeystroke: preferencesStore.preferences.quickRecordHotkey,
                 macros: macros,
                 globalActions: allGlobalActions
@@ -212,10 +206,7 @@ public struct PreferencesView: View {
             hotkeyRow(
                 "Run Last Recorded Macro",
                 actionName: "Run Last Recorded",
-                keystroke: Binding(
-                    get: { preferencesStore.preferences.runLastRecordedHotkey },
-                    set: { if let k = $0 { preferencesStore.preferences.runLastRecordedHotkey = k } }
-                ),
+                keystroke: $preferencesStore.preferences.runLastRecordedHotkey,
                 currentKeystroke: preferencesStore.preferences.runLastRecordedHotkey,
                 macros: macros,
                 globalActions: allGlobalActions
@@ -223,21 +214,15 @@ public struct PreferencesView: View {
             hotkeyRow(
                 "Repeat Last Recorded Macro",
                 actionName: "Repeat Last Recorded",
-                keystroke: Binding(
-                    get: { preferencesStore.preferences.repeatLastRecordedHotkey },
-                    set: { if let k = $0 { preferencesStore.preferences.repeatLastRecordedHotkey = k } }
-                ),
+                keystroke: $preferencesStore.preferences.repeatLastRecordedHotkey,
                 currentKeystroke: preferencesStore.preferences.repeatLastRecordedHotkey,
                 macros: macros,
                 globalActions: allGlobalActions
             )
-            hotkeyRow(
+            requiredHotkeyRow(
                 "Continue Cyborg Wait",
                 actionName: "Continue Cyborg Wait",
-                keystroke: Binding(
-                    get: { preferencesStore.preferences.cyborgContinueHotkey },
-                    set: { if let k = $0 { preferencesStore.preferences.cyborgContinueHotkey = k } }
-                ),
+                keystroke: $preferencesStore.preferences.cyborgContinueHotkey,
                 currentKeystroke: preferencesStore.preferences.cyborgContinueHotkey,
                 macros: macros,
                 globalActions: allGlobalActions
@@ -250,6 +235,36 @@ public struct PreferencesView: View {
         _ label: String,
         actionName: String,
         keystroke: Binding<Keystroke?>,
+        currentKeystroke: Keystroke?,
+        macros: [Macro],
+        globalActions: [(name: String, keystroke: Keystroke)]
+    ) -> some View {
+        let conflicts =
+            currentKeystroke.map {
+                HotkeyValidator.validateGlobalAction(
+                    $0,
+                    actionName: actionName,
+                    against: macros,
+                    globalActions: globalActions
+                )
+            } ?? []
+
+        return VStack(alignment: .leading, spacing: 6) {
+            LabeledContent(label) {
+                HotkeyRecorderView(
+                    keystroke: keystroke,
+                    coordinator: appState.hotkeyCaptureCoordinator
+                )
+            }
+
+            hotkeyConflictList(conflicts)
+        }
+    }
+
+    private func requiredHotkeyRow(
+        _ label: String,
+        actionName: String,
+        keystroke: Binding<Keystroke>,
         currentKeystroke: Keystroke,
         macros: [Macro],
         globalActions: [(name: String, keystroke: Keystroke)]
@@ -263,24 +278,30 @@ public struct PreferencesView: View {
 
         return VStack(alignment: .leading, spacing: 6) {
             LabeledContent(label) {
-                HotkeyRecorderView(keystroke: keystroke) { isRec in
-                    appState.isRecordingHotkey = isRec
-                }
+                HotkeyRecorderView(
+                    requiredKeystroke: keystroke,
+                    coordinator: appState.hotkeyCaptureCoordinator
+                )
             }
 
-            if !conflicts.isEmpty {
-                VStack(alignment: .leading, spacing: 3) {
-                    ForEach(Array(conflicts.enumerated()), id: \.offset) { _, conflict in
-                        HStack(alignment: .top, spacing: 5) {
-                            Image(systemName: conflict.isSevere ? "exclamationmark.triangle.fill" : "info.circle.fill")
-                                .font(KeylooTypography.smallIcon)
-                                .foregroundColor(conflict.isSevere ? Color.keylooRecordIcon : Color.keylooStatusWarning)
-                                .accessibilityHidden(true)
-                            Text(conflict.message)
-                                .font(KeylooTypography.footnoteMedium)
-                                .foregroundColor(conflict.isSevere ? KeylooTheme.recordText : KeylooTheme.warningText)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
+            hotkeyConflictList(conflicts)
+        }
+    }
+
+    @ViewBuilder
+    private func hotkeyConflictList(_ conflicts: [HotkeyConflict]) -> some View {
+        if !conflicts.isEmpty {
+            VStack(alignment: .leading, spacing: 3) {
+                ForEach(Array(conflicts.enumerated()), id: \.offset) { _, conflict in
+                    HStack(alignment: .top, spacing: 5) {
+                        Image(systemName: conflict.isSevere ? "exclamationmark.triangle.fill" : "info.circle.fill")
+                            .font(KeylooTypography.smallIcon)
+                            .foregroundColor(conflict.isSevere ? Color.keylooRecordIcon : Color.keylooStatusWarning)
+                            .accessibilityHidden(true)
+                        Text(conflict.message)
+                            .font(KeylooTypography.footnoteMedium)
+                            .foregroundColor(conflict.isSevere ? KeylooTheme.recordText : KeylooTheme.warningText)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
@@ -290,6 +311,56 @@ public struct PreferencesView: View {
 
 @MainActor
 private struct PermissionsTabView: View {
+    private enum PermissionCardStatus {
+        case granted
+        case notGranted
+        case perApp
+
+        var iconName: String {
+            switch self {
+            case .granted:
+                return "checkmark.shield.fill"
+            case .notGranted:
+                return "exclamationmark.shield.fill"
+            case .perApp:
+                return "shield"
+            }
+        }
+
+        var iconColor: Color {
+            switch self {
+            case .granted:
+                return Color.keylooStatusSuccess
+            case .notGranted:
+                return Color.keylooStatusWarning
+            case .perApp:
+                return Color.keylooSelectedAccent
+            }
+        }
+
+        var badgeTitle: String {
+            switch self {
+            case .granted:
+                return "Granted"
+            case .notGranted:
+                return "Not Granted"
+            case .perApp:
+                return "Per-App"
+            }
+        }
+
+        var badgeTone: StatusBadgeTone {
+            switch self {
+            case .granted:
+                return .success
+            case .notGranted:
+                return .warning
+            case .perApp:
+                return .accent
+            }
+        }
+    }
+
     @ObservedObject var permissions: PermissionsManager
 
     var body: some View {
@@ -299,8 +370,9 @@ private struct PermissionsTabView: View {
                     title: "Accessibility",
                     description:
                         "Required to record keystrokes/clicks, detect global hotkeys, and inspect UI elements.",
-                    granted: permissions.isAccessibilityTrusted,
-                    primaryTitle: "Prompt",
+                    status: permissions.isAccessibilityTrusted ? .granted : .notGranted,
+                    primaryTitle: "Grant Access",
+                    prominentPrimary: true,
                     secondaryTitle: "Open Settings",
                     onPrimary: { permissions.requestAccessibilityPrompt() },
                     onSecondary: { permissions.openAccessibilitySettings() }
@@ -310,9 +382,10 @@ private struct PermissionsTabView: View {
                     title: "Automation (AppleEvents)",
                     description:
                         "Needed when running AppleScript steps or matching website scopes "
-                        + "in Safari, Chrome, Arc, Brave, or Edge.",
-                    granted: nil,
+                        + "in Safari, Chrome, Arc, Brave, or Edge. macOS prompts per app on first use.",
+                    status: .perApp,
                     primaryTitle: "Open Settings",
+                    prominentPrimary: false,
                     secondaryTitle: nil,
                     onPrimary: { permissions.openAutomationSettings() },
                     onSecondary: nil
@@ -320,27 +393,38 @@ private struct PermissionsTabView: View {
             }
             .padding(8)
         }
+        .onAppear {
+            permissions.refreshAutomationStatus()
+        }
+    }
+
+    @ViewBuilder
+    private func primaryButton(title: String, prominent: Bool, action: @escaping () -> Void) -> some View {
+        if prominent {
+            Button(title, action: action)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+        } else {
+            Button(title, action: action)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+        }
     }
 
     private func permissionCard(
         title: String,
         description: String,
-        granted: Bool?,
+        status: PermissionCardStatus,
         primaryTitle: String,
+        prominentPrimary: Bool,
         secondaryTitle: String?,
         onPrimary: @escaping () -> Void,
         onSecondary: (() -> Void)?
     ) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(
-                systemName: granted == true
-                    ? "checkmark.shield.fill" : (granted == false ? "exclamationmark.shield.fill" : "shield")
-            )
-            .font(KeylooTypography.cardIcon)
-            .foregroundColor(
-                granted == true
-                    ? Color.keylooStatusSuccess
-                    : (granted == false ? Color.keylooStatusWarning : Color.keylooSelectedAccent))
+            Image(systemName: status.iconName)
+                .font(KeylooTypography.cardIcon)
+                .foregroundColor(status.iconColor)
 
             VStack(alignment: .leading, spacing: 4) {
                 ViewThatFits(in: .horizontal) {
@@ -350,12 +434,7 @@ private struct PermissionsTabView: View {
                             font: KeylooTypography.sectionHeader,
                             level: .h2
                         )
-                        if let granted = granted {
-                            StatusBadge(
-                                granted ? "Granted" : "Not Granted",
-                                tone: granted ? .success : .warning
-                            )
-                        }
+                        StatusBadge(status.badgeTitle, tone: status.badgeTone)
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         SectionHeading(
@@ -364,12 +443,7 @@ private struct PermissionsTabView: View {
                             level: .h2
                         )
                         .fixedSize(horizontal: false, vertical: true)
-                        if let granted = granted {
-                            StatusBadge(
-                                granted ? "Granted" : "Not Granted",
-                                tone: granted ? .success : .warning
-                            )
-                        }
+                        StatusBadge(status.badgeTitle, tone: status.badgeTone)
                     }
                 }
                 Text(description)
@@ -378,9 +452,7 @@ private struct PermissionsTabView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) {
-                        Button(primaryTitle, action: onPrimary)
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
+                        primaryButton(title: primaryTitle, prominent: prominentPrimary, action: onPrimary)
                         if let sec = secondaryTitle, let onSec = onSecondary {
                             Button(sec, action: onSec)
                                 .buttonStyle(.bordered)
@@ -388,9 +460,7 @@ private struct PermissionsTabView: View {
                         }
                     }
                     VStack(alignment: .leading, spacing: 6) {
-                        Button(primaryTitle, action: onPrimary)
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
+                        primaryButton(title: primaryTitle, prominent: prominentPrimary, action: onPrimary)
                         if let sec = secondaryTitle, let onSec = onSecondary {
                             Button(sec, action: onSec)
                                 .buttonStyle(.bordered)

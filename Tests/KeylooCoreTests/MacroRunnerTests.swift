@@ -1,8 +1,25 @@
 import AppKit
+import Combine
+import CoreGraphics
+import Keyloo
 import KeylooCore
 import XCTest
 
 @testable import KeylooEngine
+
+private final class FailingTapBackend: EventTapBackend {
+    func isAccessibilityTrusted() -> Bool {
+        true
+    }
+
+    func createTap(
+        options: CGEventTapOptions,
+        eventsOfInterest: CGEventMask,
+        callback: @escaping (_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>?
+    ) -> EventTapHandle? {
+        nil
+    }
+}
 
 private final class MockExecutor: MacroActionExecutor, @unchecked Sendable {
     private let lock = NSLock()
@@ -112,6 +129,249 @@ final class MacroRunnerTests: XCTestCase {
         XCTAssertFalse(log.succeeded)
         XCTAssertTrue(log.aborted)
         XCTAssertTrue(mock.recorded.isEmpty)
+    }
+
+    @MainActor
+    func testCyborgWaitWithContinueOnEnterFalse() async {
+        let mock = MockExecutor()
+        let runner = MacroRunner(executor: mock)
+
+        let macro = Macro(
+            name: "Manual Continue",
+            actions: [
+                MacroAction(kind: .typedText(text: "Before")),
+                MacroAction(kind: .cyborgWait(prompt: "Type multi-line notes", continueOnEnter: false)),
+                MacroAction(kind: .typedText(text: "After"))
+            ]
+        )
+
+        let task = Task { @MainActor in
+            await runner.run(macro: macro, allMacros: [macro])
+        }
+
+        for _ in 0..<40 where !runner.isWaitingForCyborg {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(runner.isWaitingForCyborg)
+        XCTAssertFalse(runner.cyborgContinueOnEnter)
+        XCTAssertEqual(runner.cyborgPrompt, "Type multi-line notes")
+        XCTAssertEqual(mock.recorded, [.typedText(text: "Before")])
+
+        runner.resumeCyborgWait()
+        let log = await task.value
+        XCTAssertTrue(log.succeeded)
+        XCTAssertFalse(runner.isWaitingForCyborg)
+        XCTAssertEqual(mock.recorded, [.typedText(text: "Before"), .typedText(text: "After")])
+    }
+
+    @MainActor
+    func testSequentialCyborgWaitsUpdateContinueOnEnterBeforeWaitingFlag() async {
+        let mock = MockExecutor()
+        let runner = MacroRunner(executor: mock)
+
+        var observedWaits: [(prompt: String, continueOnEnter: Bool)] = []
+        var cancellables = Set<AnyCancellable>()
+        runner.$isWaitingForCyborg
+            .sink { isWaiting in
+                if isWaiting {
+                    observedWaits.append((prompt: runner.cyborgPrompt, continueOnEnter: runner.cyborgContinueOnEnter))
+                }
+            }
+            .store(in: &cancellables)
+
+        let macro = Macro(
+            name: "Sequential Cyborg Waits",
+            actions: [
+                MacroAction(kind: .cyborgWait(prompt: "First", continueOnEnter: true)),
+                MacroAction(kind: .cyborgWait(prompt: "Second", continueOnEnter: false)),
+                MacroAction(kind: .typedText(text: "Done"))
+            ]
+        )
+
+        let task = Task { @MainActor in
+            await runner.run(macro: macro, allMacros: [macro])
+        }
+
+        for _ in 0..<40 where !runner.isWaitingForCyborg {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(runner.isWaitingForCyborg)
+        XCTAssertEqual(runner.cyborgPrompt, "First")
+        XCTAssertTrue(runner.cyborgContinueOnEnter)
+
+        runner.resumeCyborgWait()
+
+        for _ in 0..<40 where !(runner.isWaitingForCyborg && runner.cyborgPrompt == "Second") {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(runner.isWaitingForCyborg)
+        XCTAssertEqual(runner.cyborgPrompt, "Second")
+        XCTAssertFalse(runner.cyborgContinueOnEnter)
+
+        runner.resumeCyborgWait()
+        let log = await task.value
+        XCTAssertTrue(log.succeeded)
+        XCTAssertEqual(mock.recorded, [.typedText(text: "Done")])
+        XCTAssertEqual(observedWaits.count, 2)
+        XCTAssertEqual(observedWaits.first?.prompt, "First")
+        XCTAssertEqual(observedWaits.first?.continueOnEnter, true)
+        XCTAssertEqual(observedWaits.last?.prompt, "Second")
+        XCTAssertEqual(observedWaits.last?.continueOnEnter, false)
+    }
+
+    func testGlobalShortcutRecognizerPassesThroughReturnWhenCyborgEnterDisabled() {
+        let recognizer = GlobalShortcutRecognizer(activeAppBundleIDProvider: { nil })
+        var continueCount = 0
+        recognizer.onCyborgEnterPressed = { continueCount += 1 }
+
+        recognizer.isWaitingForCyborg = true
+        recognizer.isWaitingForCyborgEnter = false
+        XCTAssertFalse(recognizer.handleKeystroke(Keystroke(key: .return)))
+        XCTAssertFalse(recognizer.handleKeystroke(Keystroke(key: .keypadEnter)))
+        XCTAssertEqual(continueCount, 0)
+
+        recognizer.isWaitingForCyborgEnter = true
+        XCTAssertTrue(recognizer.handleKeystroke(Keystroke(key: .return)))
+        XCTAssertTrue(recognizer.handleKeystroke(Keystroke(key: .keypadEnter)))
+        XCTAssertEqual(continueCount, 2)
+    }
+
+    @MainActor
+    func testAppStateGatesCyborgEnterInterceptionAcrossSequentialWaits() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("keyloo-cyborg-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let storeURL = tempDir.appendingPathComponent("macros.json")
+        let persistence = MacroStorePersistence(fileURL: storeURL)
+        try persistence.save([])
+
+        let suiteName = "app.keyloo.cyborg.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
+        let mock = MockExecutor()
+        let runner = MacroRunner(executor: mock)
+        let appState = AppState(
+            persistence: persistence,
+            persistenceDebounceInterval: 60.0,
+            userDefaults: defaults,
+            runner: runner
+        )
+        let writer = appState.persistenceWriter
+        addTeardownBlock {
+            writer.cancelPendingSave()
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let macro = Macro(
+            name: "Gated Return Flow",
+            actions: [
+                MacroAction(kind: .cyborgWait(prompt: "Enter OK", continueOnEnter: true)),
+                MacroAction(kind: .cyborgWait(prompt: "Manual only", continueOnEnter: false)),
+                MacroAction(kind: .typedText(text: "Finished"))
+            ]
+        )
+
+        let task = Task { @MainActor in
+            await runner.run(macro: macro, allMacros: [macro])
+        }
+
+        let recognizer = appState.shortcutRecognizer
+        for _ in 0..<40 where !(runner.isWaitingForCyborg && recognizer.isWaitingForCyborgEnter) {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(recognizer.isWaitingForCyborg)
+        XCTAssertTrue(recognizer.isWaitingForCyborgEnter)
+        XCTAssertTrue(recognizer.handleKeystroke(Keystroke(key: .return)))
+
+        for _ in 0..<40 where !(runner.isWaitingForCyborg && runner.cyborgPrompt == "Manual only") {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        for _ in 0..<40 where !(recognizer.isWaitingForCyborg && !recognizer.isWaitingForCyborgEnter) {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(recognizer.isWaitingForCyborg)
+        XCTAssertFalse(recognizer.isWaitingForCyborgEnter)
+        XCTAssertFalse(recognizer.handleKeystroke(Keystroke(key: .return)))
+        XCTAssertFalse(recognizer.handleKeystroke(Keystroke(key: .keypadEnter)))
+        XCTAssertTrue(runner.isWaitingForCyborg)
+
+        XCTAssertTrue(recognizer.handleKeystroke(appState.preferences.cyborgContinueHotkey))
+        let log = await task.value
+        XCTAssertTrue(log.succeeded)
+        XCTAssertEqual(mock.recorded, [.typedText(text: "Finished")])
+    }
+
+    func testFloatingHUDPanelVisibilityAndPositionResetRules() {
+        let primaryScreen = NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let externalScreen = NSRect(x: 1440, y: 0, width: 1920, height: 1080)
+
+        let draggedOnPrimary = NSRect(x: 220, y: 340, width: 320, height: 72)
+        let draggedOnExternal = NSRect(x: 1800, y: 600, width: 320, height: 72)
+        let partiallyVisible = NSRect(x: 1400, y: 300, width: 320, height: 72)
+        let touchingEdgeOnly = NSRect(x: 1440, y: 300, width: 320, height: 72)
+
+        // First presentation always positions near top-center
+        XCTAssertTrue(
+            FloatingHUDPanel.shouldPositionNearTopCenter(
+                hasPositioned: false,
+                frame: draggedOnPrimary,
+                visibleFrames: [primaryScreen]
+            )
+        )
+
+        // Subsequent transitions preserve a valid user-dragged frame on screen
+        XCTAssertTrue(FloatingHUDPanel.isFrameVisible(draggedOnPrimary, on: [primaryScreen]))
+        XCTAssertFalse(
+            FloatingHUDPanel.shouldPositionNearTopCenter(
+                hasPositioned: true,
+                frame: draggedOnPrimary,
+                visibleFrames: [primaryScreen]
+            )
+        )
+        XCTAssertTrue(FloatingHUDPanel.isFrameVisible(partiallyVisible, on: [primaryScreen]))
+        XCTAssertFalse(
+            FloatingHUDPanel.shouldPositionNearTopCenter(
+                hasPositioned: true,
+                frame: partiallyVisible,
+                visibleFrames: [primaryScreen]
+            )
+        )
+
+        // Dragged frame on external display stays put while connected, resets when disconnected
+        XCTAssertTrue(FloatingHUDPanel.isFrameVisible(draggedOnExternal, on: [primaryScreen, externalScreen]))
+        XCTAssertFalse(
+            FloatingHUDPanel.shouldPositionNearTopCenter(
+                hasPositioned: true,
+                frame: draggedOnExternal,
+                visibleFrames: [primaryScreen, externalScreen]
+            )
+        )
+        XCTAssertFalse(FloatingHUDPanel.isFrameVisible(draggedOnExternal, on: [primaryScreen]))
+        XCTAssertTrue(
+            FloatingHUDPanel.shouldPositionNearTopCenter(
+                hasPositioned: true,
+                frame: draggedOnExternal,
+                visibleFrames: [primaryScreen]
+            )
+        )
+
+        // Edge-only contact or empty screen list requires repositioning
+        XCTAssertFalse(FloatingHUDPanel.isFrameVisible(touchingEdgeOnly, on: [primaryScreen]))
+        XCTAssertTrue(
+            FloatingHUDPanel.shouldPositionNearTopCenter(
+                hasPositioned: true,
+                frame: touchingEdgeOnly,
+                visibleFrames: [primaryScreen]
+            )
+        )
+        XCTAssertFalse(FloatingHUDPanel.isFrameVisible(draggedOnPrimary, on: []))
+        XCTAssertTrue(
+            FloatingHUDPanel.shouldPositionNearTopCenter(
+                hasPositioned: true,
+                frame: draggedOnPrimary,
+                visibleFrames: []
+            )
+        )
     }
 
     @MainActor
@@ -856,6 +1116,7 @@ final class MacroRunnerTests: XCTestCase {
         XCTAssertEqual(failedLog.executedActionCount, 2)
         XCTAssertEqual(failedLog.failedActionID, step3.id)
         XCTAssertEqual(failedLog.failedStepIndex, 3)
+        XCTAssertEqual(failedLog.failedActionSummary, step3.kind.summary)
         XCTAssertEqual(failedLog.errorKind, .elementNotFound)
         XCTAssertEqual(failedLog.errorMessage, MacroRunnerError.elementNotFound("\"Save\" button").localizedDescription)
 
@@ -865,6 +1126,8 @@ final class MacroRunnerTests: XCTestCase {
         XCTAssertEqual(failure?.macroName, "Click Flow")
         XCTAssertEqual(failure?.failedActionID, step3.id)
         XCTAssertEqual(failure?.failedStepIndex, 3)
+        XCTAssertEqual(failure?.totalSteps, 3)
+        XCTAssertEqual(failure?.failedActionSummary, step3.kind.summary)
         XCTAssertEqual(failure?.errorKind, .elementNotFound)
         XCTAssertEqual(failure?.message, failedLog.errorMessage)
         XCTAssertEqual(runner.lastError, failedLog.errorMessage)
@@ -876,6 +1139,7 @@ final class MacroRunnerTests: XCTestCase {
         XCTAssertFalse(successLog.aborted)
         XCTAssertNil(successLog.failedActionID)
         XCTAssertNil(successLog.failedStepIndex)
+        XCTAssertNil(successLog.failedActionSummary)
         XCTAssertNil(successLog.errorKind)
         XCTAssertNil(runner.lastFailure)
         XCTAssertNil(runner.lastError)
@@ -896,10 +1160,13 @@ final class MacroRunnerTests: XCTestCase {
         XCTAssertFalse(log.aborted)
         XCTAssertEqual(log.failedActionID, step1.id)
         XCTAssertEqual(log.failedStepIndex, 1)
+        XCTAssertEqual(log.failedActionSummary, step1.kind.summary)
         XCTAssertEqual(log.errorKind, .accessibilityPermissionMissing)
         XCTAssertEqual(runner.lastFailure?.errorKind, .accessibilityPermissionMissing)
         XCTAssertEqual(runner.lastFailure?.failedActionID, step1.id)
         XCTAssertEqual(runner.lastFailure?.failedStepIndex, 1)
+        XCTAssertEqual(runner.lastFailure?.totalSteps, 1)
+        XCTAssertEqual(runner.lastFailure?.failedActionSummary, step1.kind.summary)
 
         runner.clearLastFailure()
         XCTAssertNil(runner.lastFailure)
@@ -926,10 +1193,13 @@ final class MacroRunnerTests: XCTestCase {
         XCTAssertFalse(log.aborted)
         XCTAssertEqual(log.failedActionID, rootStep2.id)
         XCTAssertEqual(log.failedStepIndex, 2)
+        XCTAssertEqual(log.failedActionSummary, rootStep2.kind.summary)
         XCTAssertEqual(log.errorKind, .scriptError)
         XCTAssertEqual(runner.lastFailure?.macroID, rootMacro.id)
         XCTAssertEqual(runner.lastFailure?.failedActionID, rootStep2.id)
         XCTAssertEqual(runner.lastFailure?.failedStepIndex, 2)
+        XCTAssertEqual(runner.lastFailure?.totalSteps, 2)
+        XCTAssertEqual(runner.lastFailure?.failedActionSummary, rootStep2.kind.summary)
         XCTAssertEqual(runner.lastFailure?.errorKind, .scriptError)
     }
 
@@ -947,6 +1217,7 @@ final class MacroRunnerTests: XCTestCase {
         XCTAssertTrue(abortLog.aborted)
         XCTAssertNil(abortLog.failedActionID)
         XCTAssertNil(abortLog.failedStepIndex)
+        XCTAssertNil(abortLog.failedActionSummary)
         XCTAssertNil(abortLog.errorKind)
         XCTAssertNil(abortRunner.lastFailure)
         XCTAssertNil(abortRunner.lastError)
@@ -960,8 +1231,396 @@ final class MacroRunnerTests: XCTestCase {
         XCTAssertTrue(cancelLog.aborted)
         XCTAssertNil(cancelLog.failedActionID)
         XCTAssertNil(cancelLog.failedStepIndex)
+        XCTAssertNil(cancelLog.failedActionSummary)
         XCTAssertNil(cancelLog.errorKind)
         XCTAssertNil(cancelRunner.lastFailure)
         XCTAssertNil(cancelRunner.lastError)
+    }
+
+    @MainActor
+    func testRunnerSkipsDisabledStepsIncludingCyborgWaitAndExecuteMacro() async {
+        let mock = MockExecutor()
+        let runner = MacroRunner(executor: mock)
+
+        let missingMacroID = UUID()
+        let subMacro = Macro(
+            name: "Sub",
+            actions: [
+                MacroAction(kind: .typedText(text: "SubDisabled"), isEnabled: false),
+                MacroAction(kind: .typedText(text: "SubEnabled"), isEnabled: true)
+            ]
+        )
+        let skippedSubMacro = Macro(
+            name: "SkippedSub",
+            actions: [MacroAction(kind: .typedText(text: "ShouldNotRun"))]
+        )
+
+        let rootMacro = Macro(
+            name: "Disabled Steps",
+            actions: [
+                MacroAction(kind: .typedText(text: "Step1"), isEnabled: true),
+                MacroAction(kind: .typedText(text: "DisabledText"), isEnabled: false),
+                MacroAction(
+                    kind: .cyborgWait(prompt: "Should not pause", continueOnEnter: true),
+                    isEnabled: false
+                ),
+                MacroAction(kind: .executeMacro(macroID: skippedSubMacro.id), isEnabled: false),
+                MacroAction(kind: .executeMacro(macroID: missingMacroID), isEnabled: false),
+                MacroAction(kind: .executeMacro(macroID: subMacro.id), isEnabled: true),
+                MacroAction(kind: .typedText(text: "StepLast"), isEnabled: true)
+            ]
+        )
+
+        let log = await runner.run(
+            macro: rootMacro,
+            allMacros: [rootMacro, subMacro, skippedSubMacro]
+        )
+        XCTAssertTrue(log.succeeded)
+        XCTAssertFalse(log.aborted)
+        XCTAssertFalse(runner.isWaitingForCyborg)
+        XCTAssertEqual(runner.totalSteps, 3)
+        // Executed: Step1 (1) + executeMacro(subMacro) (1) + SubEnabled (1) + StepLast (1) = 4
+        XCTAssertEqual(log.executedActionCount, 4)
+        XCTAssertEqual(
+            mock.recorded,
+            [
+                .typedText(text: "Step1"),
+                .typedText(text: "SubEnabled"),
+                .typedText(text: "StepLast")
+            ]
+        )
+    }
+
+    @MainActor
+    func testOnRunCompletedReportsTypedErrorAndNilOnSuccessAndAbort() async {
+        let step = MacroAction(kind: .systemKeystroke(Keystroke(key: .a, modifiers: [.command])))
+        let macro = Macro(name: "Typed Callback Macro", actions: [step])
+
+        let mock = ConfigurableMockExecutor { _, _ in
+            throw MacroRunnerError.accessibilityPermissionMissing
+        }
+        let runner = MacroRunner(executor: mock)
+
+        var receivedErrors: [MacroRunnerError?] = []
+        var receivedSucceeded: [Bool] = []
+        runner.onRunCompleted = { _, log, error in
+            receivedSucceeded.append(log.succeeded)
+            receivedErrors.append(error)
+        }
+
+        _ = await runner.run(macro: macro, allMacros: [macro])
+        XCTAssertEqual(receivedSucceeded, [false])
+        XCTAssertEqual(receivedErrors, [.accessibilityPermissionMissing])
+
+        mock.setHandler { _, _ in }
+        _ = await runner.run(macro: macro, allMacros: [macro])
+        XCTAssertEqual(receivedSucceeded, [false, true])
+        XCTAssertEqual(receivedErrors, [.accessibilityPermissionMissing, nil])
+
+        mock.setHandler { _, _ in
+            throw MacroRunnerError.aborted
+        }
+        _ = await runner.run(macro: macro, allMacros: [macro])
+        XCTAssertEqual(receivedSucceeded, [false, true, false])
+        XCTAssertEqual(receivedErrors, [.accessibilityPermissionMissing, nil, nil])
+    }
+
+    @MainActor
+    func testStartRecordingAndRepickReturnEarlyWithRecoveryAlertWhenEventTapFails() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("keyloo-tap-guard-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let persistence = MacroStorePersistence(fileURL: tempDir.appendingPathComponent("macros.json"))
+        let clickAction = MacroAction(
+            kind: .systemClick(
+                button: .left,
+                clickCount: 1,
+                modifiers: [],
+                strategy: .element,
+                elementTarget: AXElementTarget(role: "AXButton", title: "Save"),
+                windowRelative: nil,
+                screenPoint: nil,
+                originalWindowSize: nil
+            )
+        )
+        let macro = Macro(name: "Tap Guard Macro", actions: [clickAction])
+        try persistence.save([macro])
+
+        var refreshCount = 0
+        var openSettingsCount = 0
+        var promptCount = 0
+        let permissions = PermissionsManager(
+            trustProvider: {
+                refreshCount += 1
+                return true
+            },
+            promptTrustProvider: {
+                promptCount += 1
+                return false
+            },
+            openAccessibilitySettingsHandler: {
+                openSettingsCount += 1
+            },
+            notificationCenter: NotificationCenter()
+        )
+        let eventMonitor = SystemEventMonitor(backend: FailingTapBackend())
+        let appState = AppState(
+            persistence: persistence,
+            persistenceDebounceInterval: 60.0,
+            permissions: permissions,
+            eventMonitor: eventMonitor
+        )
+        let writer = appState.persistenceWriter
+        defer {
+            permissions.stopMonitoring()
+        }
+        addTeardownBlock {
+            writer.cancelPendingSave()
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        var presentedAlerts: [AlertPresentation] = []
+        appState.onPresentAlert = { presentation in
+            presentedAlerts.append(presentation)
+        }
+
+        let refreshesBeforeRecord = refreshCount
+        appState.startRecording(into: macro.id)
+        XCTAssertFalse(appState.recorder.isRecording)
+        XCTAssertNil(appState.statusMessage)
+        XCTAssertGreaterThan(refreshCount, refreshesBeforeRecord)
+        XCTAssertEqual(presentedAlerts.count, 1)
+        XCTAssertEqual(presentedAlerts[0].title, "Accessibility Permission Required")
+        XCTAssertEqual(presentedAlerts[0].primaryAction?.title, "Open Settings")
+        XCTAssertEqual(presentedAlerts[0].secondaryAction?.title, "Grant Access")
+
+        let refreshesBeforeRepick = refreshCount
+        appState.repickClickElement(actionID: clickAction.id, in: macro.id)
+        XCTAssertFalse(appState.recorder.isPickingElement)
+        XCTAssertNil(appState.statusMessage)
+        XCTAssertGreaterThan(refreshCount, refreshesBeforeRepick)
+        XCTAssertEqual(presentedAlerts.count, 2)
+        XCTAssertEqual(presentedAlerts[1].title, "Accessibility Permission Required")
+        XCTAssertEqual(presentedAlerts[1].primaryAction?.title, "Open Settings")
+        XCTAssertEqual(presentedAlerts[1].secondaryAction?.title, "Grant Access")
+
+        presentedAlerts[0].primaryAction?.handler()
+        XCTAssertEqual(openSettingsCount, 1)
+        presentedAlerts[0].secondaryAction?.handler()
+        XCTAssertEqual(promptCount, 1)
+    }
+
+    @MainActor
+    func testAppStateShowsRecoveryAlertForAccessibilityRunErrorAndAllowsNonInputMacros() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("keyloo-run-recovery-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let persistence = MacroStorePersistence(fileURL: tempDir.appendingPathComponent("macros.json"))
+
+        let inputMacro = Macro(
+            name: "Type Greeting",
+            actions: [MacroAction(kind: .typedText(text: "Hello"))]
+        )
+        let nonInputMacro = Macro(
+            name: "Run Script",
+            actions: [MacroAction(kind: .executeAppleScript(script: "return 1"))]
+        )
+        try persistence.save([inputMacro, nonInputMacro])
+
+        let mock = ConfigurableMockExecutor { action, _ in
+            switch action.kind {
+            case .typedText, .systemKeystroke, .systemClick, .pasteText:
+                throw MacroRunnerError.accessibilityPermissionMissing
+            default:
+                break
+            }
+        }
+        let runner = MacroRunner(executor: mock)
+        let permissions = PermissionsManager(
+            trustProvider: { false },
+            promptTrustProvider: { false },
+            openAccessibilitySettingsHandler: {},
+            notificationCenter: NotificationCenter()
+        )
+        let appState = AppState(
+            persistence: persistence,
+            persistenceDebounceInterval: 60.0,
+            runner: runner,
+            permissions: permissions,
+            eventMonitor: SystemEventMonitor(backend: FailingTapBackend())
+        )
+        let writer = appState.persistenceWriter
+        defer {
+            permissions.stopMonitoring()
+        }
+        addTeardownBlock {
+            writer.cancelPendingSave()
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        var showMainWindowCount = 0
+        var presentedAlerts: [AlertPresentation] = []
+        appState.onShowMainWindow = { showMainWindowCount += 1 }
+        appState.onPresentAlert = { presentedAlerts.append($0) }
+
+        // Non-input macro runs cleanly without Accessibility alert.
+        let scriptLog = await runner.run(macro: nonInputMacro, allMacros: appState.macros)
+        XCTAssertTrue(scriptLog.succeeded)
+        XCTAssertEqual(showMainWindowCount, 0)
+        XCTAssertTrue(presentedAlerts.isEmpty)
+
+        // Input macro triggers main window focus and Accessibility recovery alert.
+        let inputLog = await runner.run(macro: inputMacro, allMacros: appState.macros)
+        XCTAssertFalse(inputLog.succeeded)
+        XCTAssertEqual(showMainWindowCount, 1)
+        XCTAssertEqual(presentedAlerts.count, 1)
+        XCTAssertEqual(presentedAlerts[0].title, "Accessibility Permission Required")
+        XCTAssertEqual(presentedAlerts[0].primaryAction?.title, "Open Settings")
+        XCTAssertEqual(presentedAlerts[0].secondaryAction?.title, "Grant Access")
+    }
+
+    func testFloatingHUDPanelTopAnchoredFrameAndFailureSubtitle() {
+        let visible = NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let initial = NSRect(x: 540, y: 788, width: 360, height: 84)  // midX = 720, maxY = 872
+
+        // Growing vertically preserves top edge (maxY) and horizontal center (midX)
+        let expanded = FloatingHUDPanel.topAnchoredFrame(
+            from: initial,
+            to: NSSize(width: 360, height: 156),
+            within: visible
+        )
+        XCTAssertEqual(expanded.maxY, initial.maxY, accuracy: 0.5)
+        XCTAssertEqual(expanded.midX, initial.midX, accuracy: 0.5)
+        XCTAssertEqual(expanded.height, 156, accuracy: 0.5)
+
+        // Shrinking vertically also preserves top edge
+        let shrunk = FloatingHUDPanel.topAnchoredFrame(
+            from: expanded,
+            to: NSSize(width: 340, height: 72),
+            within: visible
+        )
+        XCTAssertEqual(shrunk.maxY, expanded.maxY, accuracy: 0.5)
+        XCTAssertEqual(shrunk.midX, expanded.midX, accuracy: 0.5)
+        XCTAssertEqual(shrunk.width, 340, accuracy: 0.5)
+        XCTAssertEqual(shrunk.height, 72, accuracy: 0.5)
+
+        // Expanding near the right edge clamps horizontally inside visibleFrame
+        let nearRight = NSRect(x: 1120, y: 788, width: 320, height: 84)
+        let clamped = FloatingHUDPanel.topAnchoredFrame(
+            from: nearRight,
+            to: NSSize(width: 440, height: 140),
+            within: visible
+        )
+        XCTAssertLessThanOrEqual(clamped.maxX, visible.maxX)
+        XCTAssertEqual(clamped.maxY, nearRight.maxY, accuracy: 0.5)
+
+        // Step subtitle formatting
+        let fullFailure = MacroRunFailure(
+            macroID: UUID(),
+            macroName: "Send Weekly Report",
+            failedStepIndex: 4,
+            totalSteps: 7,
+            failedActionSummary: "Click Submit",
+            errorKind: .elementNotFound,
+            message: "Could not find UI element Submit in Safari."
+        )
+        XCTAssertEqual(FloatingHUDPanel.failureStepSubtitle(for: fullFailure), "Step 4 of 7 · Click Submit")
+
+        let noTotalFailure = MacroRunFailure(
+            macroID: UUID(),
+            macroName: "Send Weekly Report",
+            failedStepIndex: 4,
+            failedActionSummary: "Click Submit",
+            errorKind: .elementNotFound,
+            message: "Missing element"
+        )
+        XCTAssertEqual(FloatingHUDPanel.failureStepSubtitle(for: noTotalFailure), "Step 4 · Click Submit")
+
+        let noSummaryFailure = MacroRunFailure(
+            macroID: UUID(),
+            macroName: "Send Weekly Report",
+            failedStepIndex: 4,
+            totalSteps: 7,
+            errorKind: .elementNotFound,
+            message: "Missing element"
+        )
+        XCTAssertEqual(FloatingHUDPanel.failureStepSubtitle(for: noSummaryFailure), "Step 4 of 7 failed")
+
+        let genericFailure = MacroRunFailure(
+            macroID: UUID(),
+            macroName: "Send Weekly Report",
+            errorKind: .unknown,
+            message: "Unexpected error"
+        )
+        XCTAssertEqual(FloatingHUDPanel.failureStepSubtitle(for: genericFailure), "Macro failed")
+    }
+
+    @MainActor
+    func testAppStateClearsFailureOnRecordingAndSupportsInspectAndDismiss() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("keyloo-failure-hud-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let storeURL = tempDir.appendingPathComponent("macros.json")
+        let persistence = MacroStorePersistence(fileURL: storeURL)
+        try persistence.save([])
+
+        let suiteName = "app.keyloo.failure.hud.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
+        let failingStep = MacroAction(kind: .typedText(text: "Trigger"))
+        let macro = Macro(name: "Broken Flow", actions: [failingStep])
+        let mock = ConfigurableMockExecutor { _, _ in
+            throw MacroRunnerError.elementNotFound("Submit")
+        }
+        let runner = MacroRunner(executor: mock)
+        let appState = AppState(
+            persistence: persistence,
+            persistenceDebounceInterval: 60.0,
+            userDefaults: defaults,
+            runner: runner
+        )
+        appState.macros = [macro]
+
+        var showMainWindowCount = 0
+        var showHUDCount = 0
+        var hideHUDCount = 0
+        appState.onShowMainWindow = { showMainWindowCount += 1 }
+        appState.onShowHUD = { showHUDCount += 1 }
+        appState.onHideHUD = { hideHUDCount += 1 }
+
+        let writer = appState.persistenceWriter
+        addTeardownBlock {
+            writer.cancelPendingSave()
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        _ = await runner.run(macro: macro, allMacros: [macro])
+        for _ in 0..<20 where showHUDCount == 0 {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        let failure = try XCTUnwrap(runner.lastFailure)
+        XCTAssertEqual(failure.failedActionSummary, failingStep.kind.summary)
+        XCTAssertGreaterThan(showHUDCount, 0)
+
+        // Open Macro (inspectFailure) selects macro, highlights failing step, and shows main window
+        appState.inspectFailure(failure)
+        XCTAssertEqual(appState.selectedMacroID, macro.id)
+        XCTAssertEqual(appState.selectionStore.highlightedActionID, failingStep.id)
+        XCTAssertEqual(showMainWindowCount, 1)
+
+        // Starting recording clears the active failure state immediately
+        appState.recorder.startRecording()
+        for _ in 0..<40 where runner.lastFailure != nil {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertNil(runner.lastFailure)
+        _ = appState.recorder.stopRecording()
+
+        // Running again populates failure and dismissRunFailure clears it and hides HUD
+        _ = await runner.run(macro: macro, allMacros: [macro])
+        XCTAssertNotNil(runner.lastFailure)
+        appState.dismissRunFailure()
+        XCTAssertNil(runner.lastFailure)
+        XCTAssertGreaterThan(hideHUDCount, 0)
     }
 }
