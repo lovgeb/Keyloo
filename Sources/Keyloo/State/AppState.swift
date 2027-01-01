@@ -94,11 +94,6 @@ public final class AppState {
         set { selectionStore.focusedActionID = newValue }
     }
 
-    public var searchQuery: String {
-        get { searchStore.searchQuery }
-        set { searchStore.searchQuery = newValue }
-    }
-
     public var lastRecordedMacroID: UUID? {
         get { libraryStore.lastRecordedMacroID }
         set { libraryStore.lastRecordedMacroID = newValue }
@@ -158,11 +153,6 @@ public final class AppState {
     public var pendingImportSourceName: String? {
         get { libraryStore.pendingImportSourceName }
         set { libraryStore.pendingImportSourceName = newValue }
-    }
-
-    public var storeCorruptionMessage: String? {
-        get { libraryStore.storeCorruptionMessage }
-        set { libraryStore.storeCorruptionMessage = newValue }
     }
 
     public var storeCorruptionBackupURL: URL? {
@@ -261,10 +251,6 @@ public final class AppState {
         setupPersistenceCallbacks()
         setupEngine()
         refreshShortcutsList()
-    }
-
-    public var filteredMacros: [Macro] {
-        searchStore.filteredMacros(from: libraryStore.macros)
     }
 
     public var globalActionDefinitions: [(name: String, keystroke: Keystroke)] {
@@ -511,7 +497,7 @@ public final class AppState {
         selectedMacroID = macros.first?.id
         if result.hadCorruption {
             persistenceWriter.cancelPendingSave()
-            storeCorruptionMessage = result.loadErrorMessage ?? "The macro library file was corrupted."
+            libraryStore.isPersistenceBlocked = true
             storeCorruptionBackupURL = result.quarantineBackupURL
             storeSkippedEntryCount = result.skippedEntryCount
         } else {
@@ -560,7 +546,7 @@ public final class AppState {
     }
 
     private func clearStoreCorruptionState() {
-        storeCorruptionMessage = nil
+        libraryStore.isPersistenceBlocked = false
         storeCorruptionBackupURL = nil
         storeSkippedEntryCount = 0
     }
@@ -783,7 +769,7 @@ public final class AppState {
 
     public func canMoveMacro(id macroID: UUID, offset: Int) -> Bool {
         guard offset != 0,
-              searchQuery.isEmpty,
+              searchStore.searchQuery.isEmpty,
               let currentIndex = macros.firstIndex(where: { $0.id == macroID }) else {
             return false
         }
@@ -896,7 +882,7 @@ public final class AppState {
             }
             return moved
         }
-        guard searchQuery.isEmpty else {
+        guard searchStore.searchQuery.isEmpty else {
             return false
         }
         let macroName = macros.first(where: { $0.id == macroID })?.name ?? "Macro"

@@ -107,7 +107,7 @@ final class AppStateReorderingTests: XCTestCase {
         XCTAssertTrue(appState.canMoveMacro(id: m1.id, offset: 1))
 
         // Filtering disables macro reordering
-        appState.searchQuery = "Alpha"
+        appState.searchStore.searchQuery = "Alpha"
         XCTAssertFalse(appState.canMoveMacro(id: m1.id, offset: 1))
         XCTAssertFalse(appState.canMoveSelectedItem(offset: 1))
         XCTAssertFalse(appState.moveSelectedItem(offset: 1))
@@ -129,7 +129,7 @@ final class AppStateReorderingTests: XCTestCase {
 
         // Clearing search and step focus allows moving the selected macro
         appState.focusedActionID = nil
-        appState.searchQuery = ""
+        appState.searchStore.searchQuery = ""
         XCTAssertTrue(appState.canMoveSelectedItem(offset: 1))
         XCTAssertTrue(appState.moveSelectedItem(offset: 1))
         XCTAssertEqual(appState.macros.map(\.id), [m2.id, m1.id])

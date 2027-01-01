@@ -12,14 +12,10 @@ public final class MacroLibraryStore: ObservableObject {
     @Published public var pendingImportPlan: MacroImportPlan?
     @Published public var pendingImportSourceName: String?
 
-    @Published public var storeCorruptionMessage: String?
+    @Published public var isPersistenceBlocked: Bool = false
     @Published public var storeCorruptionBackupURL: URL?
     @Published public var storeSkippedEntryCount: Int = 0
     @Published public var persistenceErrorMessage: String?
-
-    public var isPersistenceBlocked: Bool {
-        storeCorruptionMessage != nil
-    }
 
     public init() {}
 }
@@ -152,10 +148,5 @@ public final class HotkeyConflictCache {
         )
         conflictsByMacroID[macro.id] = computed
         return computed
-    }
-
-    public func invalidate() {
-        cachedSignature = nil
-        conflictsByMacroID.removeAll(keepingCapacity: false)
     }
 }
