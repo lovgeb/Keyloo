@@ -1,7 +1,8 @@
 APP_NAME := Keyloo
 BUNDLE := .build/$(APP_NAME).app
+SWIFT_PATHS := Sources Tests scripts Package.swift
 
-.PHONY: all build test bundle release-archive run icon lint lint-shell check install-hooks clean
+.PHONY: all build test bundle release-archive run icon lint lint-shell lint-swift format check install-hooks clean
 
 all: build
 
@@ -18,7 +19,15 @@ lint-shell:
 	bash -n scripts/*.sh .githooks/*
 	shellcheck -S warning scripts/*.sh .githooks/*
 
-lint:
+lint-swift:
+	swiftlint lint --strict
+	swift format lint --strict --recursive $(SWIFT_PATHS)
+	bash scripts/validate.sh format $(SWIFT_PATHS)
+
+format:
+	swift format format --in-place --recursive $(SWIFT_PATHS)
+
+lint: lint-swift
 	bash -n scripts/*.sh .githooks/*
 	@if command -v shellcheck >/dev/null 2>&1; then \
 		shellcheck -S warning scripts/*.sh .githooks/*; \

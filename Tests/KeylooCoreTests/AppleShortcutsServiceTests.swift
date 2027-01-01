@@ -1,6 +1,7 @@
 import Foundation
-@testable import KeylooEngine
 import XCTest
+
+@testable import KeylooEngine
 
 final class AppleShortcutsServiceTests: XCTestCase {
     func testAppleShortcutsErrorDescriptions() {
@@ -14,10 +15,12 @@ final class AppleShortcutsServiceTests: XCTestCase {
         )
         XCTAssertEqual(
             AppleShortcutsError.invalidShortcutName("--help").errorDescription,
-            "Invalid Apple Shortcut name \"--help\". Shortcut names cannot start with '-' or contain control characters."
+            "Invalid Apple Shortcut name \"--help\". "
+                + "Shortcut names cannot start with '-' or contain control characters."
         )
         XCTAssertEqual(
-            AppleShortcutsError.failed(name: "Daily Standup", stderr: "  Shortcut not found \n", status: 1).errorDescription,
+            AppleShortcutsError.failed(name: "Daily Standup", stderr: "  Shortcut not found \n", status: 1)
+                .errorDescription,
             "Failed to run Shortcut \"Daily Standup\": Shortcut not found"
         )
         XCTAssertEqual(
@@ -57,12 +60,12 @@ final class AppleShortcutsServiceTests: XCTestCase {
     }
 
     func testRunProcessDrainsLargeStdoutAndStderrWithoutDeadlock() async throws {
-        let expectedBytes = 160 * 1024 // 160 KiB (> 64 KiB macOS pipe buffer)
+        let expectedBytes = 160 * 1024  // 160 KiB (> 64 KiB macOS pipe buffer)
         let script = """
-        dd if=/dev/zero bs=1024 count=160 2>/dev/null | tr "\\0" "O" &
-        dd if=/dev/zero bs=1024 count=160 2>/dev/null | tr "\\0" "E" >&2 &
-        wait
-        """
+            dd if=/dev/zero bs=1024 count=160 2>/dev/null | tr "\\0" "O" &
+            dd if=/dev/zero bs=1024 count=160 2>/dev/null | tr "\\0" "E" >&2 &
+            wait
+            """
 
         let result = try await AppleShortcutsService.runProcess(
             executableURL: URL(fileURLWithPath: "/bin/sh"),
@@ -83,9 +86,9 @@ final class AppleShortcutsServiceTests: XCTestCase {
 
     func testRunProcessRoutesUncapturedStreamToNullDeviceWithoutDeadlock() async throws {
         let script = """
-        dd if=/dev/zero bs=1024 count=160 2>/dev/null | tr "\\0" "X"
-        printf "captured-err" >&2
-        """
+            dd if=/dev/zero bs=1024 count=160 2>/dev/null | tr "\\0" "X"
+            printf "captured-err" >&2
+            """
 
         let result = try await AppleShortcutsService.runProcess(
             executableURL: URL(fileURLWithPath: "/bin/sh"),
@@ -213,10 +216,10 @@ final class AppleShortcutsServiceTests: XCTestCase {
 
     func testRunProcessBoundsCapturedStdoutAndStderrWithoutDeadlock() async throws {
         let script = """
-        dd if=/dev/zero bs=1024 count=160 2>/dev/null | tr "\\0" "O" &
-        dd if=/dev/zero bs=1024 count=160 2>/dev/null | tr "\\0" "E" >&2 &
-        wait
-        """
+            dd if=/dev/zero bs=1024 count=160 2>/dev/null | tr "\\0" "O" &
+            dd if=/dev/zero bs=1024 count=160 2>/dev/null | tr "\\0" "E" >&2 &
+            wait
+            """
 
         let result = try await AppleShortcutsService.runProcess(
             executableURL: URL(fileURLWithPath: "/bin/sh"),

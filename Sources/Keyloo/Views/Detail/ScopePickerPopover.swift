@@ -90,7 +90,9 @@ public struct ScopePickerPopover: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 4)
                             .contentShape(Rectangle())
-                            .background(RoundedRectangle(cornerRadius: 6).fill(isSelected ? Color.accentColor.opacity(0.12) : Color.clear))
+                            .background(
+                                RoundedRectangle(cornerRadius: 6).fill(
+                                    isSelected ? Color.accentColor.opacity(0.12) : Color.clear))
                         }
                         .buttonStyle(.accessibleIcon(cornerRadius: 6))
                     }

@@ -39,8 +39,9 @@ public struct QuickLauncherContext: Equatable, Sendable {
             return .empty
         }
         if let selfBundleID = selfBundleID,
-           !selfBundleID.isEmpty,
-           frontmostApp.bundleID.caseInsensitiveCompare(selfBundleID) == .orderedSame {
+            !selfBundleID.isEmpty,
+            frontmostApp.bundleID.caseInsensitiveCompare(selfBundleID) == .orderedSame
+        {
             return .empty
         }
         return QuickLauncherContext(
@@ -100,7 +101,8 @@ public enum QuickLauncherMatcher {
                 && macro.keyboardShortcutScope.matchesContext(
                     activeAppBundleID: activeAppBundleID,
                     activeWebsiteHost: activeWebsiteHost
-                ) {
+                )
+            {
                 switch macro.keyboardShortcutScope {
                 case .app:
                     contextMatchKind = .app
@@ -123,10 +125,14 @@ public enum QuickLauncherMatcher {
             }
 
             let nameScore = fuzzyScore(query: trimmed, queryChars: queryChars, target: macro.name.lowercased())
-            let hotkeyScore = macro.keyboardShortcut.map {
-                fuzzyScore(query: trimmed, queryChars: queryChars, target: $0.displayString.lowercased())
-            } ?? 0
-            let scopeScore = fuzzyScore(query: trimmed, queryChars: queryChars, target: macro.keyboardShortcutScope.displayName.lowercased()) / 2
+            let hotkeyScore =
+                macro.keyboardShortcut.map {
+                    fuzzyScore(query: trimmed, queryChars: queryChars, target: $0.displayString.lowercased())
+                } ?? 0
+            let scopeScore =
+                fuzzyScore(
+                    query: trimmed, queryChars: queryChars, target: macro.keyboardShortcutScope.displayName.lowercased()
+                ) / 2
 
             let bestTextScore = max(nameScore, hotkeyScore, scopeScore)
             guard bestTextScore > 0 else { return nil }
@@ -204,7 +210,7 @@ public enum QuickLauncherMatcher {
         var prevMatchIdx = -2
         var subseqScore = 0
         var tIdx = 0
-        var prevChar: Character? = nil
+        var prevChar: Character?
 
         for ch in target {
             if ch == queryChars[qIdx] {

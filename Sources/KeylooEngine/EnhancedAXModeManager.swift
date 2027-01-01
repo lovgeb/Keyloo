@@ -18,7 +18,7 @@ public final class EnhancedAXModeManager: @unchecked Sendable {
         "org.chromium",
         "com.brave.browser",
         "com.microsoft.edgemac",
-        "company.thebrowser.browser", // Arc
+        "company.thebrowser.browser",  // Arc
         "com.microsoft.vscode",
         "com.todesktop",
         "com.tinyspeck.slackmacgap",

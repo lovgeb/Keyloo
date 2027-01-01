@@ -106,14 +106,15 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
         var menuBarTargetPID: @Sendable (AppReference?) -> pid_t?
         var frontWindowFrame: @Sendable (pid_t) -> CGRect?
         var resizeFrontWindow: @Sendable (pid_t, CGSize) -> Void
-        var resolveElementClick: @Sendable (
-            AXElementTarget,
-            pid_t,
-            MouseButtonType,
-            Int,
-            ModifierFlags,
-            @escaping @Sendable () -> Bool
-        ) -> ElementClickResolution
+        var resolveElementClick:
+            @Sendable (
+                AXElementTarget,
+                pid_t,
+                MouseButtonType,
+                Int,
+                ModifierFlags,
+                @escaping @Sendable () -> Bool
+            ) -> ElementClickResolution
         var postMouseClick: @Sendable (CGPoint, MouseButtonType, Int, ModifierFlags) -> Void
         var postKeystroke: @Sendable (Keystroke) -> Void
         var clickMenuItem: @Sendable ([String], pid_t) -> Bool
@@ -137,18 +138,21 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
                 },
                 targetPID: { appScope in
                     if let bundleID = appScope?.bundleID,
-                       let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
+                        let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
+                    {
                         return app.processIdentifier
                     }
                     return NSWorkspace.shared.frontmostApplication?.processIdentifier
                 },
                 menuBarTargetPID: { appScope in
                     if let bundleID = appScope?.bundleID,
-                       let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
+                        let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
+                    {
                         return app.processIdentifier
                     }
                     return NSWorkspace.shared.frontmostApplication?.processIdentifier
-                        ?? NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systemuiserver").first?.processIdentifier
+                        ?? NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systemuiserver")
+                        .first?.processIdentifier
                 },
                 frontWindowFrame: { pid in
                     AXElementInspector.frontWindowFrame(pid: pid)
@@ -158,15 +162,19 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
                 },
                 resolveElementClick: { target, pid, button, clickCount, modifiers, shouldAbort in
                     if shouldAbort() { return .aborted }
-                    guard let element = AXElementInspector.findElement(
-                        matching: target,
-                        in: pid,
-                        shouldAbort: shouldAbort
-                    ) else {
+                    guard
+                        let element = AXElementInspector.findElement(
+                            matching: target,
+                            in: pid,
+                            shouldAbort: shouldAbort
+                        )
+                    else {
                         return shouldAbort() ? .aborted : .notFound
                     }
                     if shouldAbort() { return .aborted }
-                    if clickCount == 1 && button == .left && modifiers.isEmpty && AXElementInspector.performPress(on: element) {
+                    if clickCount == 1 && button == .left && modifiers.isEmpty
+                        && AXElementInspector.performPress(on: element)
+                    {
                         return .pressed
                     }
                     if shouldAbort() { return .aborted }
@@ -196,7 +204,8 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
                     AXElementInspector.clickDockItem(named: name)
                 },
                 activateOrLaunchApp: { app in
-                    if let running = NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID).first {
+                    if let running = NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID).first
+                    {
                         running.activate(options: [.activateIgnoringOtherApps])
                         EnhancedAXModeManager().enableIfAppropriate(for: running)
                         return AppActivationHandle(pid: running.processIdentifier, isColdLaunch: false)
@@ -214,10 +223,12 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
                     NSWorkspace.shared.frontmostApplication?.bundleIdentifier == app.bundleID
                 },
                 enableEnhancedAX: { app in
-                    if let running = NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID).first {
+                    if let running = NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID).first
+                    {
                         EnhancedAXModeManager().enableIfAppropriate(for: running)
                     } else if let front = NSWorkspace.shared.frontmostApplication,
-                              front.bundleIdentifier == app.bundleID {
+                        front.bundleIdentifier == app.bundleID
+                    {
                         EnhancedAXModeManager().enableIfAppropriate(for: front)
                     }
                 }
@@ -302,7 +313,8 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
                 button: button,
                 clickCount: clickCount,
                 modifiers: modifiers,
-                strategy: macro.shouldConvertAllClicksToCoordinate ? (windowRelative != nil ? .windowRelative : .screenRelative) : strategy,
+                strategy: macro.shouldConvertAllClicksToCoordinate
+                    ? (windowRelative != nil ? .windowRelative : .screenRelative) : strategy,
                 elementTarget: elementTarget,
                 windowRelative: windowRelative,
                 screenPoint: screenPoint,
@@ -328,7 +340,8 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
         case .dockItemClick(let itemName, let targetBundleID):
             if isAborted() || Task.isCancelled { throw MacroRunnerError.aborted }
             if let bundleID = targetBundleID,
-               let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+                let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+            {
                 try await NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
                 return
             }
@@ -373,15 +386,18 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
                 throw MacroRunnerError.invalidURL(urlString)
             }
             if let browserID = browserBundleID?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !browserID.isEmpty {
+                !browserID.isEmpty
+            {
                 let registeredBrowserURLs = Set(
                     Self.registeredWebBrowserURLs().map(\.standardizedFileURL)
                 )
                 guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: browserID),
-                      registeredBrowserURLs.contains(appURL.standardizedFileURL) else {
+                    registeredBrowserURLs.contains(appURL.standardizedFileURL)
+                else {
                     throw MacroRunnerError.invalidBrowser(browserID)
                 }
-                try await NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
+                try await NSWorkspace.shared.open(
+                    [url], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
             } else {
                 NSWorkspace.shared.open(url)
             }
@@ -468,7 +484,8 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
         }
 
         let handle = try await dependencies.activateOrLaunchApp(app)
-        let timeout = handle.isColdLaunch
+        let timeout =
+            handle.isColdLaunch
             ? readinessConfig.appLaunchTimeout
             : readinessConfig.appActivationTimeout
         var didEnableEnhancedAX = false
@@ -528,21 +545,31 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
         let upType: CGEventType
         switch button {
         case .left:
-            cgButton = .left; downType = .leftMouseDown; upType = .leftMouseUp
+            cgButton = .left
+            downType = .leftMouseDown
+            upType = .leftMouseUp
         case .right:
-            cgButton = .right; downType = .rightMouseDown; upType = .rightMouseUp
+            cgButton = .right
+            downType = .rightMouseDown
+            upType = .rightMouseUp
         case .other:
-            cgButton = .center; downType = .otherMouseDown; upType = .otherMouseUp
+            cgButton = .center
+            downType = .otherMouseDown
+            upType = .otherMouseUp
         }
 
         let count = max(1, min(clickCount, 3))
         for i in 1...count {
-            if let down = CGEvent(mouseEventSource: source, mouseType: downType, mouseCursorPosition: point, mouseButton: cgButton) {
+            if let down = CGEvent(
+                mouseEventSource: source, mouseType: downType, mouseCursorPosition: point, mouseButton: cgButton)
+            {
                 down.flags = modifiers.cgEventFlags
                 down.setIntegerValueField(.mouseEventClickState, value: Int64(i))
                 down.post(tap: .cghidEventTap)
             }
-            if let up = CGEvent(mouseEventSource: source, mouseType: upType, mouseCursorPosition: point, mouseButton: cgButton) {
+            if let up = CGEvent(
+                mouseEventSource: source, mouseType: upType, mouseCursorPosition: point, mouseButton: cgButton)
+            {
                 up.flags = modifiers.cgEventFlags
                 up.setIntegerValueField(.mouseEventClickState, value: Int64(i))
                 up.post(tap: .cghidEventTap)
@@ -606,7 +633,8 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
         let deps = dependencies
         var sawPID = false
 
-        let succeeded = try await pollUntilReady(timeout: readinessConfig.menuTimeout, isAborted: isAborted) { () async throws -> Bool? in
+        let succeeded = try await pollUntilReady(timeout: readinessConfig.menuTimeout, isAborted: isAborted) {
+            () async throws -> Bool? in
             guard let pid = deps.targetPID(appScope) else {
                 return nil
             }
@@ -634,7 +662,8 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
         let deps = dependencies
         var sawPID = false
 
-        let succeeded = try await pollUntilReady(timeout: readinessConfig.menuTimeout, isAborted: isAborted) { () async throws -> Bool? in
+        let succeeded = try await pollUntilReady(timeout: readinessConfig.menuTimeout, isAborted: isAborted) {
+            () async throws -> Bool? in
             guard let pid = deps.menuBarTargetPID(appScope) else {
                 return nil
             }
@@ -664,7 +693,8 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
         isAborted: @Sendable () -> Bool
     ) async throws {
         let deps = dependencies
-        let succeeded = try await pollUntilReady(timeout: readinessConfig.dockTimeout, isAborted: isAborted) { () async throws -> Bool? in
+        let succeeded = try await pollUntilReady(timeout: readinessConfig.dockTimeout, isAborted: isAborted) {
+            () async throws -> Bool? in
             let clicked = try await runOffCooperativePool(isAborted: isAborted) { _ in
                 deps.clickDockItem(itemName)
             }

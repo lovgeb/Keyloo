@@ -236,7 +236,8 @@ private struct MacroSidebarRow: View {
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 5)
-                            .stroke(isSelected ? Color.white.opacity(0.28) : Color(NSColor.separatorColor), lineWidth: 0.6)
+                            .stroke(
+                                isSelected ? Color.white.opacity(0.28) : Color(NSColor.separatorColor), lineWidth: 0.6)
                     )
             }
         }

@@ -1,8 +1,9 @@
 import CoreGraphics
 import Foundation
 import KeylooCore
-@testable import KeylooEngine
 import XCTest
+
+@testable import KeylooEngine
 
 private final class MockEventTapHandle: EventTapHandle {
     let options: CGEventTapOptions
@@ -306,7 +307,8 @@ final class SystemEventMonitorTests: XCTestCase {
         // Signal that the main thread is now blocked and wait for the background run loop to complete.
         mainBlocked.signal()
         let result = callbackFinished.wait(timeout: .now() + 1.0)
-        XCTAssertEqual(result, .success, "Background EventTapRunLoop must execute even while the main thread is blocked")
+        XCTAssertEqual(
+            result, .success, "Background EventTapRunLoop must execute even while the main thread is blocked")
         XCTAssertFalse(executedOnMainThread, "EventTapRunLoop callback must not execute on the main thread")
 
         tapLoop.stop()
@@ -407,7 +409,8 @@ final class SystemEventMonitorTests: XCTestCase {
             XCTAssertFalse(monitor.isTapActive)
         }
 
-        XCTAssertTrue(backend.createdTaps.allSatisfy(\.isInvalidated), "All tap handles must be invalidated after stop()")
+        XCTAssertTrue(
+            backend.createdTaps.allSatisfy(\.isInvalidated), "All tap handles must be invalidated after stop()")
     }
 
     func testMouseWiggleDetectorConcurrentAccess() {

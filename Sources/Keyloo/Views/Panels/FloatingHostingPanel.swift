@@ -17,9 +17,10 @@ public class FloatingHostingPanel: NSPanel {
         makePlaceholderContent: (() -> AnyView)? = nil
     ) {
         self.defaultSize = contentSize
-        let placeholderBuilder = makePlaceholderContent ?? {
-            AnyView(EmptyView().frame(width: contentSize.width, height: contentSize.height))
-        }
+        let placeholderBuilder =
+            makePlaceholderContent ?? {
+                AnyView(EmptyView().frame(width: contentSize.width, height: contentSize.height))
+            }
         self.makePlaceholderContent = placeholderBuilder
         let controller = NSHostingController(rootView: placeholderBuilder())
         if !sizingOptions.isEmpty {

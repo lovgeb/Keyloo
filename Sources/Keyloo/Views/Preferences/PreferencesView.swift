@@ -52,36 +52,52 @@ public struct PreferencesView: View {
     private var generalTab: some View {
         Form {
             Section("General") {
-                Toggle("Launch Keyloo at login", isOn: Binding(
-                    get: { preferencesStore.preferences.launchAtLogin },
-                    set: { appState.setLaunchAtLogin($0) }
-                ))
+                Toggle(
+                    "Launch Keyloo at login",
+                    isOn: Binding(
+                        get: { preferencesStore.preferences.launchAtLogin },
+                        set: { appState.setLaunchAtLogin($0) }
+                    ))
                 loginItemStatusNotice
 
                 Toggle("Show Keyloo icon in the menu bar", isOn: $preferencesStore.preferences.showMenuBarIcon)
-                    .disabled(!BackgroundModePolicy.canDisableMenuBarIcon(
-                        hideMainWindowOnClose: preferencesStore.preferences.hideMainWindowOnClose
-                    ))
-                Toggle("Keep running in menu bar when editor window is closed", isOn: $preferencesStore.preferences.hideMainWindowOnClose)
-                    .disabled(!preferencesStore.preferences.showMenuBarIcon)
+                    .disabled(
+                        !BackgroundModePolicy.canDisableMenuBarIcon(
+                            hideMainWindowOnClose: preferencesStore.preferences.hideMainWindowOnClose
+                        ))
+                Toggle(
+                    "Keep running in menu bar when editor window is closed",
+                    isOn: $preferencesStore.preferences.hideMainWindowOnClose
+                )
+                .disabled(!preferencesStore.preferences.showMenuBarIcon)
 
                 if preferencesStore.preferences.hideMainWindowOnClose {
-                    Text("Turn off \"Keep running in menu bar when editor window is closed\" before hiding the menu bar icon.")
-                        .font(KeylooTypography.caption)
-                        .foregroundColor(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(
+                        "Turn off \"Keep running in menu bar when editor window is closed\" "
+                            + "before hiding the menu bar icon."
+                    )
+                    .font(KeylooTypography.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 } else if !preferencesStore.preferences.showMenuBarIcon {
-                    Text("Closing the editor window will quit Keyloo and stop global hotkeys while the menu bar icon is hidden.")
-                        .font(KeylooTypography.caption)
-                        .foregroundColor(KeylooTheme.warningText)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(
+                        "Closing the editor window will quit Keyloo and stop global hotkeys "
+                            + "while the menu bar icon is hidden."
+                    )
+                    .font(KeylooTypography.caption)
+                    .foregroundColor(KeylooTheme.warningText)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
 
-                Toggle("Abort running macro when wiggling the mouse rapidly", isOn: $preferencesStore.preferences.enableMouseWiggleAbort)
+                Toggle(
+                    "Abort running macro when wiggling the mouse rapidly",
+                    isOn: $preferencesStore.preferences.enableMouseWiggleAbort)
             }
 
             Section("Recording") {
-                Toggle("Insert wait actions for long pauses while recording", isOn: $preferencesStore.preferences.insertWaitThresholdEnabled)
+                Toggle(
+                    "Insert wait actions for long pauses while recording",
+                    isOn: $preferencesStore.preferences.insertWaitThresholdEnabled)
                 if preferencesStore.preferences.insertWaitThresholdEnabled {
                     LabeledContent("Pause threshold") {
                         HStack(spacing: metrics.controlSpacing) {
@@ -105,7 +121,9 @@ public struct PreferencesView: View {
             Section("URL Triggers") {
                 Toggle("Allow external keyloo:// URL triggers", isOn: $preferencesStore.preferences.enableURLTriggers)
                 if preferencesStore.preferences.enableURLTriggers {
-                    Toggle("Ask for confirmation before running URL triggers", isOn: $preferencesStore.preferences.confirmURLTriggers)
+                    Toggle(
+                        "Ask for confirmation before running URL triggers",
+                        isOn: $preferencesStore.preferences.confirmURLTriggers)
                     LabeledContent {
                         Button("Regenerate Token") {
                             appState.regenerateURLTriggerSecret()
@@ -164,26 +182,36 @@ public struct PreferencesView: View {
 
     private var hotkeysTab: some View {
         Form {
-            hotkeyRow("Quick Launcher", keystroke: Binding(
-                get: { preferencesStore.preferences.quickLauncherHotkey },
-                set: { if let k = $0 { preferencesStore.preferences.quickLauncherHotkey = k } }
-            ))
-            hotkeyRow("Quick Record / Stop", keystroke: Binding(
-                get: { preferencesStore.preferences.quickRecordHotkey },
-                set: { if let k = $0 { preferencesStore.preferences.quickRecordHotkey = k } }
-            ))
-            hotkeyRow("Run Last Recorded Macro", keystroke: Binding(
-                get: { preferencesStore.preferences.runLastRecordedHotkey },
-                set: { if let k = $0 { preferencesStore.preferences.runLastRecordedHotkey = k } }
-            ))
-            hotkeyRow("Repeat Last Recorded Macro", keystroke: Binding(
-                get: { preferencesStore.preferences.repeatLastRecordedHotkey },
-                set: { if let k = $0 { preferencesStore.preferences.repeatLastRecordedHotkey = k } }
-            ))
-            hotkeyRow("Continue Cyborg Wait", keystroke: Binding(
-                get: { preferencesStore.preferences.cyborgContinueHotkey },
-                set: { if let k = $0 { preferencesStore.preferences.cyborgContinueHotkey = k } }
-            ))
+            hotkeyRow(
+                "Quick Launcher",
+                keystroke: Binding(
+                    get: { preferencesStore.preferences.quickLauncherHotkey },
+                    set: { if let k = $0 { preferencesStore.preferences.quickLauncherHotkey = k } }
+                ))
+            hotkeyRow(
+                "Quick Record / Stop",
+                keystroke: Binding(
+                    get: { preferencesStore.preferences.quickRecordHotkey },
+                    set: { if let k = $0 { preferencesStore.preferences.quickRecordHotkey = k } }
+                ))
+            hotkeyRow(
+                "Run Last Recorded Macro",
+                keystroke: Binding(
+                    get: { preferencesStore.preferences.runLastRecordedHotkey },
+                    set: { if let k = $0 { preferencesStore.preferences.runLastRecordedHotkey = k } }
+                ))
+            hotkeyRow(
+                "Repeat Last Recorded Macro",
+                keystroke: Binding(
+                    get: { preferencesStore.preferences.repeatLastRecordedHotkey },
+                    set: { if let k = $0 { preferencesStore.preferences.repeatLastRecordedHotkey = k } }
+                ))
+            hotkeyRow(
+                "Continue Cyborg Wait",
+                keystroke: Binding(
+                    get: { preferencesStore.preferences.cyborgContinueHotkey },
+                    set: { if let k = $0 { preferencesStore.preferences.cyborgContinueHotkey = k } }
+                ))
 
             let cyborgConflicts = HotkeyValidator.validate(
                 preferencesStore.preferences.cyborgContinueHotkey,
@@ -229,7 +257,8 @@ private struct PermissionsTabView: View {
             VStack(alignment: .leading, spacing: 16) {
                 permissionCard(
                     title: "Accessibility",
-                    description: "Required to record keystrokes/clicks, detect global hotkeys, and inspect UI elements.",
+                    description:
+                        "Required to record keystrokes/clicks, detect global hotkeys, and inspect UI elements.",
                     granted: permissions.isAccessibilityTrusted,
                     primaryTitle: "Prompt",
                     secondaryTitle: "Open Settings",
@@ -239,7 +268,9 @@ private struct PermissionsTabView: View {
 
                 permissionCard(
                     title: "Automation (AppleEvents)",
-                    description: "Needed when running AppleScript steps or matching website scopes in Safari, Chrome, Arc, Brave, or Edge.",
+                    description:
+                        "Needed when running AppleScript steps or matching website scopes "
+                        + "in Safari, Chrome, Arc, Brave, or Edge.",
                     granted: nil,
                     primaryTitle: "Open Settings",
                     secondaryTitle: nil,
@@ -261,9 +292,15 @@ private struct PermissionsTabView: View {
         onSecondary: (() -> Void)?
     ) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: granted == true ? "checkmark.shield.fill" : (granted == false ? "exclamationmark.shield.fill" : "shield"))
-                .font(KeylooTypography.cardIcon)
-                .foregroundColor(granted == true ? Color.keylooStatusSuccess : (granted == false ? Color.keylooStatusWarning : Color.keylooSelectedAccent))
+            Image(
+                systemName: granted == true
+                    ? "checkmark.shield.fill" : (granted == false ? "exclamationmark.shield.fill" : "shield")
+            )
+            .font(KeylooTypography.cardIcon)
+            .foregroundColor(
+                granted == true
+                    ? Color.keylooStatusSuccess
+                    : (granted == false ? Color.keylooStatusWarning : Color.keylooSelectedAccent))
 
             VStack(alignment: .leading, spacing: 4) {
                 ViewThatFits(in: .horizontal) {

@@ -227,12 +227,16 @@ public struct ActionRowView: View, Equatable {
 
         case .pasteText(let text, let strategy):
             VStack(alignment: .leading, spacing: metrics.compactSpacing) {
-                Picker("Strategy", selection: Binding(
-                    get: { strategy },
-                    set: { newStrategy in
-                        updateKind(.pasteText(text: newStrategy == .currentClipboard ? "" : text, strategy: newStrategy))
-                    }
-                )) {
+                Picker(
+                    "Strategy",
+                    selection: Binding(
+                        get: { strategy },
+                        set: { newStrategy in
+                            updateKind(
+                                .pasteText(text: newStrategy == .currentClipboard ? "" : text, strategy: newStrategy))
+                        }
+                    )
+                ) {
                     ForEach(PasteStrategy.allCases, id: \.self) { s in
                         Text(s.displayName).tag(s)
                     }
@@ -271,23 +275,26 @@ public struct ActionRowView: View, Equatable {
             let screenPoint,
             let originalWindowSize
         ):
-            let strategyPicker = Picker("Strategy", selection: Binding(
-                get: { strategy },
-                set: { newStrategy in
-                    updateKind(
-                        .systemClick(
-                            button: button,
-                            clickCount: clickCount,
-                            modifiers: modifiers,
-                            strategy: newStrategy,
-                            elementTarget: elementTarget,
-                            windowRelative: windowRelative,
-                            screenPoint: screenPoint,
-                            originalWindowSize: originalWindowSize
+            let strategyPicker = Picker(
+                "Strategy",
+                selection: Binding(
+                    get: { strategy },
+                    set: { newStrategy in
+                        updateKind(
+                            .systemClick(
+                                button: button,
+                                clickCount: clickCount,
+                                modifiers: modifiers,
+                                strategy: newStrategy,
+                                elementTarget: elementTarget,
+                                windowRelative: windowRelative,
+                                screenPoint: screenPoint,
+                                originalWindowSize: originalWindowSize
+                            )
                         )
-                    )
-                }
-            )) {
+                    }
+                )
+            ) {
                 ForEach(ClickTargetStrategy.allCases, id: \.self) { st in
                     Text(st.displayName).tag(st)
                 }
@@ -297,23 +304,26 @@ public struct ActionRowView: View, Equatable {
             .font(KeylooTypography.callout)
             .frame(maxWidth: metrics.wideControlMaxWidth)
 
-            let clicksPicker = Picker("Clicks", selection: Binding(
-                get: { clickCount },
-                set: { newCount in
-                    updateKind(
-                        .systemClick(
-                            button: button,
-                            clickCount: newCount,
-                            modifiers: modifiers,
-                            strategy: strategy,
-                            elementTarget: elementTarget,
-                            windowRelative: windowRelative,
-                            screenPoint: screenPoint,
-                            originalWindowSize: originalWindowSize
+            let clicksPicker = Picker(
+                "Clicks",
+                selection: Binding(
+                    get: { clickCount },
+                    set: { newCount in
+                        updateKind(
+                            .systemClick(
+                                button: button,
+                                clickCount: newCount,
+                                modifiers: modifiers,
+                                strategy: strategy,
+                                elementTarget: elementTarget,
+                                windowRelative: windowRelative,
+                                screenPoint: screenPoint,
+                                originalWindowSize: originalWindowSize
+                            )
                         )
-                    )
-                }
-            )) {
+                    }
+                )
+            ) {
                 Text("1×").tag(1)
                 Text("2×").tag(2)
                 Text("3×").tag(3)
@@ -399,7 +409,8 @@ public struct ActionRowView: View, Equatable {
                     text: Binding(
                         get: { path.joined(separator: " > ") },
                         set: { raw in
-                            let parts = raw.components(separatedBy: ">").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                            let parts = raw.components(separatedBy: ">").map { $0.trimmingCharacters(in: .whitespaces) }
+                                .filter { !$0.isEmpty }
                             updateKind(.menuItemClick(menuPath: parts))
                         }
                     )
@@ -619,10 +630,13 @@ public struct ActionRowView: View, Equatable {
                     .textFieldStyle(.roundedBorder)
                     .font(KeylooTypography.callout)
                 } else {
-                    Picker("Shortcut", selection: Binding(
-                        get: { shortcutName },
-                        set: { updateKind(.executeAppleShortcut(shortcutName: $0)) }
-                    )) {
+                    Picker(
+                        "Shortcut",
+                        selection: Binding(
+                            get: { shortcutName },
+                            set: { updateKind(.executeAppleShortcut(shortcutName: $0)) }
+                        )
+                    ) {
                         Text("Select shortcut…").tag("")
                         ForEach(availableShortcuts, id: \.self) { name in
                             Text(name).tag(name)
@@ -645,10 +659,13 @@ public struct ActionRowView: View, Equatable {
             }
 
         case .executeMacro(let targetID):
-            Picker("Macro", selection: Binding(
-                get: { targetID },
-                set: { updateKind(.executeMacro(macroID: $0)) }
-            )) {
+            Picker(
+                "Macro",
+                selection: Binding(
+                    get: { targetID },
+                    set: { updateKind(.executeMacro(macroID: $0)) }
+                )
+            ) {
                 ForEach(otherMacros) { m in
                     Text(m.name).tag(m.id)
                 }
@@ -670,7 +687,8 @@ public struct ActionRowView: View, Equatable {
                 .font(KeylooTypography.callout)
 
                 if !urlString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    && !OpenURLValidator.isValidWebURL(urlString) {
+                    && !OpenURLValidator.isValidWebURL(urlString)
+                {
                     HStack(alignment: .top, spacing: 4) {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(KeylooTypography.smallIcon)
@@ -699,24 +717,27 @@ public struct ActionRowView: View, Equatable {
         screenPoint: CodablePoint?,
         originalWindowSize: CodableSize?
     ) -> some View {
-        Picker("Corner", selection: Binding(
-            get: { wp.baseCorner },
-            set: { newCorner in
-                let updated = RelativePoint(x: wp.x, y: wp.y, baseCorner: newCorner)
-                updateKind(
-                    .systemClick(
-                        button: button,
-                        clickCount: clickCount,
-                        modifiers: modifiers,
-                        strategy: strategy,
-                        elementTarget: elementTarget,
-                        windowRelative: updated,
-                        screenPoint: screenPoint,
-                        originalWindowSize: originalWindowSize
+        Picker(
+            "Corner",
+            selection: Binding(
+                get: { wp.baseCorner },
+                set: { newCorner in
+                    let updated = RelativePoint(x: wp.x, y: wp.y, baseCorner: newCorner)
+                    updateKind(
+                        .systemClick(
+                            button: button,
+                            clickCount: clickCount,
+                            modifiers: modifiers,
+                            strategy: strategy,
+                            elementTarget: elementTarget,
+                            windowRelative: updated,
+                            screenPoint: screenPoint,
+                            originalWindowSize: originalWindowSize
+                        )
                     )
-                )
-            }
-        )) {
+                }
+            )
+        ) {
             ForEach(RelativeCorner.allCases, id: \.self) { c in
                 Text("\(c.shortSymbol) \(c.displayName)").tag(c)
             }
@@ -812,15 +833,20 @@ private struct ActivateAppPickerView: View {
 
     var body: some View {
         HStack(spacing: metrics.controlSpacing) {
-            Picker("App", selection: Binding(
-                get: { app.bundleID },
-                set: { newID in
-                    let name = runningAppsStore.installedApps().first(where: { $0.bundleID == newID })?.name ?? newID
-                    onSelectApp(AppReference(bundleID: newID, name: name))
-                }
-            )) {
+            Picker(
+                "App",
+                selection: Binding(
+                    get: { app.bundleID },
+                    set: { newID in
+                        let name =
+                            runningAppsStore.installedApps().first(where: { $0.bundleID == newID })?.name ?? newID
+                        onSelectApp(AppReference(bundleID: newID, name: name))
+                    }
+                )
+            ) {
                 Text(app.name).tag(app.bundleID)
-                ForEach(runningAppsStore.installedApps().filter { $0.bundleID != app.bundleID }, id: \.bundleID) { item in
+                ForEach(runningAppsStore.installedApps().filter { $0.bundleID != app.bundleID }, id: \.bundleID) {
+                    item in
                     Text(item.name).tag(item.bundleID)
                 }
             }
@@ -851,7 +877,8 @@ private struct OpenURLBrowserPickerView: View {
     var body: some View {
         let browsers = iconCache.installedWebBrowsers()
         let trimmedBrowserID = browserBundleID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let isKnownBrowser = trimmedBrowserID.isEmpty
+        let isKnownBrowser =
+            trimmedBrowserID.isEmpty
             || browsers.contains(where: { $0.bundleID.caseInsensitiveCompare(trimmedBrowserID) == .orderedSame })
 
         VStack(alignment: .leading, spacing: metrics.compactSpacing) {
@@ -861,12 +888,15 @@ private struct OpenURLBrowserPickerView: View {
                 labelColor: .secondary,
                 spacing: metrics.controlSpacing
             ) {
-                Picker("Browser", selection: Binding(
-                    get: { isKnownBrowser ? trimmedBrowserID : "" },
-                    set: { newID in
-                        onSelectBrowser(newID.isEmpty ? nil : newID)
-                    }
-                )) {
+                Picker(
+                    "Browser",
+                    selection: Binding(
+                        get: { isKnownBrowser ? trimmedBrowserID : "" },
+                        set: { newID in
+                            onSelectBrowser(newID.isEmpty ? nil : newID)
+                        }
+                    )
+                ) {
                     Text("Default Browser").tag("")
                     ForEach(browsers, id: \.bundleID) { browser in
                         Text(browser.name).tag(browser.bundleID)

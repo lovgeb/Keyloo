@@ -118,7 +118,9 @@ public enum MacroActionKind: Codable, Hashable, Sendable {
                 let clipped = preview.count > 40 ? "\(preview.prefix(40))…" : preview
                 return "Paste \"\(clipped)\""
             }
-        case .systemClick(let button, let clickCount, let modifiers, let strategy, let elementTarget, let windowRelative, let screenPoint, _):
+        case .systemClick(
+            let button, let clickCount, let modifiers, let strategy, let elementTarget, let windowRelative,
+            let screenPoint, _):
             let prefix: String
             if clickCount == 2 {
                 prefix = "Double-click"
@@ -173,7 +175,8 @@ public enum MacroActionKind: Codable, Hashable, Sendable {
         case .openURL(let urlString, let browserBundleID):
             let base = urlString.isEmpty ? "Open URL" : "Open \(urlString)"
             if let browserID = browserBundleID?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !browserID.isEmpty {
+                !browserID.isEmpty
+            {
                 return "\(base) in \(browserID)"
             }
             return base
@@ -297,16 +300,18 @@ public struct MacroAction: Identifiable, Codable, Hashable, Sendable {
 
     /// Converts an element-based `.systemClick` action to coordinate-based targeting.
     public func convertedClickToCoordinate(strategy: ClickTargetStrategy = .windowRelative) -> MacroAction? {
-        guard case .systemClick(
-            let button,
-            let clickCount,
-            let modifiers,
-            let currentStrategy,
-            let elementTarget,
-            let windowRelative,
-            let screenPoint,
-            let originalWindowSize
-        ) = kind else { return nil }
+        guard
+            case .systemClick(
+                let button,
+                let clickCount,
+                let modifiers,
+                let currentStrategy,
+                let elementTarget,
+                let windowRelative,
+                let screenPoint,
+                let originalWindowSize
+            ) = kind
+        else { return nil }
 
         let targetStrategy: ClickTargetStrategy
         if strategy == .windowRelative && windowRelative != nil {

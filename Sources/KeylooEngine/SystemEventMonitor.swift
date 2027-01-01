@@ -145,20 +145,22 @@ private final class LiveEventTapHandle: EventTapHandle {
     ) {
         self.callback = callback
         let userInfo = Unmanaged.passUnretained(self).toOpaque()
-        guard let createdTap = CGEvent.tapCreate(
-            tap: .cgSessionEventTap,
-            place: .headInsertEventTap,
-            options: options,
-            eventsOfInterest: eventsOfInterest,
-            callback: { _, type, event, refcon -> Unmanaged<CGEvent>? in
-                guard let refcon = refcon else {
-                    return Unmanaged.passUnretained(event)
-                }
-                let handle = Unmanaged<LiveEventTapHandle>.fromOpaque(refcon).takeUnretainedValue()
-                return handle.callback(type, event)
-            },
-            userInfo: userInfo
-        ) else {
+        guard
+            let createdTap = CGEvent.tapCreate(
+                tap: .cgSessionEventTap,
+                place: .headInsertEventTap,
+                options: options,
+                eventsOfInterest: eventsOfInterest,
+                callback: { _, type, event, refcon -> Unmanaged<CGEvent>? in
+                    guard let refcon = refcon else {
+                        return Unmanaged.passUnretained(event)
+                    }
+                    let handle = Unmanaged<LiveEventTapHandle>.fromOpaque(refcon).takeUnretainedValue()
+                    return handle.callback(type, event)
+                },
+                userInfo: userInfo
+            )
+        else {
             return nil
         }
 
@@ -168,7 +170,8 @@ private final class LiveEventTapHandle: EventTapHandle {
             return nil
         }
 
-        let dedicatedLoop = EventTapRunLoop(name: "app.keyloo.event-tap.\(options == .defaultTap ? "primary" : "passive")")
+        let dedicatedLoop = EventTapRunLoop(
+            name: "app.keyloo.event-tap.\(options == .defaultTap ? "primary" : "passive")")
         guard dedicatedLoop.isRunning else {
             CGEvent.tapEnable(tap: createdTap, enable: false)
             CFMachPortInvalidate(createdTap)
@@ -240,25 +243,30 @@ private struct LiveEventTapBackend: EventTapBackend {
 public final class SystemEventMonitor: @unchecked Sendable {
     public typealias KeyConsumer = (_ keystroke: Keystroke, _ event: CGEvent) -> Bool
     public typealias KeyObserver = (_ keystroke: Keystroke, _ characters: String?, _ timestamp: TimeInterval) -> Void
-    public typealias MouseClickObserver = (_ button: MouseButtonType, _ modifiers: ModifierFlags, _ location: CGPoint, _ timestamp: TimeInterval) -> Void
+    public typealias MouseClickObserver = (
+        _ button: MouseButtonType, _ modifiers: ModifierFlags, _ location: CGPoint, _ timestamp: TimeInterval
+    ) -> Void
     public typealias MouseMoveObserver = (_ location: CGPoint, _ timestamp: TimeInterval) -> Void
-    public typealias MouseDragObserver = (_ button: MouseButtonType, _ modifiers: ModifierFlags, _ location: CGPoint, _ timestamp: TimeInterval) -> Void
-    public typealias MouseUpObserver = (_ button: MouseButtonType, _ modifiers: ModifierFlags, _ location: CGPoint, _ timestamp: TimeInterval) -> Void
-    public typealias ScrollWheelObserver = (_ deltaX: Double, _ deltaY: Double, _ location: CGPoint, _ modifiers: ModifierFlags, _ timestamp: TimeInterval) -> Void
+    public typealias MouseDragObserver = (
+        _ button: MouseButtonType, _ modifiers: ModifierFlags, _ location: CGPoint, _ timestamp: TimeInterval
+    ) -> Void
+    public typealias MouseUpObserver = (
+        _ button: MouseButtonType, _ modifiers: ModifierFlags, _ location: CGPoint, _ timestamp: TimeInterval
+    ) -> Void
+    public typealias ScrollWheelObserver = (
+        _ deltaX: Double, _ deltaY: Double, _ location: CGPoint, _ modifiers: ModifierFlags, _ timestamp: TimeInterval
+    ) -> Void
 
     public static let primaryEventMask: CGEventMask =
-        (1 << CGEventType.keyDown.rawValue) |
-        (1 << CGEventType.leftMouseDown.rawValue) |
-        (1 << CGEventType.rightMouseDown.rawValue) |
-        (1 << CGEventType.otherMouseDown.rawValue)
+        (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.leftMouseDown.rawValue)
+        | (1 << CGEventType.rightMouseDown.rawValue) | (1 << CGEventType.otherMouseDown.rawValue)
 
     public static let mouseMoveEventMask: CGEventMask =
         (1 << CGEventType.mouseMoved.rawValue)
 
     public static let pointerGestureEventMask: CGEventMask =
-        (1 << CGEventType.leftMouseDragged.rawValue) |
-        (1 << CGEventType.leftMouseUp.rawValue) |
-        (1 << CGEventType.scrollWheel.rawValue)
+        (1 << CGEventType.leftMouseDragged.rawValue) | (1 << CGEventType.leftMouseUp.rawValue)
+        | (1 << CGEventType.scrollWheel.rawValue)
 
     private struct State {
         var isTapActive: Bool = false
@@ -396,16 +404,18 @@ public final class SystemEventMonitor: @unchecked Sendable {
             return false
         }
 
-        guard let handle = backend.createTap(
-            options: .defaultTap,
-            eventsOfInterest: Self.primaryEventMask,
-            callback: { [weak self] type, event -> Unmanaged<CGEvent>? in
-                guard let self = self else {
-                    return Unmanaged.passUnretained(event)
+        guard
+            let handle = backend.createTap(
+                options: .defaultTap,
+                eventsOfInterest: Self.primaryEventMask,
+                callback: { [weak self] type, event -> Unmanaged<CGEvent>? in
+                    guard let self = self else {
+                        return Unmanaged.passUnretained(event)
+                    }
+                    return self.handlePrimaryEvent(type: type, event: event)
                 }
-                return self.handlePrimaryEvent(type: type, event: event)
-            }
-        ) else {
+            )
+        else {
             lock.withLock { state.isTapActive = false }
             return false
         }
@@ -453,16 +463,18 @@ public final class SystemEventMonitor: @unchecked Sendable {
             return
         }
 
-        guard let handle = backend.createTap(
-            options: .listenOnly,
-            eventsOfInterest: Self.mouseMoveEventMask,
-            callback: { [weak self] type, event -> Unmanaged<CGEvent>? in
-                guard let self = self else {
-                    return Unmanaged.passUnretained(event)
+        guard
+            let handle = backend.createTap(
+                options: .listenOnly,
+                eventsOfInterest: Self.mouseMoveEventMask,
+                callback: { [weak self] type, event -> Unmanaged<CGEvent>? in
+                    guard let self = self else {
+                        return Unmanaged.passUnretained(event)
+                    }
+                    return self.handleMouseMoveEvent(type: type, event: event)
                 }
-                return self.handleMouseMoveEvent(type: type, event: event)
-            }
-        ) else {
+            )
+        else {
             lock.withLock { state.isMouseMoveTapActive = false }
             return
         }
@@ -500,16 +512,18 @@ public final class SystemEventMonitor: @unchecked Sendable {
             return
         }
 
-        guard let handle = backend.createTap(
-            options: .listenOnly,
-            eventsOfInterest: Self.pointerGestureEventMask,
-            callback: { [weak self] type, event -> Unmanaged<CGEvent>? in
-                guard let self = self else {
-                    return Unmanaged.passUnretained(event)
+        guard
+            let handle = backend.createTap(
+                options: .listenOnly,
+                eventsOfInterest: Self.pointerGestureEventMask,
+                callback: { [weak self] type, event -> Unmanaged<CGEvent>? in
+                    guard let self = self else {
+                        return Unmanaged.passUnretained(event)
+                    }
+                    return self.handlePointerGestureEvent(type: type, event: event)
                 }
-                return self.handlePointerGestureEvent(type: type, event: event)
-            }
-        ) else {
+            )
+        else {
             lock.withLock { state.isPointerGestureTapActive = false }
             return
         }
@@ -556,7 +570,7 @@ public final class SystemEventMonitor: @unchecked Sendable {
                 let (consumer, observer) = lock.withLock { (state.keyConsumer, state.keyObserver) }
 
                 if let consumer = consumer, consumer(keystroke, event) {
-                    return nil // Swallow matched hotkey
+                    return nil  // Swallow matched hotkey
                 }
 
                 let isAutorepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
@@ -656,7 +670,8 @@ public final class SystemEventMonitor: @unchecked Sendable {
     private static func extractUnicodeString(from event: CGEvent) -> String? {
         var length: Int = 0
         var buffer = [UniChar](repeating: 0, count: 16)
-        event.keyboardGetUnicodeString(maxStringLength: buffer.count, actualStringLength: &length, unicodeString: &buffer)
+        event.keyboardGetUnicodeString(
+            maxStringLength: buffer.count, actualStringLength: &length, unicodeString: &buffer)
         guard length > 0 else { return nil }
         return String(utf16CodeUnits: buffer, count: length)
     }

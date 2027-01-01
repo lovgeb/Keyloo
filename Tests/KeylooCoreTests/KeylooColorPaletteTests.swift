@@ -94,7 +94,8 @@ final class KeylooColorPaletteTests: XCTestCase {
 
         // Record / destructive text on dark surface and subtle tint
         let recordText = KeylooColorPalette.recordText.resolved(for: .dark)
-        let destructiveTintBg = KeylooColorPalette.destructiveSubtleFill.resolved(for: .dark).composited(over: darkSurface)
+        let destructiveTintBg = KeylooColorPalette.destructiveSubtleFill.resolved(for: .dark).composited(
+            over: darkSurface)
         XCTAssertGreaterThanOrEqual(recordText.contrastRatio(against: darkSurface), wcagAANormalTextMinimum)
         XCTAssertGreaterThanOrEqual(recordText.contrastRatio(against: destructiveTintBg), wcagAANormalTextMinimum)
 
@@ -125,7 +126,8 @@ final class KeylooColorPaletteTests: XCTestCase {
         let selectedSubtitle = KeylooColorPalette.selectedRowSubtitle.resolved(for: .lightHighContrast)
         XCTAssertGreaterThanOrEqual(selectedSubtitle.contrastRatio(against: accentFill), wcagAAANormalTextMinimum)
 
-        let selectedPillBg = KeylooColorPalette.selectedRowPillFill.resolved(for: .lightHighContrast).composited(over: accentFill)
+        let selectedPillBg = KeylooColorPalette.selectedRowPillFill.resolved(for: .lightHighContrast).composited(
+            over: accentFill)
         XCTAssertGreaterThanOrEqual(onAccent.contrastRatio(against: selectedPillBg), wcagAAANormalTextMinimum)
 
         let accentText = KeylooColorPalette.accentText.resolved(for: .lightHighContrast)
@@ -134,17 +136,20 @@ final class KeylooColorPaletteTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(accentText.contrastRatio(against: accentTintBg), wcagAAANormalTextMinimum)
 
         let recordText = KeylooColorPalette.recordText.resolved(for: .lightHighContrast)
-        let destructiveTintBg = KeylooColorPalette.destructiveSubtleFill.resolved(for: .lightHighContrast).composited(over: white)
+        let destructiveTintBg = KeylooColorPalette.destructiveSubtleFill.resolved(for: .lightHighContrast).composited(
+            over: white)
         XCTAssertGreaterThanOrEqual(recordText.contrastRatio(against: lightControl), wcagAAANormalTextMinimum)
         XCTAssertGreaterThanOrEqual(recordText.contrastRatio(against: destructiveTintBg), wcagAAANormalTextMinimum)
 
         let warningText = KeylooColorPalette.warningText.resolved(for: .lightHighContrast)
-        let warningTintBg = KeylooColorPalette.warningSubtleFill.resolved(for: .lightHighContrast).composited(over: white)
+        let warningTintBg = KeylooColorPalette.warningSubtleFill.resolved(for: .lightHighContrast).composited(
+            over: white)
         XCTAssertGreaterThanOrEqual(warningText.contrastRatio(against: white), wcagAAANormalTextMinimum)
         XCTAssertGreaterThanOrEqual(warningText.contrastRatio(against: warningTintBg), wcagAAANormalTextMinimum)
 
         let successText = KeylooColorPalette.successText.resolved(for: .lightHighContrast)
-        let successTintBg = KeylooColorPalette.successSubtleFill.resolved(for: .lightHighContrast).composited(over: white)
+        let successTintBg = KeylooColorPalette.successSubtleFill.resolved(for: .lightHighContrast).composited(
+            over: white)
         XCTAssertGreaterThanOrEqual(successText.contrastRatio(against: white), wcagAAANormalTextMinimum)
         XCTAssertGreaterThanOrEqual(successText.contrastRatio(against: successTintBg), wcagAAANormalTextMinimum)
     }
@@ -156,12 +161,14 @@ final class KeylooColorPaletteTests: XCTestCase {
         // Filled tokens meet AAA in Dark HC
         let accentFillHC = KeylooColorPalette.accentFill.resolved(for: .darkHighContrast)
         let accentFillStd = KeylooColorPalette.accentFill.resolved(for: .dark)
-        XCTAssertGreaterThan(onAccent.contrastRatio(against: accentFillHC), onAccent.contrastRatio(against: accentFillStd))
+        XCTAssertGreaterThan(
+            onAccent.contrastRatio(against: accentFillHC), onAccent.contrastRatio(against: accentFillStd))
         XCTAssertGreaterThanOrEqual(onAccent.contrastRatio(against: accentFillHC), wcagAAANormalTextMinimum)
 
         let recordFillHC = KeylooColorPalette.recordFill.resolved(for: .darkHighContrast)
         let recordFillStd = KeylooColorPalette.recordFill.resolved(for: .dark)
-        XCTAssertGreaterThan(onAccent.contrastRatio(against: recordFillHC), onAccent.contrastRatio(against: recordFillStd))
+        XCTAssertGreaterThan(
+            onAccent.contrastRatio(against: recordFillHC), onAccent.contrastRatio(against: recordFillStd))
         XCTAssertGreaterThanOrEqual(onAccent.contrastRatio(against: recordFillHC), wcagAAANormalTextMinimum)
 
         // Text tokens on dark surface & tinted capsules strictly improve in Dark HC and meet AA
@@ -209,34 +216,45 @@ final class KeylooColorPaletteTests: XCTestCase {
 
         // recordIcon on bordered button fills and neutral surfaces
         let recordLight = KeylooColorPalette.recordIcon.resolved(for: .light)
-        XCTAssertGreaterThanOrEqual(recordLight.contrastRatio(against: KeylooColorPalette.lightButtonSurface), wcagAANonTextMinimum)
-        XCTAssertGreaterThanOrEqual(recordLight.contrastRatio(against: KeylooColorPalette.lightSurface), wcagAANonTextMinimum)
+        XCTAssertGreaterThanOrEqual(
+            recordLight.contrastRatio(against: KeylooColorPalette.lightButtonSurface), wcagAANonTextMinimum)
+        XCTAssertGreaterThanOrEqual(
+            recordLight.contrastRatio(against: KeylooColorPalette.lightSurface), wcagAANonTextMinimum)
 
         let recordDark = KeylooColorPalette.recordIcon.resolved(for: .dark)
-        XCTAssertGreaterThanOrEqual(recordDark.contrastRatio(against: KeylooColorPalette.darkButtonSurface), wcagAANonTextMinimum)
-        XCTAssertGreaterThanOrEqual(recordDark.contrastRatio(against: KeylooColorPalette.darkWindowSurface), wcagAANonTextMinimum)
+        XCTAssertGreaterThanOrEqual(
+            recordDark.contrastRatio(against: KeylooColorPalette.darkButtonSurface), wcagAANonTextMinimum)
+        XCTAssertGreaterThanOrEqual(
+            recordDark.contrastRatio(against: KeylooColorPalette.darkWindowSurface), wcagAANonTextMinimum)
 
         // statusSuccess on neutral Light & Dark surfaces
         let successLight = KeylooColorPalette.statusSuccess.resolved(for: .light)
-        XCTAssertGreaterThanOrEqual(successLight.contrastRatio(against: KeylooColorPalette.lightSurface), wcagAANonTextMinimum)
-        XCTAssertGreaterThanOrEqual(successLight.contrastRatio(against: KeylooColorPalette.lightWindowSurface), wcagAANonTextMinimum)
+        XCTAssertGreaterThanOrEqual(
+            successLight.contrastRatio(against: KeylooColorPalette.lightSurface), wcagAANonTextMinimum)
+        XCTAssertGreaterThanOrEqual(
+            successLight.contrastRatio(against: KeylooColorPalette.lightWindowSurface), wcagAANonTextMinimum)
 
         let successDark = KeylooColorPalette.statusSuccess.resolved(for: .dark)
-        XCTAssertGreaterThanOrEqual(successDark.contrastRatio(against: KeylooColorPalette.darkWindowSurface), wcagAANonTextMinimum)
-        XCTAssertGreaterThanOrEqual(successDark.contrastRatio(against: KeylooColorPalette.darkSidebarSurface), wcagAANonTextMinimum)
+        XCTAssertGreaterThanOrEqual(
+            successDark.contrastRatio(against: KeylooColorPalette.darkWindowSurface), wcagAANonTextMinimum)
+        XCTAssertGreaterThanOrEqual(
+            successDark.contrastRatio(against: KeylooColorPalette.darkSidebarSurface), wcagAANonTextMinimum)
 
         // statusWarning on neutral surfaces and tinted warning banners
         let warningLight = KeylooColorPalette.statusWarning.resolved(for: .light)
         let warningBannerLight = KeylooColorPalette.warningSubtleFill.resolved(for: .light)
             .composited(over: KeylooColorPalette.lightWindowSurface)
-        XCTAssertGreaterThanOrEqual(warningLight.contrastRatio(against: KeylooColorPalette.lightSurface), wcagAANonTextMinimum)
-        XCTAssertGreaterThanOrEqual(warningLight.contrastRatio(against: KeylooColorPalette.lightControlSurface), wcagAANonTextMinimum)
+        XCTAssertGreaterThanOrEqual(
+            warningLight.contrastRatio(against: KeylooColorPalette.lightSurface), wcagAANonTextMinimum)
+        XCTAssertGreaterThanOrEqual(
+            warningLight.contrastRatio(against: KeylooColorPalette.lightControlSurface), wcagAANonTextMinimum)
         XCTAssertGreaterThanOrEqual(warningLight.contrastRatio(against: warningBannerLight), wcagAANonTextMinimum)
 
         let warningDark = KeylooColorPalette.statusWarning.resolved(for: .dark)
         let warningBannerDark = KeylooColorPalette.warningSubtleFill.resolved(for: .dark)
             .composited(over: KeylooColorPalette.darkSidebarSurface)
-        XCTAssertGreaterThanOrEqual(warningDark.contrastRatio(against: KeylooColorPalette.darkWindowSurface), wcagAANonTextMinimum)
+        XCTAssertGreaterThanOrEqual(
+            warningDark.contrastRatio(against: KeylooColorPalette.darkWindowSurface), wcagAANonTextMinimum)
         XCTAssertGreaterThanOrEqual(warningDark.contrastRatio(against: warningBannerDark), wcagAANonTextMinimum)
 
         // selectedAccent on subtle accent-tinted sidebar badges and neutral surfaces

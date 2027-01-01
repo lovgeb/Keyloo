@@ -8,10 +8,10 @@ public struct ModifierFlags: OptionSet, Codable, Hashable, Sendable {
         self.rawValue = rawValue
     }
 
-    public static let control  = ModifierFlags(rawValue: 1 << 0)
-    public static let option   = ModifierFlags(rawValue: 1 << 1)
-    public static let shift    = ModifierFlags(rawValue: 1 << 2)
-    public static let command  = ModifierFlags(rawValue: 1 << 3)
+    public static let control = ModifierFlags(rawValue: 1 << 0)
+    public static let option = ModifierFlags(rawValue: 1 << 1)
+    public static let shift = ModifierFlags(rawValue: 1 << 2)
+    public static let command = ModifierFlags(rawValue: 1 << 3)
     public static let function = ModifierFlags(rawValue: 1 << 4)
 
     public init(cgEventFlags flags: CGEventFlags) {
@@ -265,7 +265,8 @@ public enum HotkeyConflict: Equatable, Sendable {
 public enum HotkeyValidator {
     internal static func missingModifierConflict(for keystroke: Keystroke) -> HotkeyConflict? {
         guard !keystroke.modifiers.hasNonShiftModifier,
-              let char = keystroke.key.character(withShift: keystroke.modifiers.contains(.shift)) else {
+            let char = keystroke.key.character(withShift: keystroke.modifiers.contains(.shift))
+        else {
             return nil
         }
         let trimmed = char == " " ? "Space" : char
@@ -320,7 +321,8 @@ public enum HotkeyValidator {
 
         for macro in macros {
             guard let shortcut = macro.keyboardShortcut,
-                  shortcut.normalized == normalizedKey else {
+                shortcut.normalized == normalizedKey
+            else {
                 continue
             }
 

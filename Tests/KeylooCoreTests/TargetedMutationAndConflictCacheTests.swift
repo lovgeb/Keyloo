@@ -491,7 +491,9 @@ final class TargetedMutationAndConflictCacheTests: XCTestCase {
                 baselineRecognizer.macros = baselineMacros
             }
 
-            let signatureEntries = baselineMacros.map { ($0.id, $0.name, $0.keyboardShortcut, $0.keyboardShortcutScope) }
+            let signatureEntries = baselineMacros.map {
+                ($0.id, $0.name, $0.keyboardShortcut, $0.keyboardShortcutScope)
+            }
             sinkCount += signatureEntries.count
         }
         let baselineElapsed = CFAbsoluteTimeGetCurrent() - baselineStart
@@ -500,7 +502,8 @@ final class TargetedMutationAndConflictCacheTests: XCTestCase {
         XCTAssertLessThan(
             targetedElapsed,
             baselineElapsed,
-            "Targeted O(1) edit + revision-keyed conflict cache path (\(targetedElapsed)s) must outperform legacy O(N) double-diff + reindex + signature-map path (\(baselineElapsed)s)"
+            "Targeted O(1) edit + revision-keyed conflict cache path (\(targetedElapsed)s) must outperform "
+                + "legacy O(N) double-diff + reindex + signature-map path (\(baselineElapsed)s)"
         )
     }
 }

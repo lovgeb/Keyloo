@@ -28,6 +28,8 @@ make install-hooks
 Run all required local checks sequentially with `make check` (or individually):
 
 ```bash
+make lint                                        # runs SwiftLint, strict swift format, shell checks, and plist validation (macOS: `brew install swiftlint`)
+make format                                      # formats Sources, Tests, scripts, and Package.swift in place using .swift-format
 bash -n scripts/*.sh .githooks/*
 shellcheck -S warning scripts/*.sh .githooks/*   # or `make lint-shell` (macOS: `brew install shellcheck`)
 plutil -lint Resources/Info.plist Resources/Keyloo.entitlements
@@ -37,7 +39,9 @@ make bundle
 ```
 
 Shortcut targets:
-- `make lint` — runs shell syntax checks, ShellCheck (when installed), and plist validation (`plutil -lint` on macOS, `python3` `plistlib` on Linux).
+- `make lint` — runs `make lint-swift` (`swiftlint lint --strict`, `swift format lint --strict --recursive Sources Tests scripts Package.swift`, and non-mutating formatting diff verification), shell syntax checks, ShellCheck (when installed), and plist validation (`plutil -lint` on macOS, `python3` `plistlib` on Linux).
+- `make lint-swift` — runs strict SwiftLint and Apple `swift format` lint + formatting diff checks across `Sources`, `Tests`, `scripts`, and `Package.swift`.
+- `make format` — formats `Sources`, `Tests`, `scripts`, and `Package.swift` in place using `.swift-format` (run before committing for local formatting parity with CI).
 - `make lint-shell` — runs `bash -n` and strict `shellcheck -S warning` on `scripts/*.sh` and `.githooks/*`.
 - `make check` — runs `lint`, `build`, `test`, and `bundle` sequentially (invoked by `.githooks/pre-push`).
 

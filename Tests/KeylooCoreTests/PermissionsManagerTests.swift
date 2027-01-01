@@ -1,8 +1,9 @@
 import AppKit
 import Combine
 import Foundation
-@testable import KeylooEngine
 import XCTest
+
+@testable import KeylooEngine
 
 final class PermissionsManagerTests: XCTestCase {
     @MainActor
@@ -224,6 +225,7 @@ final class PermissionsManagerTests: XCTestCase {
 
         notificationCenter.post(name: NSApplication.didBecomeActiveNotification, object: nil)
         try? await Task.sleep(nanoseconds: 80_000_000)
-        XCTAssertEqual(pollCount, countAfterDeinit, "Expected deinit to invalidate timer and remove notification observer")
+        XCTAssertEqual(
+            pollCount, countAfterDeinit, "Expected deinit to invalidate timer and remove notification observer")
     }
 }

@@ -7,8 +7,11 @@ final class HotkeyAndScopeTests: XCTestCase {
     func testScopePrecedenceWebsiteOverAppOverGlobal() {
         let shortcut = Keystroke(key: .j, modifiers: [.control, .option])
         let global = Macro(name: "Global", keyboardShortcut: shortcut, keyboardShortcutScope: .global)
-        let chrome = Macro(name: "Chrome", keyboardShortcut: shortcut, keyboardShortcutScope: .app(bundleID: "com.google.Chrome", appName: "Chrome"))
-        let github = Macro(name: "GitHub", keyboardShortcut: shortcut, keyboardShortcutScope: .website(host: "www.github.com"))
+        let chrome = Macro(
+            name: "Chrome", keyboardShortcut: shortcut,
+            keyboardShortcutScope: .app(bundleID: "com.google.Chrome", appName: "Chrome"))
+        let github = Macro(
+            name: "GitHub", keyboardShortcut: shortcut, keyboardShortcutScope: .website(host: "www.github.com"))
 
         let macros = [global, chrome, github]
 
@@ -287,7 +290,9 @@ final class HotkeyAndScopeTests: XCTestCase {
         )
         recognizer.macros = [
             Macro(name: "Global", keyboardShortcut: globalShortcut, keyboardShortcutScope: .global),
-            Macro(name: "Chrome", keyboardShortcut: appShortcut, keyboardShortcutScope: .app(bundleID: "com.google.Chrome", appName: "Chrome")),
+            Macro(
+                name: "Chrome", keyboardShortcut: appShortcut,
+                keyboardShortcutScope: .app(bundleID: "com.google.Chrome", appName: "Chrome")),
             Macro(name: "GitHub", keyboardShortcut: webShortcut, keyboardShortcutScope: .website(host: "github.com"))
         ]
 
@@ -491,7 +496,8 @@ final class HotkeyAndScopeTests: XCTestCase {
         XCTAssertLessThan(
             avgMicroseconds,
             50.0,
-            "Expected indexed non-matching dispatch under 50 µs/keystroke, got \(avgMicroseconds) µs (linear: \((linearElapsed / Double(iterations)) * 1_000_000) µs)"
+            "Expected indexed non-matching dispatch under 50 µs/keystroke, got \(avgMicroseconds) µs "
+                + "(linear: \((linearElapsed / Double(iterations)) * 1_000_000) µs)"
         )
         XCTAssertLessThan(
             indexedElapsed,

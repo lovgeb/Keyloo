@@ -7,6 +7,7 @@ Usage:
   scripts/validate.sh plist [files...]
   scripts/validate.sh semver <version>
   scripts/validate.sh bundle [app_path]
+  scripts/validate.sh format [paths...]
 EOF
 }
 
@@ -15,7 +16,7 @@ validate_plist() {
     set -- "Resources/Info.plist" "Resources/Keyloo.entitlements"
   fi
 
-  if command -v plutil >/dev/null 2>&1; then
+  if [[ "$(uname -s)" == "Darwin" ]] && command -v plutil >/dev/null 2>&1; then
     local file
     for file in "$@"; do
       plutil -lint "$file"
@@ -73,6 +74,25 @@ validate_bundle() {
   fi
 }
 
+validate_format() {
+  if [[ $# -eq 0 ]]; then
+    set -- "Sources" "Tests" "scripts" "Package.swift"
+  fi
+
+  local failed=0
+  local file
+  while IFS= read -r -d '' file; do
+    if ! swift format format --configuration .swift-format "$file" | diff -u "$file" -; then
+      failed=1
+    fi
+  done < <(find "$@" -name '*.swift' -print0)
+
+  if [[ "$failed" -ne 0 ]]; then
+    echo "Error: Swift formatting differences detected. Run 'make format' to fix." >&2
+    exit 1
+  fi
+}
+
 main() {
   if [[ $# -lt 1 ]]; then
     usage
@@ -91,6 +111,9 @@ main() {
       ;;
     bundle)
       validate_bundle "$@"
+      ;;
+    format)
+      validate_format "$@"
       ;;
     *)
       echo "Error: unknown subcommand: $subcommand" >&2

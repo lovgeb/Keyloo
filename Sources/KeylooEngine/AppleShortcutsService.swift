@@ -13,7 +13,9 @@ public enum AppleShortcutsError: LocalizedError, Equatable, Sendable {
         case .emptyShortcutName:
             return "Please select an Apple Shortcut name."
         case .invalidShortcutName(let name):
-            return "Invalid Apple Shortcut name \"\(name)\". Shortcut names cannot start with '-' or contain control characters."
+            return
+                "Invalid Apple Shortcut name \"\(name)\". "
+                + "Shortcut names cannot start with '-' or contain control characters."
         case .failed(let name, let stderr, let status):
             let detail = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
             if detail.isEmpty {
@@ -385,7 +387,8 @@ public enum AppleShortcutsService {
 
     static func parseShortcutList(from data: Data) -> [String] {
         let text = String(data: data, encoding: .utf8) ?? ""
-        return text
+        return
+            text
             .components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
