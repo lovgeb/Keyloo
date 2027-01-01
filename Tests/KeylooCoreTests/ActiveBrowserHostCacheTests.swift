@@ -594,42 +594,43 @@ final class ActiveBrowserHostCacheTests: XCTestCase {
     func testExtractHostFromAXWindowPrecedenceAndTraversal() {
         // 1. AXDocument on window returns immediately.
         let docVisited = LockedBox<Set<UUID>>([])
-        let docChild = MockAXNode(attributes: [kAXRoleAttribute: "AXGroup" as NSString])
-        let docWindow = MockAXNode(
+        let docChild = BrowserMockAXNode(attributes: [kAXRoleAttribute: "AXGroup" as NSString])
+        let docWindow = BrowserMockAXNode(
             attributes: [kAXDocumentAttribute: "https://www.apple.com/macos/" as NSString],
             children: [docChild]
         )
         XCTAssertEqual(
-            ActiveBrowserHostCache.extractHostFromWindow(docWindow, provider: MockAXProvider(visitedIDs: docVisited)),
+            ActiveBrowserHostCache.extractHostFromWindow(
+                docWindow, provider: BrowserMockAXProvider(visitedIDs: docVisited)),
             "apple.com"
         )
         XCTAssertFalse(docVisited.withLock { $0.contains(docChild.id) })
 
         // 2. AXWebArea AXURL wins over address bar text field and does not descend into web DOM children.
         let webAreaVisited = LockedBox<Set<UUID>>([])
-        let domChild = MockAXNode(attributes: [kAXRoleAttribute: "AXStaticText" as NSString])
-        let webArea = MockAXNode(
+        let domChild = BrowserMockAXNode(attributes: [kAXRoleAttribute: "AXStaticText" as NSString])
+        let webArea = BrowserMockAXNode(
             attributes: [
                 kAXRoleAttribute: "AXWebArea" as NSString,
                 kAXURLAttribute: (URL(string: "https://github.com/lovgeb/Keyloo") as NSURL?) ?? ("" as NSString)
             ],
             children: [domChild]
         )
-        let addressField = MockAXNode(
+        let addressField = BrowserMockAXNode(
             attributes: [
                 kAXRoleAttribute: "AXTextField" as NSString,
                 kAXDescriptionAttribute: "Address and search bar" as NSString,
                 kAXValueAttribute: "old.example.com" as NSString
             ]
         )
-        let webWindow = MockAXNode(children: [
-            MockAXNode(attributes: [kAXRoleAttribute: "AXToolbar" as NSString], children: [addressField]),
-            MockAXNode(attributes: [kAXRoleAttribute: "AXGroup" as NSString], children: [webArea])
+        let webWindow = BrowserMockAXNode(children: [
+            BrowserMockAXNode(attributes: [kAXRoleAttribute: "AXToolbar" as NSString], children: [addressField]),
+            BrowserMockAXNode(attributes: [kAXRoleAttribute: "AXGroup" as NSString], children: [webArea])
         ])
         XCTAssertEqual(
             ActiveBrowserHostCache.extractHostFromWindow(
                 webWindow,
-                provider: MockAXProvider(visitedIDs: webAreaVisited)
+                provider: BrowserMockAXProvider(visitedIDs: webAreaVisited)
             ),
             "github.com"
         )
@@ -637,23 +638,24 @@ final class ActiveBrowserHostCacheTests: XCTestCase {
 
         // 3. Address bar AXTextField is preferred over generic text fields when AXWebArea has no URL.
         let barVisited = LockedBox<Set<UUID>>([])
-        let findField = MockAXNode(
+        let findField = BrowserMockAXNode(
             attributes: [
                 kAXRoleAttribute: "AXTextField" as NSString,
                 kAXDescriptionAttribute: "Find in page" as NSString,
                 kAXValueAttribute: "docs.example.com" as NSString
             ]
         )
-        let zenAddressBar = MockAXNode(
+        let zenAddressBar = BrowserMockAXNode(
             attributes: [
                 kAXRoleAttribute: "AXComboBox" as NSString,
                 kAXIdentifierAttribute: "urlbar-input" as NSString,
                 kAXValueAttribute: "www.zen-browser.app/download" as NSString
             ]
         )
-        let barWindow = MockAXNode(children: [findField, zenAddressBar])
+        let barWindow = BrowserMockAXNode(children: [findField, zenAddressBar])
         XCTAssertEqual(
-            ActiveBrowserHostCache.extractHostFromWindow(barWindow, provider: MockAXProvider(visitedIDs: barVisited)),
+            ActiveBrowserHostCache.extractHostFromWindow(
+                barWindow, provider: BrowserMockAXProvider(visitedIDs: barVisited)),
             "zen-browser.app"
         )
     }
@@ -761,31 +763,31 @@ final class ActiveBrowserHostCacheTests: XCTestCase {
     }
 }
 
-final class MockAXNode {
+final class BrowserMockAXNode {
     let id = UUID()
     var attributes: [String: AnyObject]
-    var children: [MockAXNode]
+    var children: [BrowserMockAXNode]
 
-    init(attributes: [String: AnyObject] = [:], children: [MockAXNode] = []) {
+    init(attributes: [String: AnyObject] = [:], children: [BrowserMockAXNode] = []) {
         self.attributes = attributes
         self.children = children
     }
 }
 
-struct MockAXProvider: AXAttributeProvider {
-    typealias Element = MockAXNode
+struct BrowserMockAXProvider: AXAttributeProvider {
+    typealias Element = BrowserMockAXNode
     let visitedIDs: LockedBox<Set<UUID>>
 
-    func isSameElement(_ lhs: MockAXNode, _ rhs: MockAXNode) -> Bool {
+    func isSameElement(_ lhs: BrowserMockAXNode, _ rhs: BrowserMockAXNode) -> Bool {
         lhs.id == rhs.id
     }
 
-    func copyAttribute(_ element: MockAXNode, _ attribute: String) -> AnyObject? {
+    func copyAttribute(_ element: BrowserMockAXNode, _ attribute: String) -> AnyObject? {
         visitedIDs.withLock { _ = $0.insert(element.id) }
         return element.attributes[attribute]
     }
 
-    func copyMultipleAttributes(_ element: MockAXNode, _ attributes: [String]) -> [String: AnyObject]? {
+    func copyMultipleAttributes(_ element: BrowserMockAXNode, _ attributes: [String]) -> [String: AnyObject]? {
         visitedIDs.withLock { _ = $0.insert(element.id) }
         var result: [String: AnyObject] = [:]
         for attr in attributes {
@@ -796,11 +798,11 @@ struct MockAXProvider: AXAttributeProvider {
         return result
     }
 
-    func copyElement(_ element: MockAXNode, _ attribute: String) -> MockAXNode? {
-        element.attributes[attribute] as? MockAXNode
+    func copyElement(_ element: BrowserMockAXNode, _ attribute: String) -> BrowserMockAXNode? {
+        element.attributes[attribute] as? BrowserMockAXNode
     }
 
-    func copyElementArray(_ element: MockAXNode, _ attribute: String) -> [MockAXNode]? {
+    func copyElementArray(_ element: BrowserMockAXNode, _ attribute: String) -> [BrowserMockAXNode]? {
         attribute == kAXChildrenAttribute ? element.children : nil
     }
 }
