@@ -34,6 +34,7 @@ public struct ActionRowView: View, Equatable {
     public let isHighlighted: Bool
 
     private let onUpdate: @MainActor (MacroAction) -> Void
+    private let onCoalescedUpdate: (@MainActor (MacroAction, String?) -> Void)?
     private let onDelete: @MainActor () -> Void
     private let onMoveUp: @MainActor () -> Void
     private let onMoveDown: @MainActor () -> Void
@@ -63,6 +64,7 @@ public struct ActionRowView: View, Equatable {
         failureInfo: ActionStepFailureInfo? = nil,
         isHighlighted: Bool = false,
         onUpdate: @escaping @MainActor (MacroAction) -> Void,
+        onCoalescedUpdate: (@MainActor (MacroAction, String?) -> Void)? = nil,
         onDelete: @escaping @MainActor () -> Void,
         onMoveUp: @escaping @MainActor () -> Void = {},
         onMoveDown: @escaping @MainActor () -> Void = {},
@@ -83,6 +85,7 @@ public struct ActionRowView: View, Equatable {
         self.failureInfo = failureInfo
         self.isHighlighted = isHighlighted
         self.onUpdate = onUpdate
+        self.onCoalescedUpdate = onCoalescedUpdate
         self.onDelete = onDelete
         self.onMoveUp = onMoveUp
         self.onMoveDown = onMoveDown
@@ -106,14 +109,19 @@ public struct ActionRowView: View, Equatable {
             && lhs.isHighlighted == rhs.isHighlighted
     }
 
-    private func updateAction(_ mutate: (inout MacroAction) -> Void) {
+    private func updateAction(coalescingField: String? = nil, _ mutate: (inout MacroAction) -> Void) {
         var copy = action
         mutate(&copy)
-        onUpdate(copy)
+        let coalescingKey = coalescingField.map { "action:\(action.id.uuidString):\($0)" }
+        if let onCoalescedUpdate {
+            onCoalescedUpdate(copy, coalescingKey)
+        } else {
+            onUpdate(copy)
+        }
     }
 
-    private func updateKind(_ newKind: MacroActionKind) {
-        updateAction { $0.kind = newKind }
+    private func updateKind(_ newKind: MacroActionKind, coalescingField: String? = nil) {
+        updateAction(coalescingField: coalescingField) { $0.kind = newKind }
     }
 
     public var body: some View {
@@ -396,7 +404,7 @@ public struct ActionRowView: View, Equatable {
                 "Text to type…",
                 text: Binding(
                     get: { text },
-                    set: { updateKind(.typedText(text: $0)) }
+                    set: { updateKind(.typedText(text: $0), coalescingField: "typedText") }
                 ),
                 axis: .vertical
             )
@@ -430,7 +438,7 @@ public struct ActionRowView: View, Equatable {
                         label: "Text to paste",
                         text: Binding(
                             get: { text },
-                            set: { updateKind(.pasteText(text: $0, strategy: strategy)) }
+                            set: { updateKind(.pasteText(text: $0, strategy: strategy), coalescingField: "pasteText") }
                         ),
                         font: KeylooTypography.callout,
                         minHeight: metrics.textEditorMinHeight,
@@ -477,7 +485,10 @@ public struct ActionRowView: View, Equatable {
                     text: Binding(
                         get: { MacroActionKind.formatMenuPath(path) },
                         set: { raw in
-                            updateKind(.menuItemClick(menuPath: MacroActionKind.parseMenuPath(raw)))
+                            updateKind(
+                                .menuItemClick(menuPath: MacroActionKind.parseMenuPath(raw)),
+                                coalescingField: "menuItemPath"
+                            )
                         }
                     )
                 )
@@ -497,7 +508,12 @@ public struct ActionRowView: View, Equatable {
                         "Menu bar title",
                         text: Binding(
                             get: { itemTitle },
-                            set: { updateKind(.menuBarItemSelect(itemTitle: $0, menuPath: path)) }
+                            set: {
+                                updateKind(
+                                    .menuBarItemSelect(itemTitle: $0, menuPath: path),
+                                    coalescingField: "menuBarItemTitle"
+                                )
+                            }
                         )
                     )
                     .textFieldStyle(.roundedBorder)
@@ -519,7 +535,8 @@ public struct ActionRowView: View, Equatable {
                                     .menuBarItemSelect(
                                         itemTitle: itemTitle,
                                         menuPath: MacroActionKind.parseMenuPath(raw)
-                                    )
+                                    ),
+                                    coalescingField: "menuBarMenuPath"
                                 )
                             }
                         )
@@ -533,11 +550,14 @@ public struct ActionRowView: View, Equatable {
             DockItemPickerView(
                 itemName: itemName,
                 targetBundleID: targetBundleID
-            ) { newName, newBundleID in
+            ) { newName, newBundleID, isTextEdit in
                 if let bundleID = newBundleID {
                     updateKind(.dockItemSelectingApp(name: newName, bundleID: bundleID))
                 } else {
-                    updateKind(.dockItemCustom(name: newName))
+                    updateKind(
+                        .dockItemCustom(name: newName),
+                        coalescingField: isTextEdit ? "dockItemName" : nil
+                    )
                 }
             }
 
@@ -572,7 +592,7 @@ public struct ActionRowView: View, Equatable {
                 "1.0",
                 value: Binding(
                     get: { seconds },
-                    set: { updateKind(.manualWait(seconds: max(0.05, $0))) }
+                    set: { updateKind(.manualWait(seconds: max(0.05, $0)), coalescingField: "manualWaitSeconds") }
                 ),
                 format: .number.precision(.fractionLength(0...2))
             )
@@ -634,7 +654,12 @@ public struct ActionRowView: View, Equatable {
                     "Prompt shown in floating HUD…",
                     text: Binding(
                         get: { prompt },
-                        set: { updateKind(.cyborgWait(prompt: $0, continueOnEnter: continueOnEnter)) }
+                        set: {
+                            updateKind(
+                                .cyborgWait(prompt: $0, continueOnEnter: continueOnEnter),
+                                coalescingField: "cyborgWaitPrompt"
+                            )
+                        }
                     )
                 )
                 .textFieldStyle(.roundedBorder)
@@ -658,7 +683,7 @@ public struct ActionRowView: View, Equatable {
                         set: {
                             cancelCompile()
                             compileResult = nil
-                            updateKind(.executeAppleScript(script: $0))
+                            updateKind(.executeAppleScript(script: $0), coalescingField: "appleScript")
                         }
                     ),
                     font: KeylooTypography.calloutMonospaced,
@@ -710,7 +735,12 @@ public struct ActionRowView: View, Equatable {
                         "Shortcut name",
                         text: Binding(
                             get: { shortcutName },
-                            set: { updateKind(.executeAppleShortcut(shortcutName: $0)) }
+                            set: {
+                                updateKind(
+                                    .executeAppleShortcut(shortcutName: $0),
+                                    coalescingField: "appleShortcutName"
+                                )
+                            }
                         )
                     )
                     .textFieldStyle(.roundedBorder)
@@ -766,7 +796,12 @@ public struct ActionRowView: View, Equatable {
                     "https://example.com",
                     text: Binding(
                         get: { urlString },
-                        set: { updateKind(.openURL(urlString: $0, browserBundleID: browserBundleID)) }
+                        set: {
+                            updateKind(
+                                .openURL(urlString: $0, browserBundleID: browserBundleID),
+                                coalescingField: "openURL"
+                            )
+                        }
                     )
                 )
                 .textFieldStyle(.roundedBorder)
@@ -814,7 +849,9 @@ public struct ActionRowView: View, Equatable {
             value: Binding(
                 get: { action.waitBeforeSeconds },
                 set: { newSeconds in
-                    updateAction { $0 = $0.updatingWaitBeforeSeconds(newSeconds) }
+                    updateAction(coalescingField: "waitBeforeSeconds") {
+                        $0 = $0.updatingWaitBeforeSeconds(newSeconds)
+                    }
                 }
             ),
             format: .number.precision(.fractionLength(0...2))
@@ -1049,7 +1086,8 @@ public struct ActionRowView: View, Equatable {
                                     windowRelative: updated,
                                     screenPoint: screenPoint,
                                     originalWindowSize: originalWindowSize
-                                )
+                                ),
+                                coalescingField: "windowX"
                             )
                         }
                     )
@@ -1072,7 +1110,8 @@ public struct ActionRowView: View, Equatable {
                                     windowRelative: updated,
                                     screenPoint: screenPoint,
                                     originalWindowSize: originalWindowSize
-                                )
+                                ),
+                                coalescingField: "windowY"
                             )
                         }
                     )
@@ -1123,7 +1162,8 @@ public struct ActionRowView: View, Equatable {
                                         windowRelative: windowRelative,
                                         screenPoint: updated,
                                         originalWindowSize: originalWindowSize
-                                    )
+                                    ),
+                                    coalescingField: "screenX"
                                 )
                             }
                         )
@@ -1146,7 +1186,8 @@ public struct ActionRowView: View, Equatable {
                                         windowRelative: windowRelative,
                                         screenPoint: updated,
                                         originalWindowSize: originalWindowSize
-                                    )
+                                    ),
+                                    coalescingField: "screenY"
                                 )
                             }
                         )
@@ -1386,14 +1427,14 @@ private struct DockItemPickerView: View {
     @ObservedObject private var runningAppsStore: RunningAppsStore
     let itemName: String
     let targetBundleID: String?
-    let onChange: @MainActor (String, String?) -> Void
+    let onChange: @MainActor (String, String?, Bool) -> Void
     private var metrics = KeylooScaledMetrics()
 
     init(
         itemName: String,
         targetBundleID: String?,
         runningAppsStore: RunningAppsStore? = nil,
-        onChange: @escaping @MainActor (String, String?) -> Void
+        onChange: @escaping @MainActor (String, String?, Bool) -> Void
     ) {
         self.itemName = itemName
         self.targetBundleID = targetBundleID
@@ -1427,12 +1468,12 @@ private struct DockItemPickerView: View {
                         get: { selectionTag },
                         set: { newTag in
                             if newTag == Self.customModeTag {
-                                onChange(itemName, nil)
+                                onChange(itemName, nil, false)
                             } else if let selectedApp = apps.first(where: { $0.bundleID == newTag }) {
-                                onChange(selectedApp.name, selectedApp.bundleID)
+                                onChange(selectedApp.name, selectedApp.bundleID, false)
                             } else {
                                 let fallbackName = itemName.isEmpty ? newTag : itemName
-                                onChange(fallbackName, newTag)
+                                onChange(fallbackName, newTag, false)
                             }
                         }
                     )
@@ -1463,7 +1504,7 @@ private struct DockItemPickerView: View {
                         "Dock item name (e.g. Downloads)",
                         text: Binding(
                             get: { itemName },
-                            set: { onChange($0, nil) }
+                            set: { onChange($0, nil, true) }
                         )
                     )
                     .textFieldStyle(.roundedBorder)

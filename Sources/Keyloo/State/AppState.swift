@@ -101,6 +101,7 @@ public final class AppState {
             if selectionStore.selectedMacroID != newValue {
                 selectionStore.focusedActionID = nil
                 selectionStore.clearHighlightedAction()
+                undoRedo.breakCoalescing()
             }
             selectionStore.selectedMacroID = newValue
         }
@@ -259,7 +260,6 @@ public final class AppState {
     private var recordingTargetMacroID: UUID?
     private var pendingImportContext: PendingImportContext?
     private var cancellables = Set<AnyCancellable>()
-    private var toastTask: Task<Void, Never>?
     private var errorHUDDismissTask: Task<Void, Never>?
     private var isHoveringErrorHUD: Bool = false
     private var importTask: Task<Void, Never>?
@@ -680,7 +680,7 @@ public final class AppState {
         showToast("Reset macro library to starter defaults")
     }
 
-    private func mutateMacro(id macroID: UUID, _ block: (inout Macro) -> Void) {
+    private func mutateMacro(id macroID: UUID, coalescingKey: String? = nil, _ block: (inout Macro) -> Void) {
         guard let idx = macros.firstIndex(where: { $0.id == macroID }) else { return }
         let previousMacro = macros[idx]
         var updatedMacro = previousMacro
@@ -697,7 +697,7 @@ public final class AppState {
         let previousList = macros
         var nextList = previousList
         nextList[idx] = updatedMacro
-        undoRedo.recordUnchecked(previousState: previousList)
+        undoRedo.recordUnchecked(previousState: previousList, coalescingKey: coalescingKey)
         macros = nextList
         if needsConflictRevisionBump {
             libraryStore.incrementShortcutRevision()
@@ -708,6 +708,7 @@ public final class AppState {
     private func mutateSingleAction(
         id actionID: UUID,
         in macroID: UUID,
+        coalescingKey: String? = nil,
         _ block: (inout MacroAction) -> Void
     ) {
         guard let macroIndex = macros.firstIndex(where: { $0.id == macroID }),
@@ -723,7 +724,7 @@ public final class AppState {
         let previousList = macros
         var nextList = previousList
         nextList[macroIndex].actions[actionIndex] = updatedAction
-        undoRedo.recordUnchecked(previousState: previousList)
+        undoRedo.recordUnchecked(previousState: previousList, coalescingKey: coalescingKey)
         macros = nextList
         persistMacros(syncMacroHotkeys: false)
     }
@@ -744,26 +745,6 @@ public final class AppState {
         undoRedo.recordUnchecked(previousState: previousList)
         macros = nextList
         persistMacros(syncMacroHotkeys: false)
-    }
-
-    public func undo() {
-        guard let restored = undoRedo.undo(currentState: macros) else { return }
-        macros = restored
-        libraryStore.incrementShortcutRevision()
-        if selectedMacroID != nil && !macros.contains(where: { $0.id == selectedMacroID }) {
-            selectedMacroID = macros.first?.id
-        }
-        persistMacros(syncMacroHotkeys: true)
-        showToast("Undid last change")
-    }
-
-    public func redo() {
-        guard let restored = undoRedo.redo(currentState: macros) else { return }
-        macros = restored
-        libraryStore.incrementShortcutRevision()
-        if selectedMacroID == nil { selectedMacroID = macros.first?.id }
-        persistMacros(syncMacroHotkeys: true)
-        showToast("Redid change")
     }
 
     private func loadPreferences() {
@@ -915,19 +896,21 @@ public final class AppState {
         let previous = macros
         var next = previous
         next.removeAll { $0.id == macro.id }
-        if next.count != previous.count {
+        let didRemove = next.count != previous.count
+        if didRemove {
             undoRedo.recordUnchecked(previousState: previous)
             macros = next
-            if removedHadShortcut {
-                libraryStore.incrementShortcutRevision()
-            }
+            if removedHadShortcut { libraryStore.incrementShortcutRevision() }
             persistMacros(syncMacroHotkeys: removedHadShortcut)
         }
-        if selectedMacroID == macro.id {
-            selectedMacroID = macros.first?.id
-        }
-        if runner.lastFailure?.macroID == macro.id {
-            dismissRunFailure()
+        if selectedMacroID == macro.id { selectedMacroID = macros.first?.id }
+        if runner.lastFailure?.macroID == macro.id { dismissRunFailure() }
+        if didRemove {
+            let trimmed = macro.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let label = trimmed.isEmpty ? "Untitled Macro" : trimmed
+            showToast("Deleted macro \"\(label)\"", actionTitle: "Undo") { [weak self] in
+                self?.performUndo(showConfirmationToast: false, preferredSelectionID: macro.id)
+            }
         }
     }
 
@@ -976,8 +959,8 @@ public final class AppState {
         return true
     }
 
-    public func updateMacro(_ macro: Macro) {
-        mutateMacro(id: macro.id) { current in
+    public func updateMacro(_ macro: Macro, coalescingKey: String? = nil) {
+        mutateMacro(id: macro.id, coalescingKey: coalescingKey) { current in
             current = macro
         }
     }
@@ -990,18 +973,21 @@ public final class AppState {
         }
     }
 
-    public func updateAction(_ action: MacroAction, in macroID: UUID) {
-        mutateSingleAction(id: action.id, in: macroID) { current in
+    public func updateAction(_ action: MacroAction, in macroID: UUID, coalescingKey: String? = nil) {
+        mutateSingleAction(id: action.id, in: macroID, coalescingKey: coalescingKey) { current in
             current = action
         }
     }
 
     public func deleteAction(id actionID: UUID, from macroID: UUID) {
+        let deletedAction = macros.first(where: { $0.id == macroID })?.actions.first(where: { $0.id == actionID })
+        guard let deletedAction else { return }
         mutateActions(in: macroID) { actions in
             actions.removeAll { $0.id == actionID }
         }
-        if focusedActionID == actionID {
-            focusedActionID = nil
+        if focusedActionID == actionID { focusedActionID = nil }
+        showToast("Deleted step \"\(deletedAction.summary)\"", actionTitle: "Undo") { [weak self] in
+            self?.performUndo(showConfirmationToast: false, preferredSelectionID: macroID)
         }
     }
 
@@ -1693,20 +1679,6 @@ public final class AppState {
             onShowHUD?()
         } else {
             onHideHUD?()
-        }
-    }
-
-    public func showToast(_ message: String, priority: NSAccessibilityPriorityLevel = .medium) {
-        toastTask?.cancel()
-        statusMessage = message
-        updateHUDVisibility()
-        AccessibilityAnnouncer.shared.announce(message, priority: priority)
-        toastTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 2_600_000_000)
-            if !Task.isCancelled {
-                self.statusMessage = nil
-                self.updateHUDVisibility()
-            }
         }
     }
 

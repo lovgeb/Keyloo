@@ -99,11 +99,49 @@ public final class PreferencesStore: ObservableObject {
 /// Domain store for transient status toasts and modal alerts.
 @MainActor
 public final class FeedbackStore: ObservableObject {
+    public static let defaultToastDurationSeconds: TimeInterval = 2.6
+    public static let actionToastDurationSeconds: TimeInterval = 6.0
+
     @Published public var statusMessage: String?
+    @Published public var statusActionTitle: String?
+    public var statusAction: (@MainActor () -> Void)?
     @Published public var alertTitle: String?
     @Published public var alertMessage: String?
 
+    private var toastTask: Task<Void, Never>?
+
     public init() {}
+
+    public func presentToast(
+        _ message: String,
+        duration: TimeInterval? = nil,
+        actionTitle: String? = nil,
+        action: (@MainActor () -> Void)? = nil,
+        onVisibilityChanged: (@MainActor () -> Void)? = nil
+    ) {
+        toastTask?.cancel()
+        statusMessage = message
+        statusActionTitle = action != nil ? actionTitle : nil
+        statusAction = action
+        onVisibilityChanged?()
+        let effectiveDuration =
+            duration ?? (action != nil ? Self.actionToastDurationSeconds : Self.defaultToastDurationSeconds)
+        let delayNanoseconds = UInt64(max(0.1, effectiveDuration) * 1_000_000_000)
+        toastTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: delayNanoseconds)
+            guard let self, !Task.isCancelled else { return }
+            self.dismissToast(onVisibilityChanged: onVisibilityChanged)
+        }
+    }
+
+    public func dismissToast(onVisibilityChanged: (@MainActor () -> Void)? = nil) {
+        toastTask?.cancel()
+        toastTask = nil
+        statusMessage = nil
+        statusActionTitle = nil
+        statusAction = nil
+        onVisibilityChanged?()
+    }
 }
 
 /// Domain store for Quick Launcher visibility and active app/website context.

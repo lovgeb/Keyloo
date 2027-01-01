@@ -274,15 +274,31 @@ private struct ToastOverlayView: View {
     var body: some View {
         Group {
             if let toast = feedbackStore.statusMessage {
-                Text(toast)
-                    .font(KeylooTypography.calloutMedium)
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(Capsule().fill(Color.black.opacity(0.78)))
-                    .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
-                    .padding(.bottom, 16)
-                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                HStack(spacing: 14) {
+                    Text(toast)
+                        .font(KeylooTypography.calloutMedium)
+                        .foregroundColor(.white)
+                        .lineLimit(2)
+
+                    if let actionTitle = feedbackStore.statusActionTitle,
+                        let action = feedbackStore.statusAction
+                    {
+                        Button(actionTitle) {
+                            action()
+                        }
+                        .buttonStyle(.plain)
+                        .font(KeylooTypography.calloutSemibold)
+                        .foregroundColor(Color(red: 0.678, green: 0.776, blue: 1.0))
+                        .contentShape(Rectangle())
+                        .accessibilityLabel(actionTitle)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 9)
+                .background(Capsule().fill(Color.black.opacity(0.84)))
+                .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
+                .padding(.bottom, 56)
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: feedbackStore.statusMessage)
