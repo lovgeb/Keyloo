@@ -2,9 +2,25 @@ import AppKit
 import KeylooCore
 import SwiftUI
 
-/// Dynamic color palette for Keyloo views, automatically adapting to Light, Dark,
-/// and macOS Increased Contrast appearances via `NSColor(name:dynamicProvider:)`.
+/// Dynamic color palette and semantic typography tokens for Keyloo views,
+/// automatically adapting to Light, Dark, macOS Increased Contrast appearances,
+/// and system Dynamic Type settings.
 public enum KeylooTheme {
+    // MARK: - Typography
+
+    /// Semantic SwiftUI typography tokens backed by native macOS text styles.
+    public typealias Typography = KeylooTypography
+
+    /// Semantic typography role descriptors.
+    public typealias TypographyRole = KeylooTypographyRole
+
+    /// Resolves the dynamic SwiftUI `Font` for a semantic typography role.
+    public static func font(for role: TypographyRole) -> Font {
+        role.font
+    }
+
+    // MARK: - Colors
+
     public static let accentFill = dynamicColor(for: KeylooColorPalette.accentFill)
     public static let accentText = dynamicColor(for: KeylooColorPalette.accentText)
     public static let accentSubtleFill = dynamicColor(for: KeylooColorPalette.accentSubtleFill)
