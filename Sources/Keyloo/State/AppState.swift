@@ -420,53 +420,58 @@ public final class AppState {
             .store(in: &cancellables)
 
         // React to recording/running state for HUD, menu bar icon, and VoiceOver announcements
-        Publishers.CombineLatest3(recorder.$isRecording, runner.$isRunning, runner.$isWaitingForCyborg)
-            .receive(on: RunLoop.main)
-            .sink { [weak self] isRec, isRun, isWait in
-                guard let self = self else { return }
-                let prevRec = self.wasRecording
-                let prevRun = self.wasRunning
-                let prevWait = self.wasWaitingForCyborg
-                self.wasRecording = isRec
-                self.wasRunning = isRun
-                self.wasWaitingForCyborg = isWait
+        Publishers.CombineLatest4(
+            recorder.$isRecording,
+            runner.$isRunning,
+            runner.$isWaitingForCyborg,
+            runner.$cyborgContinueOnEnter
+        )
+        .receive(on: RunLoop.main)
+        .sink { [weak self] isRec, isRun, isWait, continueOnEnter in
+            guard let self = self else { return }
+            let prevRec = self.wasRecording
+            let prevRun = self.wasRunning
+            let prevWait = self.wasWaitingForCyborg
+            self.wasRecording = isRec
+            self.wasRunning = isRun
+            self.wasWaitingForCyborg = isWait
 
-                self.eventMonitor.trackMouseMoves = isRun && self.preferences.enableMouseWiggleAbort
-                self.shortcutRecognizer.isWaitingForCyborg = isWait
-                self.shortcutRecognizer.isWaitingForCyborgEnter = isWait && self.runner.cyborgContinueOnEnter
-                self.updateHUDVisibility()
-                self.onStatusIconStateChanged?()
+            self.eventMonitor.trackMouseMoves = isRun && self.preferences.enableMouseWiggleAbort
+            self.shortcutRecognizer.isWaitingForCyborg = isWait
+            self.shortcutRecognizer.isWaitingForCyborgEnter = isWait && continueOnEnter
+            self.updateHUDVisibility()
+            self.onStatusIconStateChanged?()
 
-                if !prevRec && isRec {
-                    AccessibilityAnnouncer.shared.announce("Recording started", priority: .medium)
-                } else if prevRec && !isRec {
-                    AccessibilityAnnouncer.shared.announce("Recording stopped", priority: .medium)
-                }
-
-                if !prevRun && isRun {
-                    let name = self.runner.runningMacroName.isEmpty ? "Macro" : self.runner.runningMacroName
-                    AccessibilityAnnouncer.shared.announce("Running \(name)", priority: .medium)
-                } else if prevRun && !isRun && self.runner.lastRunWasAborted {
-                    AccessibilityAnnouncer.shared.announce("Macro aborted", priority: .high)
-                }
-
-                if !prevWait && isWait {
-                    let prompt =
-                        self.runner.cyborgPrompt.isEmpty
-                        ? "Paused for your input"
-                        : self.runner.cyborgPrompt
-                    let continueShortcut = self.preferences.cyborgContinueHotkey.displayString
-                    let resumeInstruction =
-                        self.runner.cyborgContinueOnEnter
-                        ? "Press Return or \(continueShortcut) to continue"
-                        : "Press \(continueShortcut) to continue"
-                    AccessibilityAnnouncer.shared.announce(
-                        "\(prompt). \(resumeInstruction).",
-                        priority: .high
-                    )
-                }
+            if !prevRec && isRec {
+                AccessibilityAnnouncer.shared.announce("Recording started", priority: .medium)
+            } else if prevRec && !isRec {
+                AccessibilityAnnouncer.shared.announce("Recording stopped", priority: .medium)
             }
-            .store(in: &cancellables)
+
+            if !prevRun && isRun {
+                let name = self.runner.runningMacroName.isEmpty ? "Macro" : self.runner.runningMacroName
+                AccessibilityAnnouncer.shared.announce("Running \(name)", priority: .medium)
+            } else if prevRun && !isRun && self.runner.lastRunWasAborted {
+                AccessibilityAnnouncer.shared.announce("Macro aborted", priority: .high)
+            }
+
+            if !prevWait && isWait {
+                let prompt =
+                    self.runner.cyborgPrompt.isEmpty
+                    ? "Paused for your input"
+                    : self.runner.cyborgPrompt
+                let continueShortcut = self.preferences.cyborgContinueHotkey.displayString
+                let resumeInstruction =
+                    continueOnEnter
+                    ? "Press Return or \(continueShortcut) to continue"
+                    : "Press \(continueShortcut) to continue"
+                AccessibilityAnnouncer.shared.announce(
+                    "\(prompt). \(resumeInstruction).",
+                    priority: .high
+                )
+            }
+        }
+        .store(in: &cancellables)
 
         // React to execution failures for persistent error HUD, VoiceOver announcements, and auto-dismiss
         runner.$lastFailure
