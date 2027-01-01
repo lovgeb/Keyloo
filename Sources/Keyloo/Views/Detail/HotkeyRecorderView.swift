@@ -87,13 +87,15 @@ public struct HotkeyRecorderView: View {
             .accessibilityHint(accessibilityHintText)
 
             if keystroke != nil && !isCapturing {
-                Button {
+                AccessibleIconButton(
+                    systemImage: "xmark.circle.fill",
+                    label: "Clear hotkey",
+                    help: "Clear hotkey",
+                    iconFont: .system(size: 12),
+                    iconColor: .secondary,
+                    iconPadding: 2
+                ) {
                     clearHotkey()
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundColor(.secondary)
-                        .padding(2)
                 }
                 .buttonStyle(.plain)
                 .focused($focusedControl, equals: .clear)
@@ -104,8 +106,6 @@ public struct HotkeyRecorderView: View {
                         .opacity(focusedControl == .clear ? 1 : 0)
                         .allowsHitTesting(false)
                 )
-                .help("Clear hotkey")
-                .accessibilityLabel("Clear hotkey")
             }
         }
         .onChange(of: focusedControl) { newFocus in

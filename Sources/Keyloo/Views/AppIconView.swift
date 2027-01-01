@@ -19,5 +19,6 @@ struct AppIconView: View {
         Image(nsImage: iconCache.icon(forBundleID: bundleID))
             .resizable()
             .frame(width: size, height: size)
+            .accessibilityHidden(true)
     }
 }

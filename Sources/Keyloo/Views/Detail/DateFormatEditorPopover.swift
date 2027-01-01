@@ -83,23 +83,12 @@ public struct DateFormatEditorPopover: View {
                                 .foregroundColor(.secondary)
                         } else {
                             ForEach(Array(spec.parts.enumerated()), id: \.offset) { idx, part in
-                                Button {
+                                AccessibleTokenChipButton(
+                                    displayText: part.displayLabel.isEmpty ? "␣" : part.displayLabel,
+                                    accessibilityLabel: "Remove \(part.accessibleTokenName) token"
+                                ) {
                                     spec.parts.remove(at: idx)
-                                } label: {
-                                    HStack(spacing: 3) {
-                                        Text(part.displayLabel.isEmpty ? "␣" : part.displayLabel)
-                                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                                        Image(systemName: "xmark")
-                                            .font(.system(size: 8))
-                                            .foregroundColor(.secondary)
-                                    }
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 3)
-                                    .background(RoundedRectangle(cornerRadius: 5).fill(Color(NSColor.controlBackgroundColor)))
-                                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color(NSColor.separatorColor), lineWidth: 0.6))
                                 }
-                                .buttonStyle(.plain)
-                                .help("Remove token")
                             }
                         }
                     }

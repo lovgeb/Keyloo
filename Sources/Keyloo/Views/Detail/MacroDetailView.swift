@@ -91,7 +91,11 @@ public struct MacroDetailView: View {
                     }
                 }
 
-                Menu {
+                AccessibleIconMenu(
+                    systemImage: "ellipsis.circle",
+                    label: "Macro actions",
+                    iconFont: .system(size: 16)
+                ) {
                     Button("Repeat Macro…") {
                         appState.promptRepeatMacro(macro)
                     }
@@ -121,11 +125,7 @@ public struct MacroDetailView: View {
                     Button("Delete Macro", role: .destructive) {
                         appState.deleteMacro(macro)
                     }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .font(.system(size: 16))
                 }
-                .menuStyle(.borderlessButton)
                 .frame(width: 28)
             }
 
@@ -303,25 +303,27 @@ public struct MacroDetailView: View {
 
             Divider().frame(height: 16)
 
-            Button {
+            AccessibleIconButton(
+                systemImage: "arrow.uturn.backward",
+                label: "Undo",
+                help: "Undo (⌘Z)"
+            ) {
                 appState.undo()
-            } label: {
-                Image(systemName: "arrow.uturn.backward")
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
             .disabled(!appState.canUndo)
-            .help("Undo (⌘Z)")
 
-            Button {
+            AccessibleIconButton(
+                systemImage: "arrow.uturn.forward",
+                label: "Redo",
+                help: "Redo (⇧⌘Z)"
+            ) {
                 appState.redo()
-            } label: {
-                Image(systemName: "arrow.uturn.forward")
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
             .disabled(!appState.canRedo)
-            .help("Redo (⇧⌘Z)")
 
             Button {
                 appState.showQuickLauncher()
@@ -333,14 +335,15 @@ public struct MacroDetailView: View {
             .controlSize(.small)
             .help("Open Quick Launcher (⌘K)")
 
-            Button {
+            AccessibleIconButton(
+                systemImage: "gearshape",
+                label: "Settings",
+                help: "Settings (⌘,)"
+            ) {
                 appState.onShowPreferences?()
-            } label: {
-                Image(systemName: "gearshape")
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
-            .help("Settings (⌘,)")
 
             Spacer()
 

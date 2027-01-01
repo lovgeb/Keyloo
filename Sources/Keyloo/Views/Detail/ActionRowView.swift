@@ -116,7 +116,13 @@ public struct ActionRowView: View, Equatable {
             }
 
             // More menu
-            Menu {
+            AccessibleIconMenu(
+                systemImage: "ellipsis",
+                label: "Step actions",
+                iconFont: .system(size: 13),
+                iconColor: .secondary,
+                iconSize: CGSize(width: 24, height: 22)
+            ) {
                 if case .typedText = action.kind {
                     Button("Convert to Paste Action") {
                         onConvertTypedTextToPaste()
@@ -138,13 +144,7 @@ public struct ActionRowView: View, Equatable {
                 Button("Delete Step", role: .destructive) {
                     onDelete()
                 }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 13))
-                    .foregroundColor(.secondary)
-                    .frame(width: 24, height: 22)
             }
-            .menuStyle(.borderlessButton)
             .fixedSize()
         }
         .padding(.horizontal, 14)
@@ -205,17 +205,16 @@ public struct ActionRowView: View, Equatable {
                 .frame(maxWidth: 260)
 
                 if strategy == .customText {
-                    TextEditor(
+                    AccessibleTextEditor(
+                        label: "Text to paste",
                         text: Binding(
                             get: { text },
                             set: { updateKind(.pasteText(text: $0, strategy: strategy)) }
-                        )
+                        ),
+                        font: .system(size: 12),
+                        minHeight: 54,
+                        maxHeight: 110
                     )
-                    .font(.system(size: 12))
-                    .frame(minHeight: 54, maxHeight: 110)
-                    .padding(4)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(Color(NSColor.textBackgroundColor)))
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(NSColor.separatorColor), lineWidth: 0.6))
                 } else {
                     Text("Pastes whatever is currently on your clipboard.")
                         .font(.system(size: 11))
@@ -438,11 +437,17 @@ public struct ActionRowView: View, Equatable {
                 )
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 72)
-                Stepper("", value: Binding(
-                    get: { seconds },
-                    set: { updateKind(.manualWait(seconds: max(0.1, ($0 * 10).rounded() / 10))) }
-                ), in: 0.1...120, step: 0.5)
-                .labelsHidden()
+                AccessibleLabeledStepper(
+                    label: "Wait duration",
+                    value: Binding(
+                        get: { seconds },
+                        set: { updateKind(.manualWait(seconds: max(0.1, ($0 * 10).rounded() / 10))) }
+                    ),
+                    in: 0.1...120,
+                    step: 0.5
+                ) { currentSeconds in
+                    String(format: "%.1f seconds", currentSeconds)
+                }
                 Text("seconds")
                     .font(.system(size: 13))
                     .foregroundColor(.secondary)
@@ -471,20 +476,19 @@ public struct ActionRowView: View, Equatable {
 
         case .executeAppleScript(let script):
             VStack(alignment: .leading, spacing: 6) {
-                TextEditor(
+                AccessibleTextEditor(
+                    label: "AppleScript code",
                     text: Binding(
                         get: { script },
                         set: {
                             compileResult = nil
                             updateKind(.executeAppleScript(script: $0))
                         }
-                    )
+                    ),
+                    font: .system(size: 12, design: .monospaced),
+                    minHeight: 72,
+                    maxHeight: 150
                 )
-                .font(.system(size: 12, design: .monospaced))
-                .frame(minHeight: 72, maxHeight: 150)
-                .padding(4)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color(NSColor.textBackgroundColor)))
-                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(NSColor.separatorColor), lineWidth: 0.6))
 
                 HStack(spacing: 8) {
                     Button("Compile") {
@@ -546,14 +550,15 @@ public struct ActionRowView: View, Equatable {
                     .frame(maxWidth: 260)
                 }
 
-                Button {
+                AccessibleIconButton(
+                    systemImage: "arrow.clockwise",
+                    label: "Reload Shortcuts list",
+                    help: "Reload Shortcuts list"
+                ) {
                     onRefreshShortcuts()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .help("Reload Shortcuts list")
             }
 
         case .executeMacro(let targetID):

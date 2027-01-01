@@ -51,7 +51,14 @@ public struct PreferencesView: View {
             if preferencesStore.preferences.insertWaitThresholdEnabled {
                 HStack {
                     Text("Pause threshold")
-                    Slider(value: $preferencesStore.preferences.insertWaitThresholdSeconds, in: 0.5...10.0, step: 0.5)
+                    AccessibleLabeledSlider(
+                        label: "Pause threshold",
+                        value: $preferencesStore.preferences.insertWaitThresholdSeconds,
+                        in: 0.5...10.0,
+                        step: 0.5
+                    ) { seconds in
+                        String(format: "%.1f seconds", seconds)
+                    }
                     Text(String(format: "%.1fs", preferencesStore.preferences.insertWaitThresholdSeconds))
                         .frame(width: 44, alignment: .trailing)
                         .monospacedDigit()
