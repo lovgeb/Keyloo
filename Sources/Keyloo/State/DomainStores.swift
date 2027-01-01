@@ -17,7 +17,15 @@ public final class MacroLibraryStore: ObservableObject {
     @Published public var storeSkippedEntryCount: Int = 0
     @Published public var persistenceErrorMessage: String?
 
+    /// Monotonically incremented whenever macro shortcut metadata relevant to conflict validation
+    /// changes (shortcut, scope, name of a shortcut-bearing macro, or bulk reload/undo/redo).
+    public private(set) var shortcutRevision: UInt64 = 0
+
     public init() {}
+
+    public func incrementShortcutRevision() {
+        shortcutRevision &+= 1
+    }
 }
 
 /// Domain store for the active macro selection and repeat-sheet presentation state.
@@ -52,8 +60,17 @@ public final class MacroSearchStore: ObservableObject {
 /// Domain store for user preferences and derived global hotkey definitions.
 @MainActor
 public final class PreferencesStore: ObservableObject {
-    @Published public var preferences: KeylooPreferences = KeylooPreferences()
+    @Published public var preferences: KeylooPreferences = KeylooPreferences() {
+        willSet {
+            if newValue.hasDifferentGlobalHotkeys(from: preferences) {
+                globalHotkeyRevision &+= 1
+            }
+        }
+    }
     @Published public var loginItemState: LoginItemState = .disabled
+
+    /// Monotonically incremented whenever any global hotkey preference changes.
+    public private(set) var globalHotkeyRevision: UInt64 = 0
 
     public init() {}
 
@@ -88,65 +105,77 @@ public final class LauncherStore: ObservableObject {
     public init() {}
 }
 
-/// Caches `HotkeyValidator.validate` results keyed by macro shortcut metadata and global hotkeys
-/// so unrelated macro/action edits, run logs, or non-hotkey preference changes do not recompute conflicts.
+/// Caches `HotkeyValidator.validate` results keyed by monotonic library and global-hotkey
+/// revision counters so repeated conflict lookups on cache hits run in O(1) time with zero allocations.
 @MainActor
 public final class HotkeyConflictCache {
-    private struct MacroShortcutEntry: Equatable {
-        let id: UUID
-        let name: String
-        let keyboardShortcut: Keystroke?
-        let keyboardShortcutScope: ShortcutScope
+    public struct RevisionKey: Equatable {
+        public let libraryRevision: UInt64
+        public let globalHotkeyRevision: UInt64
+
+        public init(libraryRevision: UInt64, globalHotkeyRevision: UInt64) {
+            self.libraryRevision = libraryRevision
+            self.globalHotkeyRevision = globalHotkeyRevision
+        }
     }
 
-    private struct Signature: Equatable {
-        let macroEntries: [MacroShortcutEntry]
-        let globalHotkeys: [Keystroke]
+    private struct CachedEntry {
+        let shortcut: Keystroke
+        let scope: ShortcutScope
+        let conflicts: [HotkeyConflict]
     }
 
-    private var cachedSignature: Signature?
-    private var conflictsByMacroID: [UUID: [HotkeyConflict]] = [:]
+    private var cachedRevision: RevisionKey?
+    private var conflictsByMacroID: [UUID: CachedEntry] = [:]
+
+    /// Count of cache hits for diagnostics and testing.
+    public private(set) var hitCount: Int = 0
+    /// Count of cache misses (`HotkeyValidator.validate` evaluations) for diagnostics and testing.
+    public private(set) var missCount: Int = 0
 
     public init() {}
 
     public func conflicts(
         for macro: Macro,
         in macros: [Macro],
-        globalActions: [(name: String, keystroke: Keystroke)]
+        globalActions: @autoclosure () -> [(name: String, keystroke: Keystroke)],
+        libraryRevision: UInt64,
+        globalHotkeyRevision: UInt64
     ) -> [HotkeyConflict] {
         guard let shortcut = macro.keyboardShortcut else {
             return []
         }
 
-        let signature = Signature(
-            macroEntries: macros.map {
-                MacroShortcutEntry(
-                    id: $0.id,
-                    name: $0.name,
-                    keyboardShortcut: $0.keyboardShortcut,
-                    keyboardShortcutScope: $0.keyboardShortcutScope
-                )
-            },
-            globalHotkeys: globalActions.map(\.keystroke)
+        let revision = RevisionKey(
+            libraryRevision: libraryRevision,
+            globalHotkeyRevision: globalHotkeyRevision
         )
 
-        if signature != cachedSignature {
-            cachedSignature = signature
+        if revision != cachedRevision {
+            cachedRevision = revision
             conflictsByMacroID.removeAll(keepingCapacity: true)
         }
 
-        if let cached = conflictsByMacroID[macro.id] {
-            return cached
+        if let cached = conflictsByMacroID[macro.id],
+           cached.shortcut == shortcut,
+           cached.scope == macro.keyboardShortcutScope {
+            hitCount += 1
+            return cached.conflicts
         }
 
+        missCount += 1
         let computed = HotkeyValidator.validate(
             shortcut,
             scope: macro.keyboardShortcutScope,
             forMacroID: macro.id,
             against: macros,
-            globalActions: globalActions
+            globalActions: globalActions()
         )
-        conflictsByMacroID[macro.id] = computed
+        conflictsByMacroID[macro.id] = CachedEntry(
+            shortcut: shortcut,
+            scope: macro.keyboardShortcutScope,
+            conflicts: computed
+        )
         return computed
     }
 }
