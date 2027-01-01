@@ -231,7 +231,6 @@ public struct ActionRowView: View, Equatable {
                 if showOptions {
                     stepOptionsDrawer
                 }
-                }
             }
 
             // More menu
@@ -912,12 +911,15 @@ public struct ActionRowView: View, Equatable {
         screenPoint: CodablePoint?,
         originalWindowSize: CodableSize?
     ) -> some View {
-        let strategyPicker = Picker("Strategy", selection: Binding(
-            get: { strategy },
-            set: { newStrategy in
-                updateKind(action.kind.updatingClickStrategy(newStrategy))
-            }
-        )) {
+        let strategyPicker = Picker(
+            "Strategy",
+            selection: Binding(
+                get: { strategy },
+                set: { newStrategy in
+                    updateKind(action.kind.updatingClickStrategy(newStrategy))
+                }
+            )
+        ) {
             ForEach(ClickTargetStrategy.allCases, id: \.self) { st in
                 Text(st.displayName).tag(st)
             }
@@ -927,23 +929,26 @@ public struct ActionRowView: View, Equatable {
         .font(KeylooTypography.callout)
         .frame(maxWidth: metrics.wideControlMaxWidth)
 
-        let buttonPicker = Picker("Mouse button", selection: Binding(
-            get: { button },
-            set: { newButton in
-                updateKind(
-                    .systemClick(
-                        button: newButton,
-                        clickCount: clickCount,
-                        modifiers: modifiers,
-                        strategy: strategy,
-                        elementTarget: elementTarget,
-                        windowRelative: windowRelative,
-                        screenPoint: screenPoint,
-                        originalWindowSize: originalWindowSize
+        let buttonPicker = Picker(
+            "Mouse button",
+            selection: Binding(
+                get: { button },
+                set: { newButton in
+                    updateKind(
+                        .systemClick(
+                            button: newButton,
+                            clickCount: clickCount,
+                            modifiers: modifiers,
+                            strategy: strategy,
+                            elementTarget: elementTarget,
+                            windowRelative: windowRelative,
+                            screenPoint: screenPoint,
+                            originalWindowSize: originalWindowSize
+                        )
                     )
-                )
-            }
-        )) {
+                }
+            )
+        ) {
             ForEach(MouseButtonType.allCases, id: \.self) { mouseButton in
                 Text(mouseButton.displayName).tag(mouseButton)
             }
@@ -953,23 +958,26 @@ public struct ActionRowView: View, Equatable {
         .frame(minWidth: metrics.mediumPickerWidth * 0.85, maxWidth: metrics.mediumPickerWidth * 1.2)
         .accessibilityLabel("Mouse button")
 
-        let clicksPicker = Picker("Clicks", selection: Binding(
-            get: { clickCount },
-            set: { newCount in
-                updateKind(
-                    .systemClick(
-                        button: button,
-                        clickCount: newCount,
-                        modifiers: modifiers,
-                        strategy: strategy,
-                        elementTarget: elementTarget,
-                        windowRelative: windowRelative,
-                        screenPoint: screenPoint,
-                        originalWindowSize: originalWindowSize
+        let clicksPicker = Picker(
+            "Clicks",
+            selection: Binding(
+                get: { clickCount },
+                set: { newCount in
+                    updateKind(
+                        .systemClick(
+                            button: button,
+                            clickCount: newCount,
+                            modifiers: modifiers,
+                            strategy: strategy,
+                            elementTarget: elementTarget,
+                            windowRelative: windowRelative,
+                            screenPoint: screenPoint,
+                            originalWindowSize: originalWindowSize
+                        )
                     )
-                )
-            }
-        )) {
+                }
+            )
+        ) {
             Text("1×").tag(1)
             Text("2×").tag(2)
             Text("3×").tag(3)
@@ -1396,11 +1404,13 @@ private struct DockItemPickerView: View {
     var body: some View {
         let apps = runningAppsStore.installedApps()
         let trimmedBundleID = targetBundleID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let matchedApp = trimmedBundleID.isEmpty
+        let matchedApp =
+            trimmedBundleID.isEmpty
             ? nil
             : apps.first(where: { $0.bundleID.caseInsensitiveCompare(trimmedBundleID) == .orderedSame })
         let isCustomMode = trimmedBundleID.isEmpty
-        let selectionTag = isCustomMode
+        let selectionTag =
+            isCustomMode
             ? Self.customModeTag
             : (matchedApp?.bundleID ?? trimmedBundleID)
 
@@ -1411,19 +1421,22 @@ private struct DockItemPickerView: View {
                 labelColor: .secondary,
                 spacing: metrics.compactSpacing
             ) {
-                Picker("Dock item", selection: Binding(
-                    get: { selectionTag },
-                    set: { newTag in
-                        if newTag == Self.customModeTag {
-                            onChange(itemName, nil)
-                        } else if let selectedApp = apps.first(where: { $0.bundleID == newTag }) {
-                            onChange(selectedApp.name, selectedApp.bundleID)
-                        } else {
-                            let fallbackName = itemName.isEmpty ? newTag : itemName
-                            onChange(fallbackName, newTag)
+                Picker(
+                    "Dock item",
+                    selection: Binding(
+                        get: { selectionTag },
+                        set: { newTag in
+                            if newTag == Self.customModeTag {
+                                onChange(itemName, nil)
+                            } else if let selectedApp = apps.first(where: { $0.bundleID == newTag }) {
+                                onChange(selectedApp.name, selectedApp.bundleID)
+                            } else {
+                                let fallbackName = itemName.isEmpty ? newTag : itemName
+                                onChange(fallbackName, newTag)
+                            }
                         }
-                    }
-                )) {
+                    )
+                ) {
                     if !isCustomMode && matchedApp == nil {
                         Text(itemName.isEmpty ? trimmedBundleID : itemName).tag(trimmedBundleID)
                     }

@@ -18,16 +18,18 @@ final class ActionParameterEditingTests: XCTestCase {
         )
 
         let windowSwitched = clickWithoutCoords.updatingClickStrategy(.windowRelative)
-        guard case .systemClick(
-            let wButton,
-            let wCount,
-            let wMods,
-            let wStrategy,
-            let wElement,
-            let wRel,
-            let wScreen,
-            _
-        ) = windowSwitched else {
+        guard
+            case .systemClick(
+                let wButton,
+                let wCount,
+                let wMods,
+                let wStrategy,
+                let wElement,
+                let wRel,
+                let wScreen,
+                _
+            ) = windowSwitched
+        else {
             return XCTFail("Expected .systemClick after switching to .windowRelative")
         }
         XCTAssertEqual(wButton, .left)
@@ -162,7 +164,8 @@ final class ActionParameterEditingTests: XCTestCase {
             kind: .typedText(text: "Hello"),
             appScope: AppReference(bundleID: "com.apple.Notes", name: "Notes")
         )
-        let configured = scoped
+        let configured =
+            scoped
             .updatingWaitBeforeSeconds(0.5)
             .updatingAutoLaunchApp(true)
         XCTAssertEqual(configured.waitBeforeSeconds, 0.5)

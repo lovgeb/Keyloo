@@ -249,23 +249,27 @@ public enum MacroActionKind: Codable, Hashable, Sendable {
 
     /// Switches a `.systemClick` strategy and populates missing default coordinates for the selected strategy.
     public func updatingClickStrategy(_ newStrategy: ClickTargetStrategy) -> MacroActionKind {
-        guard case .systemClick(
-            let button,
-            let clickCount,
-            let modifiers,
-            _,
-            let elementTarget,
-            let windowRelative,
-            let screenPoint,
-            let originalWindowSize
-        ) = self else {
+        guard
+            case .systemClick(
+                let button,
+                let clickCount,
+                let modifiers,
+                _,
+                let elementTarget,
+                let windowRelative,
+                let screenPoint,
+                let originalWindowSize
+            ) = self
+        else {
             return self
         }
 
-        let resolvedWindowRelative: RelativePoint? = newStrategy == .windowRelative
+        let resolvedWindowRelative: RelativePoint? =
+            newStrategy == .windowRelative
             ? (windowRelative ?? ClickCoordinateDefaults.windowRelative)
             : windowRelative
-        let resolvedScreenPoint: CodablePoint? = newStrategy == .screenRelative
+        let resolvedScreenPoint: CodablePoint? =
+            newStrategy == .screenRelative
             ? (screenPoint ?? ClickCoordinateDefaults.screenPoint)
             : screenPoint
 
