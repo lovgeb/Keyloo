@@ -6,79 +6,6 @@ import KeylooEngine
 import ServiceManagement
 import UniformTypeIdentifiers
 
-public struct KeylooPreferences: Codable, Equatable {
-    public var launchAtLogin: Bool = false
-    public var showMenuBarIcon: Bool = true
-    public var hideMainWindowOnClose: Bool = true
-    public var enableMouseWiggleAbort: Bool = true
-    public var insertWaitThresholdEnabled: Bool = false
-    public var insertWaitThresholdSeconds: Double = 2.0
-
-    public var enableURLTriggers: Bool = false
-    public var confirmURLTriggers: Bool = true
-
-    public var quickLauncherHotkey: Keystroke = Keystroke(key: .space, modifiers: [.option, .command])
-    public var quickRecordHotkey: Keystroke = Keystroke(key: .r, modifiers: [.control, .option, .command])
-    public var runLastRecordedHotkey: Keystroke = Keystroke(key: .l, modifiers: [.control, .option, .command])
-    public var repeatLastRecordedHotkey: Keystroke = Keystroke(key: .p, modifiers: [.control, .option, .command])
-    public var cyborgContinueHotkey: Keystroke = Keystroke(key: .return, modifiers: [.control, .option])
-
-    public init() {}
-
-    private enum CodingKeys: String, CodingKey {
-        case launchAtLogin
-        case showMenuBarIcon
-        case hideMainWindowOnClose
-        case enableMouseWiggleAbort
-        case insertWaitThresholdEnabled
-        case insertWaitThresholdSeconds
-        case enableURLTriggers
-        case confirmURLTriggers
-        case quickLauncherHotkey
-        case quickRecordHotkey
-        case runLastRecordedHotkey
-        case repeatLastRecordedHotkey
-        case cyborgContinueHotkey
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.launchAtLogin = try container.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
-        self.showMenuBarIcon = try container.decodeIfPresent(Bool.self, forKey: .showMenuBarIcon) ?? true
-        self.hideMainWindowOnClose = try container.decodeIfPresent(Bool.self, forKey: .hideMainWindowOnClose) ?? true
-        self.enableMouseWiggleAbort = try container.decodeIfPresent(Bool.self, forKey: .enableMouseWiggleAbort) ?? true
-        self.insertWaitThresholdEnabled =
-            try container.decodeIfPresent(Bool.self, forKey: .insertWaitThresholdEnabled) ?? false
-        self.insertWaitThresholdSeconds =
-            try container.decodeIfPresent(Double.self, forKey: .insertWaitThresholdSeconds) ?? 2.0
-        self.enableURLTriggers = try container.decodeIfPresent(Bool.self, forKey: .enableURLTriggers) ?? false
-        self.confirmURLTriggers = try container.decodeIfPresent(Bool.self, forKey: .confirmURLTriggers) ?? true
-        self.quickLauncherHotkey =
-            try container.decodeIfPresent(Keystroke.self, forKey: .quickLauncherHotkey)
-            ?? Keystroke(key: .space, modifiers: [.option, .command])
-        self.quickRecordHotkey =
-            try container.decodeIfPresent(Keystroke.self, forKey: .quickRecordHotkey)
-            ?? Keystroke(key: .r, modifiers: [.control, .option, .command])
-        self.runLastRecordedHotkey =
-            try container.decodeIfPresent(Keystroke.self, forKey: .runLastRecordedHotkey)
-            ?? Keystroke(key: .l, modifiers: [.control, .option, .command])
-        self.repeatLastRecordedHotkey =
-            try container.decodeIfPresent(Keystroke.self, forKey: .repeatLastRecordedHotkey)
-            ?? Keystroke(key: .p, modifiers: [.control, .option, .command])
-        self.cyborgContinueHotkey =
-            try container.decodeIfPresent(Keystroke.self, forKey: .cyborgContinueHotkey)
-            ?? Keystroke(key: .return, modifiers: [.control, .option])
-    }
-
-    public func hasDifferentGlobalHotkeys(from other: KeylooPreferences) -> Bool {
-        quickLauncherHotkey != other.quickLauncherHotkey
-            || quickRecordHotkey != other.quickRecordHotkey
-            || runLastRecordedHotkey != other.runLastRecordedHotkey
-            || repeatLastRecordedHotkey != other.repeatLastRecordedHotkey
-            || cyborgContinueHotkey != other.cyborgContinueHotkey
-    }
-}
-
 @MainActor
 public final class AppState {
     public let libraryStore = MacroLibraryStore()
@@ -174,6 +101,16 @@ public final class AppState {
         set { feedbackStore.alertMessage = newValue }
     }
 
+    public var alertPrimaryAction: AlertRecoveryAction? {
+        get { feedbackStore.alertPrimaryAction }
+        set { feedbackStore.alertPrimaryAction = newValue }
+    }
+
+    public var alertSecondaryAction: AlertRecoveryAction? {
+        get { feedbackStore.alertSecondaryAction }
+        set { feedbackStore.alertSecondaryAction = newValue }
+    }
+
     public var pendingImportPlan: MacroImportPlan? {
         get { libraryStore.pendingImportPlan }
         set { libraryStore.pendingImportPlan = newValue }
@@ -213,10 +150,10 @@ public final class AppState {
         set { launcherStore.activeWebsiteWhenLauncherOpened = newValue }
     }
 
-    public let permissions = PermissionsManager()
+    public let permissions: PermissionsManager
     public let enhancedAX = EnhancedAXModeManager()
     public let browserHostCache: ActiveBrowserHostCache
-    public let eventMonitor = SystemEventMonitor()
+    public let eventMonitor: SystemEventMonitor
     public let shortcutRecognizer: GlobalShortcutRecognizer
     public let wiggleDetector = MouseWiggleDetector()
     public let recorder = MacroRecorder()
@@ -235,7 +172,7 @@ public final class AppState {
     public var onHideRepeatPanel: (() -> Void)?
     public var onShowHUD: (() -> Void)?
     public var onHideHUD: (() -> Void)?
-    public var onPresentAlert: ((String, String) -> Void)?
+    public var onPresentAlert: ((AlertPresentation) -> Void)?
     public var onStatusIconStateChanged: (() -> Void)?
     public var isMainWindowKey: (() -> Bool)?
 
@@ -279,8 +216,12 @@ public final class AppState {
         userDefaults: UserDefaults = .standard,
         urlTriggerSecretStore: any URLTriggerSecretStore = KeychainURLTriggerSecretStore(),
         pasteboard: NSPasteboard = .general,
-        runner: MacroRunner? = nil
+        runner: MacroRunner? = nil,
+        permissions: PermissionsManager? = nil,
+        eventMonitor: SystemEventMonitor? = nil
     ) {
+        self.permissions = permissions ?? PermissionsManager()
+        self.eventMonitor = eventMonitor ?? SystemEventMonitor()
         self.persistence = persistence
         self.persistenceWriter = DebouncedMacroPersistence(
             persistence: persistence,
@@ -401,6 +342,11 @@ public final class AppState {
                 self.macros[idx].appendRunLog(log)
                 self.persistMacros(syncMacroHotkeys: false)
             }
+        }
+
+        runner.onRunCompleted = { [weak self] _, _, error in
+            guard let self = self, let error = error else { return }
+            self.handleMacroRunError(error)
         }
 
         // React to permission changes to start event tap automatically
@@ -1109,11 +1055,21 @@ public final class AppState {
     public func repickClickElement(actionID: UUID, in macroID: UUID) {
         guard permissions.isAccessibilityTrusted else {
             permissions.requestAccessibilityPrompt()
-            showToast("Grant Accessibility permission first")
+            showAccessibilityPermissionAlert(
+                message:
+                    "Enable Keyloo in System Settings → Privacy & Security → Accessibility "
+                    + "to inspect and pick UI elements."
+            )
             return
         }
-        if !eventMonitor.start() {
+        guard eventMonitor.start() else {
             permissions.refresh()
+            showAccessibilityPermissionAlert(
+                message:
+                    "Could not start the input monitor. Enable Keyloo in System Settings "
+                    + "→ Privacy & Security → Accessibility to pick UI elements."
+            )
+            return
         }
         showToast("Click the new target UI element (Esc × 2 to cancel)")
         recorder.startElementPicking { [weak self] newKind in
@@ -1130,16 +1086,21 @@ public final class AppState {
     public func startRecording(into macroID: UUID? = nil) {
         guard permissions.isAccessibilityTrusted else {
             permissions.requestAccessibilityPrompt()
-            showAlert(
-                title: "Accessibility Permission Required",
+            showAccessibilityPermissionAlert(
                 message:
                     "Enable Keyloo in System Settings → Privacy & Security → Accessibility "
                     + "to record keyboard and mouse actions."
             )
             return
         }
-        if !eventMonitor.start() {
+        guard eventMonitor.start() else {
             permissions.refresh()
+            showAccessibilityPermissionAlert(
+                message:
+                    "Could not start the input monitor. Enable Keyloo in System Settings "
+                    + "→ Privacy & Security → Accessibility to record keyboard and mouse actions."
+            )
+            return
         }
         recordingTargetMacroID = macroID
         recorder.startRecording()
@@ -1709,17 +1670,53 @@ public final class AppState {
             }
         }
     }
-
-    public func showAlert(title: String, message: String) {
-        alertTitle = title
-        alertMessage = message
-        AccessibilityAnnouncer.shared.announce("\(title). \(message)", priority: .high)
-        onPresentAlert?(title, message)
-    }
 }
 
 @MainActor
 extension AppState {
+    public func showAlert(
+        title: String,
+        message: String,
+        primaryAction: AlertRecoveryAction? = nil,
+        secondaryAction: AlertRecoveryAction? = nil
+    ) {
+        alertTitle = title
+        alertMessage = message
+        alertPrimaryAction = primaryAction
+        alertSecondaryAction = secondaryAction
+        AccessibilityAnnouncer.shared.announce("\(title). \(message)", priority: .high)
+        onPresentAlert?(
+            AlertPresentation(
+                title: title,
+                message: message,
+                primaryAction: primaryAction,
+                secondaryAction: secondaryAction
+            )
+        )
+    }
+
+    public func showAccessibilityPermissionAlert(
+        message: String = "Enable Keyloo in System Settings to record actions or run input macros."
+    ) {
+        showAlert(
+            title: "Accessibility Permission Required",
+            message: message,
+            primaryAction: AlertRecoveryAction(title: "Open Settings") { [weak self] in
+                self?.permissions.openAccessibilitySettings()
+            },
+            secondaryAction: AlertRecoveryAction(title: "Grant Access") { [weak self] in
+                self?.permissions.requestAccessibilityPrompt()
+            }
+        )
+    }
+
+    private func handleMacroRunError(_ error: MacroRunnerError) {
+        guard error == .accessibilityPermissionMissing else { return }
+        permissions.refresh()
+        onShowMainWindow?()
+        showAccessibilityPermissionAlert()
+    }
+
     public func dismissRunFailure() {
         errorHUDDismissTask?.cancel()
         errorHUDDismissTask = nil
