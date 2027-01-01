@@ -35,6 +35,9 @@ public struct ActionRowView: View, Equatable {
 
     @State private var showDatePopover = false
     @State private var compileResult: AppleScriptCompileResult?
+    @State private var isCompiling = false
+    @State private var compileTask: Task<Void, Never>?
+    @State private var activeCompileScript: String?
     private var metrics = KeylooScaledMetrics()
 
     public init(
@@ -543,6 +546,7 @@ public struct ActionRowView: View, Equatable {
                     text: Binding(
                         get: { script },
                         set: {
+                            cancelCompile()
                             compileResult = nil
                             updateKind(.executeAppleScript(script: $0))
                         }
@@ -554,25 +558,21 @@ public struct ActionRowView: View, Equatable {
 
                 HStack(alignment: .top, spacing: metrics.controlSpacing) {
                     Button("Compile") {
-                        let result = AppleScriptService.compile(script)
-                        compileResult = result
-                        if result.succeeded {
-                            AccessibilityAnnouncer.shared.announce(
-                                "AppleScript compiled successfully",
-                                priority: .medium
-                            )
-                        } else {
-                            let message = result.errorMessage ?? "Compile error"
-                            AccessibilityAnnouncer.shared.announce(
-                                "AppleScript compile error: \(message)",
-                                priority: .high
-                            )
-                        }
+                        startCompile(script: script)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                    .disabled(isCompiling)
 
-                    if let res = compileResult {
+                    if isCompiling {
+                        HStack(spacing: 4) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text("Compiling…")
+                                .font(KeylooTypography.footnote)
+                                .foregroundColor(.secondary)
+                        }
+                    } else if let res = compileResult {
                         HStack(alignment: .top, spacing: 4) {
                             Image(systemName: res.succeeded ? "checkmark.circle.fill" : "xmark.circle.fill")
                                 .foregroundColor(res.succeeded ? KeylooTheme.successText : KeylooTheme.recordText)
@@ -584,6 +584,13 @@ public struct ActionRowView: View, Equatable {
                         }
                     }
                 }
+            }
+            .onChange(of: script) { _ in
+                cancelCompile()
+                compileResult = nil
+            }
+            .onDisappear {
+                cancelCompile()
             }
 
         case .executeAppleShortcut(let shortcutName):
@@ -789,6 +796,43 @@ public struct ActionRowView: View, Equatable {
                     set: { updateKind(.insertDate(format: $0)) }
                 )
             )
+        }
+    }
+
+    private func cancelCompile() {
+        compileTask?.cancel()
+        compileTask = nil
+        activeCompileScript = nil
+        isCompiling = false
+    }
+
+    private func startCompile(script: String) {
+        compileTask?.cancel()
+        isCompiling = true
+        compileResult = nil
+        activeCompileScript = script
+
+        compileTask = Task {
+            let result = await AppleScriptService.compile(script)
+            guard !Task.isCancelled, activeCompileScript == script else {
+                return
+            }
+            isCompiling = false
+            compileTask = nil
+            activeCompileScript = nil
+            compileResult = result
+            if result.succeeded {
+                AccessibilityAnnouncer.shared.announce(
+                    "AppleScript compiled successfully",
+                    priority: .medium
+                )
+            } else {
+                let message = result.errorMessage ?? "Compile error"
+                AccessibilityAnnouncer.shared.announce(
+                    "AppleScript compile error: \(message)",
+                    priority: .high
+                )
+            }
         }
     }
 }

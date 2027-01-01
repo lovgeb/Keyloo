@@ -32,11 +32,28 @@ public enum AppleScriptError: LocalizedError {
 }
 
 public enum AppleScriptService {
-    public static func compile(_ source: String) -> AppleScriptCompileResult {
+    public static func compile(_ source: String) async -> AppleScriptCompileResult {
+        await compile(source) { source in
+            compileOnCurrentThread(source)
+        }
+    }
+
+    static func compile(
+        _ source: String,
+        compiler: @escaping @Sendable (String) -> AppleScriptCompileResult
+    ) async -> AppleScriptCompileResult {
         let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             return AppleScriptCompileResult(succeeded: false, errorMessage: "Script is empty.")
         }
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: compiler(source))
+            }
+        }
+    }
+
+    private static func compileOnCurrentThread(_ source: String) -> AppleScriptCompileResult {
         guard let script = NSAppleScript(source: source) else {
             return AppleScriptCompileResult(succeeded: false, errorMessage: "Could not initialize NSAppleScript.")
         }
