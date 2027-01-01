@@ -88,7 +88,12 @@ public final class AppState {
     public let feedbackStore = FeedbackStore()
     public let launcherStore = LauncherStore()
     public let conflictPaletteStore = ConflictPaletteStore()
+    public let recordingStore = RecordingStore()
     public let hotkeyConflictCache = HotkeyConflictCache()
+
+    public var activeRecordingTarget: RecordingTarget? {
+        recordingStore.activeTarget
+    }
 
     public var macros: [Macro] {
         get { libraryStore.macros }
@@ -213,7 +218,7 @@ public final class AppState {
         set { launcherStore.activeWebsiteWhenLauncherOpened = newValue }
     }
 
-    public let permissions = PermissionsManager()
+    public let permissions: PermissionsManager
     public let enhancedAX = EnhancedAXModeManager()
     public let browserHostCache: ActiveBrowserHostCache
     public let eventMonitor = SystemEventMonitor()
@@ -256,7 +261,6 @@ public final class AppState {
         let sourceName: String
     }
 
-    private var recordingTargetMacroID: UUID?
     private var pendingImportContext: PendingImportContext?
     private var cancellables = Set<AnyCancellable>()
     private var toastTask: Task<Void, Never>?
@@ -279,8 +283,10 @@ public final class AppState {
         userDefaults: UserDefaults = .standard,
         urlTriggerSecretStore: any URLTriggerSecretStore = KeychainURLTriggerSecretStore(),
         pasteboard: NSPasteboard = .general,
-        runner: MacroRunner? = nil
+        runner: MacroRunner? = nil,
+        permissions: PermissionsManager? = nil
     ) {
+        self.permissions = permissions ?? PermissionsManager()
         self.persistence = persistence
         self.persistenceWriter = DebouncedMacroPersistence(
             persistence: persistence,
@@ -1141,6 +1147,7 @@ public final class AppState {
     // MARK: - Recording & Execution
 
     public func startRecording(into macroID: UUID? = nil) {
+        guard !recorder.isRecording else { return }
         guard permissions.isAccessibilityTrusted else {
             permissions.requestAccessibilityPrompt()
             showAlert(
@@ -1154,16 +1161,18 @@ public final class AppState {
         if !eventMonitor.start() {
             permissions.refresh()
         }
-        recordingTargetMacroID = macroID
+        recordingStore.activeTarget = macroID.map { .appendToMacro($0) } ?? .newMacro
         recorder.startRecording()
         showToast("Recording started — press Esc × 2 or click Stop when done")
     }
 
     public func stopRecording() {
         guard recorder.isRecording else { return }
+        let target = recordingStore.activeTarget
+        recordingStore.activeTarget = nil
         let result = recorder.stopRecording()
 
-        if let targetID = recordingTargetMacroID,
+        if case .appendToMacro(let targetID) = target,
             macros.contains(where: { $0.id == targetID })
         {
             mutateMacro(id: targetID) { macro in
@@ -1187,7 +1196,6 @@ public final class AppState {
             )
             if macro.actions.isEmpty {
                 showToast("No actions recorded")
-                recordingTargetMacroID = nil
                 return
             }
             let previous = macros
@@ -1201,7 +1209,6 @@ public final class AppState {
             showToast("Saved \"\(macro.name)\" (\(macro.actions.count) step(s))")
             onShowMainWindow?()
         }
-        recordingTargetMacroID = nil
     }
 
     public func toggleQuickRecord() {

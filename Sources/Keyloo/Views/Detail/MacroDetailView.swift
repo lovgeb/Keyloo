@@ -10,6 +10,7 @@ public struct MacroDetailView: View {
     @ObservedObject private var selectionStore: MacroSelectionStore
     @ObservedObject private var preferencesStore: PreferencesStore
     @ObservedObject private var searchStore: MacroSearchStore
+    @ObservedObject private var recordingStore: RecordingStore
     public let macroID: UUID
 
     @State private var showScopePicker = false
@@ -23,6 +24,7 @@ public struct MacroDetailView: View {
         self._selectionStore = ObservedObject(wrappedValue: appState.selectionStore)
         self._preferencesStore = ObservedObject(wrappedValue: appState.preferencesStore)
         self._searchStore = ObservedObject(wrappedValue: appState.searchStore)
+        self._recordingStore = ObservedObject(wrappedValue: appState.recordingStore)
         self.macroID = macroID
     }
 
@@ -99,8 +101,12 @@ public struct MacroDetailView: View {
                 .tint(KeylooTheme.accentFill)
                 .controlSize(.regular)
 
-                DetailRecordButton(recorder: appState.recorder) {
-                    if appState.recorder.isRecording {
+                DetailRecordButton(
+                    macroID: macro.id,
+                    recorder: appState.recorder,
+                    recordingStore: appState.recordingStore
+                ) {
+                    if appState.activeRecordingTarget == .appendToMacro(macro.id) {
                         appState.stopRecording()
                     } else {
                         appState.startRecording(into: macro.id)
@@ -254,7 +260,7 @@ public struct MacroDetailView: View {
                         font: KeylooTypography.sectionHeader,
                         level: .h2
                     )
-                    Text("Click Record to capture your actions automatically, or add a step below.")
+                    Text("Click Record Steps to capture your actions automatically, or add a step below.")
                         .font(KeylooTypography.callout)
                         .foregroundColor(.secondary)
                         .multilineTextAlignment(.center)
@@ -263,6 +269,7 @@ public struct MacroDetailView: View {
                             appState.startRecording(into: macro.id)
                         }
                         .buttonStyle(.borderedProminent)
+                        .disabled(recordingStore.activeTarget != nil)
                         addStepMenu(macroID: macro.id)
                     }
                 }
@@ -660,30 +667,49 @@ public struct MacroDetailView: View {
 
 @MainActor
 private struct DetailRecordButton: View {
+    let macroID: UUID
     let recorder: MacroRecorder
+    @ObservedObject var recordingStore: RecordingStore
     let onToggle: () -> Void
     @State private var isRecording: Bool
 
-    init(recorder: MacroRecorder, onToggle: @escaping () -> Void) {
+    init(
+        macroID: UUID,
+        recorder: MacroRecorder,
+        recordingStore: RecordingStore,
+        onToggle: @escaping () -> Void
+    ) {
+        self.macroID = macroID
         self.recorder = recorder
+        self.recordingStore = recordingStore
         self.onToggle = onToggle
         self._isRecording = State(initialValue: recorder.isRecording)
+    }
+
+    private var isActiveTarget: Bool {
+        isRecording && recordingStore.activeTarget == .appendToMacro(macroID)
+    }
+
+    private var isDisabled: Bool {
+        isRecording && recordingStore.activeTarget != .appendToMacro(macroID)
     }
 
     var body: some View {
         Button(action: onToggle) {
             Label {
-                Text(isRecording ? "Stop" : "Record")
+                Text(isActiveTarget ? "Stop" : "Record Steps")
             } icon: {
-                Image(systemName: isRecording ? "stop.fill" : "record.circle")
-                    .foregroundColor(isRecording ? .white : Color.keylooRecordIcon)
+                Image(systemName: isActiveTarget ? "stop.fill" : "record.circle")
+                    .foregroundColor(isActiveTarget ? .white : Color.keylooRecordIcon)
             }
             .font(KeylooTypography.calloutMedium)
-            .foregroundColor(isRecording ? .white : KeylooTheme.recordText)
+            .foregroundColor(isActiveTarget ? .white : KeylooTheme.recordText)
         }
         .buttonStyle(.bordered)
-        .tint(isRecording ? KeylooTheme.recordFill : nil)
+        .tint(isActiveTarget ? KeylooTheme.recordFill : nil)
         .controlSize(.regular)
+        .disabled(isDisabled)
+        .help(isActiveTarget ? "Stop recording" : "Record and append steps to this macro")
         .onReceive(recorder.$isRecording.removeDuplicates()) { recording in
             isRecording = recording
         }

@@ -52,67 +52,75 @@ public struct MacroListSidebar: View {
             .padding(.top, 10)
             .padding(.bottom, 8)
 
-            List(selection: $selectionStore.selectedMacroID) {
-                ForEach(filteredMacros) { macro in
-                    let canMoveUp = appState.canMoveMacro(id: macro.id, offset: -1)
-                    let canMoveDown = appState.canMoveMacro(id: macro.id, offset: 1)
-                    let conflicts = macro.keyboardShortcut != nil ? appState.hotkeyConflicts(for: macro) : []
+            if filteredMacros.isEmpty {
+                if libraryStore.macros.isEmpty {
+                    emptyLibraryState
+                } else {
+                    emptySearchState
+                }
+            } else {
+                List(selection: $selectionStore.selectedMacroID) {
+                    ForEach(filteredMacros) { macro in
+                        let canMoveUp = appState.canMoveMacro(id: macro.id, offset: -1)
+                        let canMoveDown = appState.canMoveMacro(id: macro.id, offset: 1)
+                        let conflicts = macro.keyboardShortcut != nil ? appState.hotkeyConflicts(for: macro) : []
 
-                    MacroSidebarRow(
-                        macro: macro,
-                        isSelected: selectionStore.selectedMacroID == macro.id,
-                        conflicts: conflicts
-                    )
-                    .tag(macro.id)
-                    .accessibilityAction(named: Text("Move Up")) {
-                        if canMoveUp {
-                            moveMacro(macro, offset: -1)
+                        MacroSidebarRow(
+                            macro: macro,
+                            isSelected: selectionStore.selectedMacroID == macro.id,
+                            conflicts: conflicts
+                        )
+                        .tag(macro.id)
+                        .accessibilityAction(named: Text("Move Up")) {
+                            if canMoveUp {
+                                moveMacro(macro, offset: -1)
+                            }
+                        }
+                        .accessibilityAction(named: Text("Move Down")) {
+                            if canMoveDown {
+                                moveMacro(macro, offset: 1)
+                            }
+                        }
+                        .contextMenu {
+                            Button("Run Macro") {
+                                appState.runMacro(macro)
+                            }
+                            Button("Repeat…") {
+                                appState.promptRepeatMacro(macro)
+                            }
+                            Divider()
+                            Button("Move Up") {
+                                moveMacro(macro, offset: -1)
+                            }
+                            .disabled(!canMoveUp)
+                            Button("Move Down") {
+                                moveMacro(macro, offset: 1)
+                            }
+                            .disabled(!canMoveDown)
+                            Divider()
+                            Button("Duplicate") {
+                                appState.duplicateMacro(macro)
+                            }
+                            Button("Copy Run URL") {
+                                appState.copyRunURL(for: macro)
+                            }
+                            Button("Export…") {
+                                appState.exportMacros([macro], suggestedName: macro.name)
+                            }
+                            Divider()
+                            Button("Delete", role: .destructive) {
+                                appState.deleteMacro(macro)
+                            }
                         }
                     }
-                    .accessibilityAction(named: Text("Move Down")) {
-                        if canMoveDown {
-                            moveMacro(macro, offset: 1)
-                        }
-                    }
-                    .contextMenu {
-                        Button("Run Macro") {
-                            appState.runMacro(macro)
-                        }
-                        Button("Repeat…") {
-                            appState.promptRepeatMacro(macro)
-                        }
-                        Divider()
-                        Button("Move Up") {
-                            moveMacro(macro, offset: -1)
-                        }
-                        .disabled(!canMoveUp)
-                        Button("Move Down") {
-                            moveMacro(macro, offset: 1)
-                        }
-                        .disabled(!canMoveDown)
-                        Divider()
-                        Button("Duplicate") {
-                            appState.duplicateMacro(macro)
-                        }
-                        Button("Copy Run URL") {
-                            appState.copyRunURL(for: macro)
-                        }
-                        Button("Export…") {
-                            appState.exportMacros([macro], suggestedName: macro.name)
-                        }
-                        Divider()
-                        Button("Delete", role: .destructive) {
-                            appState.deleteMacro(macro)
+                    .onMove { source, destination in
+                        if searchStore.searchQuery.isEmpty {
+                            appState.moveMacros(from: source, to: destination)
                         }
                     }
                 }
-                .onMove { source, destination in
-                    if searchStore.searchQuery.isEmpty {
-                        appState.moveMacros(from: source, to: destination)
-                    }
-                }
+                .listStyle(.sidebar)
             }
-            .listStyle(.sidebar)
 
             Divider()
 
@@ -128,7 +136,10 @@ public struct MacroListSidebar: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
 
-                SidebarRecordButton(recorder: appState.recorder) {
+                SidebarRecordButton(
+                    recorder: appState.recorder,
+                    recordingStore: appState.recordingStore
+                ) {
                     appState.toggleQuickRecord()
                 }
             }
@@ -136,6 +147,79 @@ public struct MacroListSidebar: View {
             .padding(.vertical, 10)
             .background(Color(NSColor.controlBackgroundColor).opacity(0.6))
         }
+    }
+
+    private var emptyLibraryState: some View {
+        VStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: 10)
+                .fill(Color(NSColor.controlBackgroundColor))
+                .frame(width: 40, height: 40)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10)
+                        .stroke(Color.keylooControlBorder.opacity(0.6), lineWidth: 1)
+                )
+                .overlay(
+                    Image(systemName: "bolt.fill")
+                        .font(KeylooTypography.bannerIcon)
+                        .foregroundColor(.secondary)
+                )
+                .accessibilityHidden(true)
+
+            SectionHeading(
+                "No macros yet",
+                font: KeylooTypography.sectionHeader,
+                level: .h2
+            )
+
+            Text("Click New or Record New below to create your first macro.")
+                .font(KeylooTypography.callout)
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var emptySearchState: some View {
+        let trimmedQuery = searchStore.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        return VStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: 10)
+                .fill(Color(NSColor.controlBackgroundColor))
+                .frame(width: 40, height: 40)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10)
+                        .stroke(Color.keylooControlBorder.opacity(0.6), lineWidth: 1)
+                )
+                .overlay(
+                    Image(systemName: "magnifyingglass")
+                        .font(KeylooTypography.bannerIcon)
+                        .foregroundColor(.secondary)
+                )
+                .accessibilityHidden(true)
+
+            SectionHeading(
+                "No matching macros",
+                font: KeylooTypography.sectionHeader,
+                level: .h2
+            )
+
+            Text("No macros match \"\(trimmedQuery)\".")
+                .font(KeylooTypography.callout)
+                .foregroundColor(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Button("Clear Search") {
+                searchStore.searchQuery = ""
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .padding(.top, 4)
+        }
+        .padding(.horizontal, 20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func moveMacro(_ macro: Macro, offset: Int) {
@@ -149,20 +233,30 @@ public struct MacroListSidebar: View {
 @MainActor
 private struct SidebarRecordButton: View {
     let recorder: MacroRecorder
+    @ObservedObject var recordingStore: RecordingStore
     let action: () -> Void
     @State private var isRecording: Bool
 
-    init(recorder: MacroRecorder, action: @escaping () -> Void) {
+    init(recorder: MacroRecorder, recordingStore: RecordingStore, action: @escaping () -> Void) {
         self.recorder = recorder
+        self.recordingStore = recordingStore
         self.action = action
         self._isRecording = State(initialValue: recorder.isRecording)
+    }
+
+    private var isActiveTarget: Bool {
+        isRecording && recordingStore.activeTarget == .newMacro
+    }
+
+    private var isDisabled: Bool {
+        isRecording && recordingStore.activeTarget != .newMacro
     }
 
     var body: some View {
         Button(action: action) {
             Label(
-                isRecording ? "Stop" : "Record",
-                systemImage: isRecording ? "stop.fill" : "circle.fill"
+                isActiveTarget ? "Stop" : "Record New",
+                systemImage: isActiveTarget ? "stop.fill" : "circle.fill"
             )
             .font(KeylooTypography.calloutSemibold)
             .foregroundColor(.white)
@@ -171,6 +265,8 @@ private struct SidebarRecordButton: View {
         .buttonStyle(.borderedProminent)
         .tint(KeylooTheme.recordFill)
         .controlSize(.small)
+        .disabled(isDisabled)
+        .help(isActiveTarget ? "Stop recording" : "Record a new macro")
         .onReceive(recorder.$isRecording.removeDuplicates()) { recording in
             isRecording = recording
         }
