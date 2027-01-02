@@ -1360,28 +1360,4 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
 
         return cachedScript.executeForLookupState(bundleID: normalized)
     }
-
-    /// Secondary AppleScript active-tab host lookup for scriptable macOS browsers.
-    /// Compiles and caches each browser's `NSAppleScript` instance per bundle identifier.
-    /// Intended for background worker execution only — never call on `@MainActor` or an event tap.
-    public static func fetchBrowserHostViaAppleScript(for bundleID: String?) -> String? {
-        fetchBrowserHostLookupViaAppleScript(for: bundleID).host
-    }
-
-    /// Synchronous active-tab lookup for supported macOS browsers returning a typed lookup state.
-    /// Tries Accessibility URL extraction first and falls back to AppleScript only for scriptable browsers.
-    /// Intended for background worker execution only — never call on `@MainActor` or an event tap.
-    public static func fetchBrowserHostLookup(for bundleID: String?) -> BrowserHostLookupState {
-        if let axHost = fetchBrowserHostViaAccessibility(for: bundleID), !axHost.isEmpty {
-            return .host(axHost)
-        }
-        return fetchBrowserHostLookupViaAppleScript(for: bundleID)
-    }
-
-    /// Synchronous active-tab host lookup for supported macOS browsers.
-    /// Tries Accessibility URL extraction first and falls back to AppleScript only for scriptable browsers.
-    /// Intended for background worker execution only — never call on `@MainActor` or an event tap.
-    public static func fetchBrowserHost(for bundleID: String?) -> String? {
-        fetchBrowserHostLookup(for: bundleID).host
-    }
 }

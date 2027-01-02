@@ -432,4 +432,62 @@ final class SystemEventMonitorTests: XCTestCase {
 
         XCTAssertEqual(group.wait(timeout: .now() + 5.0), .success)
     }
+
+    func testSecureEventInputSuppressesKeyObserverWhileAllowingKeyConsumer() throws {
+        final class LockedBool: @unchecked Sendable {
+            private let lock = NSLock()
+            private var _value: Bool
+
+            init(_ value: Bool) {
+                self._value = value
+            }
+
+            var value: Bool {
+                get { lock.withLock { _value } }
+                set { lock.withLock { _value = newValue } }
+            }
+        }
+
+        let backend = MockEventTapBackend()
+        let isSecureInput = LockedBool(true)
+        let monitor = SystemEventMonitor(
+            backend: backend,
+            isSecureEventInputEnabled: { isSecureInput.value }
+        )
+
+        var observedKeys: [KeyCode] = []
+        var consumedKeys: [KeyCode] = []
+        monitor.keyObserver = { keystroke, _, _ in
+            observedKeys.append(keystroke.key)
+        }
+        monitor.keyConsumer = { keystroke, _ in
+            if keystroke.key == .escape {
+                consumedKeys.append(keystroke.key)
+                return true
+            }
+            return false
+        }
+
+        XCTAssertTrue(monitor.start())
+        let primaryTap = try XCTUnwrap(backend.primaryTaps.first)
+
+        let passwordKey = try XCTUnwrap(
+            CGEvent(keyboardEventSource: nil, virtualKey: KeyCode.p.virtualKeyCode, keyDown: true)
+        )
+        XCTAssertNotNil(primaryTap.deliver(type: .keyDown, event: passwordKey))
+        XCTAssertTrue(observedKeys.isEmpty, "keyObserver must not be invoked when Secure Event Input is enabled")
+
+        let hotkeyEvent = try XCTUnwrap(
+            CGEvent(keyboardEventSource: nil, virtualKey: KeyCode.escape.virtualKeyCode, keyDown: true)
+        )
+        XCTAssertNil(primaryTap.deliver(type: .keyDown, event: hotkeyEvent))
+        XCTAssertEqual(consumedKeys, [.escape])
+
+        isSecureInput.value = false
+        let normalKey = try XCTUnwrap(
+            CGEvent(keyboardEventSource: nil, virtualKey: KeyCode.a.virtualKeyCode, keyDown: true)
+        )
+        XCTAssertNotNil(primaryTap.deliver(type: .keyDown, event: normalKey))
+        XCTAssertEqual(observedKeys, [.a])
+    }
 }

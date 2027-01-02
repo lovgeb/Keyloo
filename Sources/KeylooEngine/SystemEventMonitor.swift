@@ -289,6 +289,7 @@ public final class SystemEventMonitor: @unchecked Sendable {
     private let lock = NSLock()
     private var state = State()
     private let backend: EventTapBackend
+    private let isSecureEventInputEnabled: @Sendable () -> Bool
 
     public var isTapActive: Bool {
         lock.withLock { state.isTapActive }
@@ -375,8 +376,14 @@ public final class SystemEventMonitor: @unchecked Sendable {
         self.init(backend: LiveEventTapBackend())
     }
 
-    init(backend: EventTapBackend) {
+    init(
+        backend: EventTapBackend,
+        isSecureEventInputEnabled: @escaping @Sendable () -> Bool = {
+            SecureTextFieldGuard.isSecureEventInputEnabled()
+        }
+    ) {
         self.backend = backend
+        self.isSecureEventInputEnabled = isSecureEventInputEnabled
     }
 
     deinit {
@@ -573,7 +580,7 @@ public final class SystemEventMonitor: @unchecked Sendable {
                 }
 
                 let isAutorepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
-                if !isAutorepeat, let observer = observer {
+                if !isAutorepeat, !isSecureEventInputEnabled(), let observer = observer {
                     let chars = Self.extractUnicodeString(from: event)
                     observer(keystroke, chars, now)
                 }

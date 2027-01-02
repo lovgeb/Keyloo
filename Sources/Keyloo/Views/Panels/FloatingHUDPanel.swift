@@ -50,9 +50,6 @@ public final class FloatingHUDPanel: FloatingHostingPanel {
                     onDismissBrowserScopeNotice: { [weak appState] in
                         appState?.dismissBrowserScopeNotice()
                     },
-                    onRepickElement: { [weak appState] failure in
-                        appState?.repickFailedElement(failure)
-                    },
                     onRetryFailure: { [weak appState] failure in
                         appState?.retryFailedMacro(failure)
                     },
@@ -204,10 +201,6 @@ public final class FloatingHUDPanel: FloatingHostingPanel {
         !hasPositioned || !isFrameVisible(frame, on: visibleFrames)
     }
 
-    public func isVisibleOnAnyScreen(screens: [NSScreen] = NSScreen.screens) -> Bool {
-        Self.isFrameVisible(frame, on: screens.map(\.visibleFrame))
-    }
-
     public func positionNearTopCenter() {
         guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
         let visible = screen.visibleFrame
@@ -236,7 +229,6 @@ private struct FloatingHUDView: View {
     let onOpenAccessibility: @MainActor () -> Void
     let onOpenAutomationSettings: @MainActor () -> Void
     let onDismissBrowserScopeNotice: @MainActor () -> Void
-    let onRepickElement: @MainActor (MacroRunFailure) -> Void
     let onRetryFailure: @MainActor (MacroRunFailure) -> Void
     let onInspectFailure: @MainActor (MacroRunFailure) -> Void
     let onDismissFailure: @MainActor () -> Void
@@ -256,6 +248,20 @@ private struct FloatingHUDView: View {
             && !runner.isRunning
             && runner.lastFailure == nil
             && feedbackStore.browserScopeNotice?.showsOpenSettingsButton == true
+    }
+
+    private var isShowingEmphasizedBorder: Bool {
+        isShowingFailure || isShowingBrowserScopeWarning
+    }
+
+    private var surfaceBorderColor: Color? {
+        if isShowingFailure {
+            return KeylooTheme.recordIcon
+        }
+        if isShowingBrowserScopeWarning {
+            return KeylooTheme.statusWarning
+        }
+        return nil
     }
 
     var body: some View {
@@ -283,20 +289,10 @@ private struct FloatingHUDView: View {
             maxHeight: maxPanelHeight(),
             alignment: .leading
         )
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(.ultraThickMaterial)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(
-                    isShowingFailure
-                        ? KeylooTheme.recordIcon.opacity(0.65)
-                        : (isShowingBrowserScopeWarning
-                            ? KeylooTheme.statusWarning.opacity(0.65)
-                            : KeylooTheme.floatingPanelBorder),
-                    lineWidth: (isShowingFailure || isShowingBrowserScopeWarning) ? 1.2 : 0.8
-                )
+        .keylooFloatingPanelSurface(
+            borderColor: surfaceBorderColor,
+            isEmphasized: isShowingEmphasizedBorder,
+            lineWidth: isShowingEmphasizedBorder ? 1.2 : 0.8
         )
         .background(
             GeometryReader { proxy in

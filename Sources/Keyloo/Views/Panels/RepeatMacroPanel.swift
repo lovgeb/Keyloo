@@ -11,6 +11,7 @@ public final class RepeatMacroPanel: FloatingHostingPanel {
             contentSize: NSSize(width: KeylooLayoutBounds.repeatSheetIdealWidth, height: 156),
             styleMask: [.titled, .fullSizeContentView],
             sizingOptions: [.intrinsicContentSize],
+            isInteractive: true,
             makePlaceholderContent: {
                 AnyView(
                     EmptyView().frame(
@@ -22,15 +23,7 @@ public final class RepeatMacroPanel: FloatingHostingPanel {
                 )
             }
         )
-        titleVisibility = .hidden
-        titlebarAppearsTransparent = true
-        standardWindowButton(.closeButton)?.isHidden = true
-        standardWindowButton(.miniaturizeButton)?.isHidden = true
-        standardWindowButton(.zoomButton)?.isHidden = true
     }
-
-    public override var canBecomeKey: Bool { true }
-    public override var canBecomeMain: Bool { false }
 
     public func positionAndFocus(for macro: Macro) {
         let appState = self.appState
@@ -45,14 +38,7 @@ public final class RepeatMacroPanel: FloatingHostingPanel {
             )
         }
         layoutHostedViewIfNeeded(resizeToFittingSize: true)
-        if let screen = NSScreen.main {
-            let visible = screen.visibleFrame
-            let x = visible.midX - frame.width / 2
-            let y = visible.midY + visible.height * 0.12 - frame.height / 2
-            setFrameOrigin(NSPoint(x: x, y: y))
-        }
-        makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        presentCenteredInUpperThird()
     }
 
     public override func resignKey() {
@@ -171,14 +157,7 @@ private struct RepeatMacroPanelView: View {
             idealWidth: KeylooLayoutBounds.repeatSheetIdealWidth,
             maxWidth: KeylooLayoutBounds.repeatSheetMaxWidth
         )
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(.ultraThickMaterial)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(KeylooTheme.floatingPanelBorder, lineWidth: 0.8)
-        )
+        .keylooFloatingPanelSurface(cornerRadius: 16, lineWidth: 0.8)
         .onAppear {
             isCountFocused = true
         }

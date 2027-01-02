@@ -3,8 +3,9 @@ import Combine
 import Foundation
 import Keyloo
 import KeylooCore
-import KeylooEngine
 import XCTest
+
+@testable import KeylooEngine
 
 private final class LockedBox<Value>: @unchecked Sendable {
     private let lock = NSLock()
@@ -909,5 +910,129 @@ final class AppIconCacheTests: XCTestCase {
 
         // Unmatched query returns empty array
         XCTAssertTrue(RunningAppsStore.filterApps(apps, query: "nonexistent-app-xyz").isEmpty)
+    }
+
+    @MainActor
+    func testRawInstalledWebBrowsersExtractsMetadataAndNormalizesDuplicatesAndOrder() async throws {
+        let fileManager = FileManager.default
+        let tempDir = fileManager.temporaryDirectory.appendingPathComponent(
+            "KeylooWebBrowsersTest-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        try fileManager.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: tempDir) }
+
+        func createMockBrowser(
+            name: String,
+            bundleID: String?,
+            displayName: String? = nil,
+            bundleName: String? = nil
+        ) throws -> URL {
+            let appURL = tempDir.appendingPathComponent(name, isDirectory: true)
+            let contentsURL = appURL.appendingPathComponent("Contents", isDirectory: true)
+            try fileManager.createDirectory(at: contentsURL, withIntermediateDirectories: true)
+            var plist: [String: Any] = ["CFBundlePackageType": "APPL"]
+            if let bundleID = bundleID {
+                plist["CFBundleIdentifier"] = bundleID
+            }
+            if let displayName = displayName {
+                plist["CFBundleDisplayName"] = displayName
+            }
+            if let bundleName = bundleName {
+                plist["CFBundleName"] = bundleName
+            }
+            let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            try data.write(to: contentsURL.appendingPathComponent("Info.plist"))
+            return appURL
+        }
+
+        let safariURL = try createMockBrowser(
+            name: "Safari.app",
+            bundleID: "  com.apple.Safari  ",
+            displayName: "  Safari  "
+        )
+        let chromeURL = try createMockBrowser(
+            name: "Chrome.app",
+            bundleID: "com.google.Chrome",
+            displayName: "   \t\n ",
+            bundleName: "  chrome  "
+        )
+        let firefoxURL = try createMockBrowser(
+            name: "Firefox.app",
+            bundleID: "org.mozilla.firefox",
+            displayName: "",
+            bundleName: "   "
+        )
+        let duplicateSafariURL = try createMockBrowser(
+            name: "SafariDuplicate.app",
+            bundleID: "COM.APPLE.SAFARI",
+            displayName: "Safari Duplicate"
+        )
+        let arcURL = try createMockBrowser(
+            name: "Arc.app",
+            bundleID: "company.thebrowser.Browser"
+        )
+        let noBundleIDURL = try createMockBrowser(
+            name: "NoBundleID.app",
+            bundleID: nil,
+            displayName: "Broken"
+        )
+        let blankBundleIDURL = try createMockBrowser(
+            name: "BlankBundleID.app",
+            bundleID: "   ",
+            displayName: "Blank ID"
+        )
+        let nonAppURL = tempDir.appendingPathComponent("NotAnApp.txt")
+        try Data("not an app".utf8).write(to: nonAppURL)
+
+        let bundleURLs = [
+            safariURL,
+            chromeURL,
+            firefoxURL,
+            duplicateSafariURL,
+            arcURL,
+            noBundleIDURL,
+            blankBundleIDURL,
+            nonAppURL
+        ]
+
+        let raw = AppIconCache.rawInstalledWebBrowsers(from: bundleURLs)
+        XCTAssertEqual(
+            raw.map { $0.bundleID },
+            [
+                "com.apple.Safari",
+                "com.google.Chrome",
+                "org.mozilla.firefox",
+                "COM.APPLE.SAFARI",
+                "company.thebrowser.Browser"
+            ]
+        )
+        XCTAssertEqual(
+            raw.map { $0.name },
+            ["Safari", "chrome", "Firefox", "Safari Duplicate", "Arc"]
+        )
+
+        let cache = AppIconCache(
+            iconLoader: { _ in nil },
+            webBrowsersProvider: { AppIconCache.rawInstalledWebBrowsers(from: bundleURLs) },
+            notificationCenter: NotificationCenter()
+        )
+        _ = cache.installedWebBrowsers()
+        await cache.waitForPendingWebBrowserLoads()
+
+        let normalized = cache.installedWebBrowsers()
+        XCTAssertEqual(
+            normalized.map { $0.bundleID },
+            [
+                "company.thebrowser.Browser",
+                "com.google.Chrome",
+                "org.mozilla.firefox",
+                "com.apple.Safari"
+            ]
+        )
+        XCTAssertEqual(
+            normalized.map { $0.name },
+            ["Arc", "chrome", "Firefox", "Safari"]
+        )
     }
 }

@@ -72,11 +72,6 @@ public final class AppState {
         set { selectionStore.isRepeatSheetVisible = newValue }
     }
 
-    public var repeatTargetMacroID: UUID? {
-        get { selectionStore.repeatTargetMacroID }
-        set { selectionStore.repeatTargetMacroID = newValue }
-    }
-
     public var isRecordingHotkey: Bool = false {
         didSet {
             syncMacroTriggerSuppression()
@@ -95,31 +90,6 @@ public final class AppState {
     public var statusMessage: String? {
         get { feedbackStore.statusMessage }
         set { feedbackStore.statusMessage = newValue }
-    }
-
-    public var browserScopeNotice: BrowserScopeNotice? {
-        get { feedbackStore.browserScopeNotice }
-        set { feedbackStore.browserScopeNotice = newValue }
-    }
-
-    public var alertTitle: String? {
-        get { feedbackStore.alertTitle }
-        set { feedbackStore.alertTitle = newValue }
-    }
-
-    public var alertMessage: String? {
-        get { feedbackStore.alertMessage }
-        set { feedbackStore.alertMessage = newValue }
-    }
-
-    public var alertPrimaryAction: AlertRecoveryAction? {
-        get { feedbackStore.alertPrimaryAction }
-        set { feedbackStore.alertPrimaryAction = newValue }
-    }
-
-    public var alertSecondaryAction: AlertRecoveryAction? {
-        get { feedbackStore.alertSecondaryAction }
-        set { feedbackStore.alertSecondaryAction = newValue }
     }
 
     public var pendingImportPlan: MacroImportPlan? {
@@ -1236,7 +1206,6 @@ public final class AppState {
             )
             activeAppWhenRepeatOpened = resolved.activeApp
         }
-        repeatTargetMacroID = macro.id
         isRepeatSheetVisible = true
         onShowRepeatPanel?(macro)
     }
@@ -1244,7 +1213,6 @@ public final class AppState {
     public func hideRepeatPanel(restorePreviousApp: Bool = false) {
         let previousApp = activeAppWhenRepeatOpened
         isRepeatSheetVisible = false
-        repeatTargetMacroID = nil
         activeAppWhenRepeatOpened = nil
         onHideRepeatPanel?()
         if restorePreviousApp {
@@ -1735,20 +1703,6 @@ extension AppState {
         }
     }
 
-    public func canRepickFailedAction(for failure: MacroRunFailure) -> Bool {
-        guard failure.errorKind == .elementNotFound,
-            let actionID = failure.failedActionID,
-            let macro = macros.first(where: { $0.id == failure.macroID }),
-            let action = macro.actions.first(where: { $0.id == actionID })
-        else {
-            return false
-        }
-        if case .systemClick = action.kind {
-            return true
-        }
-        return false
-    }
-
     public func inspectFailure(_ failure: MacroRunFailure) {
         selectedMacroID = failure.macroID
         if let actionID = failure.failedActionID {
@@ -1773,19 +1727,6 @@ extension AppState {
         errorHUDDismissTask?.cancel()
         errorHUDDismissTask = nil
         runMacro(macro)
-    }
-
-    public func repickFailedElement(_ failure: MacroRunFailure) {
-        guard let actionID = failure.failedActionID,
-            canRepickFailedAction(for: failure)
-        else {
-            inspectFailure(failure)
-            return
-        }
-        dismissRunFailure()
-        selectedMacroID = failure.macroID
-        selectionStore.highlightAction(actionID)
-        repickClickElement(actionID: actionID, in: failure.macroID)
     }
 }
 

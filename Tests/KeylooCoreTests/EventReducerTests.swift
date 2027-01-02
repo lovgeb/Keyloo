@@ -12,20 +12,20 @@ final class EventReducerTests: XCTestCase {
             .init(
                 timestamp: 1.0, app: notesApp,
                 payload: .keyDown(
-                    keystroke: Keystroke(key: .h, modifiers: [.shift]), characters: "H", clipboardText: nil)),
+                    keystroke: Keystroke(key: .h, modifiers: [.shift]), characters: "H")),
             .init(
                 timestamp: 1.1, app: notesApp,
-                payload: .keyDown(keystroke: Keystroke(key: .i), characters: "i", clipboardText: nil)),
+                payload: .keyDown(keystroke: Keystroke(key: .i), characters: "i")),
             .init(
                 timestamp: 1.2, app: notesApp,
-                payload: .keyDown(keystroke: Keystroke(key: .x), characters: "x", clipboardText: nil)),
+                payload: .keyDown(keystroke: Keystroke(key: .x), characters: "x")),
             .init(
                 timestamp: 1.3, app: notesApp,
-                payload: .keyDown(keystroke: Keystroke(key: .delete), characters: nil, clipboardText: nil)),
+                payload: .keyDown(keystroke: Keystroke(key: .delete), characters: nil)),
             .init(
                 timestamp: 1.4, app: notesApp,
                 payload: .keyDown(
-                    keystroke: Keystroke(key: .one, modifiers: [.shift]), characters: "!", clipboardText: nil))
+                    keystroke: Keystroke(key: .one, modifiers: [.shift]), characters: "!"))
         ]
 
         let actions = EventReducer.reduce(events)
@@ -38,10 +38,10 @@ final class EventReducerTests: XCTestCase {
         let events: [RecordedRawEvent] = [
             .init(
                 timestamp: 1.0, app: notesApp,
-                payload: .keyDown(keystroke: Keystroke(key: .a), characters: "a", clipboardText: nil)),
+                payload: .keyDown(keystroke: Keystroke(key: .a), characters: "a")),
             .init(
                 timestamp: 1.1, app: notesApp,
-                payload: .keyDown(keystroke: Keystroke(key: .delete), characters: nil, clipboardText: nil))
+                payload: .keyDown(keystroke: Keystroke(key: .delete), characters: nil))
         ]
 
         let actions = EventReducer.reduce(events)
@@ -52,18 +52,18 @@ final class EventReducerTests: XCTestCase {
         let events: [RecordedRawEvent] = [
             .init(
                 timestamp: 1.0, app: notesApp,
-                payload: .keyDown(keystroke: Keystroke(key: .o), characters: "o", clipboardText: nil)),
+                payload: .keyDown(keystroke: Keystroke(key: .o), characters: "o")),
             .init(
                 timestamp: 1.1, app: notesApp,
-                payload: .keyDown(keystroke: Keystroke(key: .k), characters: "k", clipboardText: nil)),
+                payload: .keyDown(keystroke: Keystroke(key: .k), characters: "k")),
             .init(
                 timestamp: 1.2, app: notesApp,
                 payload: .keyDown(
-                    keystroke: Keystroke(key: .v, modifiers: [.command]), characters: "v", clipboardText: "hello")),
+                    keystroke: Keystroke(key: .v, modifiers: [.command]), characters: "v")),
             .init(
                 timestamp: 1.3, app: notesApp,
                 payload: .keyDown(
-                    keystroke: Keystroke(key: .s, modifiers: [.command]), characters: "s", clipboardText: nil))
+                    keystroke: Keystroke(key: .s, modifiers: [.command]), characters: "s"))
         ]
 
         let actions = EventReducer.reduce(events)
@@ -304,40 +304,40 @@ final class EventReducerTests: XCTestCase {
             .init(
                 timestamp: 1.3, app: notesApp,
                 payload: .keyDown(
-                    keystroke: Keystroke(key: .h, modifiers: [.shift]), characters: "H", clipboardText: nil)),
+                    keystroke: Keystroke(key: .h, modifiers: [.shift]), characters: "H")),
             .init(
                 timestamp: 1.4, app: notesApp,
-                payload: .keyDown(keystroke: Keystroke(key: .i), characters: "i", clipboardText: nil)),
+                payload: .keyDown(keystroke: Keystroke(key: .i), characters: "i")),
             .init(
                 timestamp: 1.5, app: notesApp,
-                payload: .keyDown(keystroke: Keystroke(key: .delete), characters: nil, clipboardText: nil)),
+                payload: .keyDown(keystroke: Keystroke(key: .delete), characters: nil)),
             .init(
                 timestamp: 1.6, app: notesApp,
-                payload: .keyDown(keystroke: Keystroke(key: .delete), characters: nil, clipboardText: nil)),
+                payload: .keyDown(keystroke: Keystroke(key: .delete), characters: nil)),
             // Backspace on empty buffer becomes a systemKeystroke
             .init(
                 timestamp: 1.7, app: notesApp,
-                payload: .keyDown(keystroke: Keystroke(key: .delete), characters: nil, clipboardText: nil)),
+                payload: .keyDown(keystroke: Keystroke(key: .delete), characters: nil)),
             // Typing across app change flushes previous buffer
             .init(
                 timestamp: 1.8, app: notesApp,
-                payload: .keyDown(keystroke: Keystroke(key: .o), characters: "o", clipboardText: nil)),
+                payload: .keyDown(keystroke: Keystroke(key: .o), characters: "o")),
             .init(
                 timestamp: 1.9, app: notesApp,
-                payload: .keyDown(keystroke: Keystroke(key: .k), characters: "k", clipboardText: nil)),
+                payload: .keyDown(keystroke: Keystroke(key: .k), characters: "k")),
             .init(
                 timestamp: 2.0, app: safariApp,
                 payload: .keyDown(
-                    keystroke: Keystroke(key: .one, modifiers: [.shift]), characters: "!", clipboardText: nil)),
+                    keystroke: Keystroke(key: .one, modifiers: [.shift]), characters: "!")),
             // Cmd+V paste and Cmd+S shortcut
             .init(
                 timestamp: 2.1, app: safariApp,
                 payload: .keyDown(
-                    keystroke: Keystroke(key: .v, modifiers: [.command]), characters: "v", clipboardText: "secret")),
+                    keystroke: Keystroke(key: .v, modifiers: [.command]), characters: "v")),
             .init(
                 timestamp: 2.2, app: safariApp,
                 payload: .keyDown(
-                    keystroke: Keystroke(key: .s, modifiers: [.command]), characters: "s", clipboardText: nil)),
+                    keystroke: Keystroke(key: .s, modifiers: [.command]), characters: "s")),
             // Double, triple, and 4th click (4th starts a new action)
             .init(
                 timestamp: 3.0, app: notesApp,
@@ -385,10 +385,10 @@ final class EventReducerTests: XCTestCase {
             // Trailing text followed by long pause and more text (exercises wait insertion flushing activeTextBuffer)
             .init(
                 timestamp: 5.5, app: notesApp,
-                payload: .keyDown(keystroke: Keystroke(key: .a), characters: "a", clipboardText: nil)),
+                payload: .keyDown(keystroke: Keystroke(key: .a), characters: "a")),
             .init(
                 timestamp: 8.2, app: notesApp,
-                payload: .keyDown(keystroke: Keystroke(key: .b), characters: "b", clipboardText: nil))
+                payload: .keyDown(keystroke: Keystroke(key: .b), characters: "b"))
         ]
 
         let optionSets: [ReducerOptions] = [
@@ -522,19 +522,19 @@ final class EventReducerTests: XCTestCase {
                 events.append(
                     .init(
                         timestamp: timestamp, app: app,
-                        payload: .keyDown(keystroke: Keystroke(key: .delete), characters: nil, clipboardText: nil)))
+                        payload: .keyDown(keystroke: Keystroke(key: .delete), characters: nil)))
             case 19:
                 events.append(
                     .init(
                         timestamp: timestamp, app: app,
                         payload: .keyDown(
-                            keystroke: Keystroke(key: .s, modifiers: [.command]), characters: "s", clipboardText: nil)))
+                            keystroke: Keystroke(key: .s, modifiers: [.command]), characters: "s")))
             default:
                 let (code, char) = letters[i % letters.count]
                 events.append(
                     .init(
                         timestamp: timestamp, app: app,
-                        payload: .keyDown(keystroke: Keystroke(key: code), characters: char, clipboardText: nil)))
+                        payload: .keyDown(keystroke: Keystroke(key: code), characters: char)))
             }
         }
         return events
@@ -572,37 +572,37 @@ final class EventReducerTests: XCTestCase {
             // German QWERTZ: physical Y key produces "z", physical Z key produces "y"
             .init(
                 timestamp: 1.0, app: notesApp,
-                payload: .keyDown(keystroke: Keystroke(key: .y), characters: "z", clipboardText: nil)),
+                payload: .keyDown(keystroke: Keystroke(key: .y), characters: "z")),
             .init(
                 timestamp: 1.1, app: notesApp,
-                payload: .keyDown(keystroke: Keystroke(key: .z), characters: "y", clipboardText: nil)),
+                payload: .keyDown(keystroke: Keystroke(key: .z), characters: "y")),
             // French AZERTY: physical Q key produces "a", physical W key produces "z"
             .init(
                 timestamp: 1.2, app: notesApp,
-                payload: .keyDown(keystroke: Keystroke(key: .q), characters: "a", clipboardText: nil)),
+                payload: .keyDown(keystroke: Keystroke(key: .q), characters: "a")),
             .init(
                 timestamp: 1.3, app: notesApp,
-                payload: .keyDown(keystroke: Keystroke(key: .w), characters: "z", clipboardText: nil)),
+                payload: .keyDown(keystroke: Keystroke(key: .w), characters: "z")),
             // Dvorak: physical S key produces "o"
             .init(
                 timestamp: 1.4, app: notesApp,
-                payload: .keyDown(keystroke: Keystroke(key: .s), characters: "o", clipboardText: nil)),
+                payload: .keyDown(keystroke: Keystroke(key: .s), characters: "o")),
             // Caps Lock active (no Shift modifier, uppercase OS Unicode string)
             .init(
                 timestamp: 1.5, app: notesApp,
-                payload: .keyDown(keystroke: Keystroke(key: .a), characters: "A", clipboardText: nil)),
+                payload: .keyDown(keystroke: Keystroke(key: .a), characters: "A")),
             // Nil fallback falls back to KeyCode.character(withShift:)
             .init(
                 timestamp: 1.6, app: notesApp,
                 payload: .keyDown(
-                    keystroke: Keystroke(key: .b, modifiers: [.shift]), characters: nil, clipboardText: nil)),
+                    keystroke: Keystroke(key: .b, modifiers: [.shift]), characters: nil)),
             // Control character (Escape) and macOS PUA function key (Up Arrow 0xF700) stay .systemKeystroke
             .init(
                 timestamp: 1.7, app: notesApp,
-                payload: .keyDown(keystroke: Keystroke(key: .escape), characters: "\u{1B}", clipboardText: nil)),
+                payload: .keyDown(keystroke: Keystroke(key: .escape), characters: "\u{1B}")),
             .init(
                 timestamp: 1.8, app: notesApp,
-                payload: .keyDown(keystroke: Keystroke(key: .upArrow), characters: "\u{F700}", clipboardText: nil))
+                payload: .keyDown(keystroke: Keystroke(key: .upArrow), characters: "\u{F700}"))
         ]
 
         let actions = EventReducer.reduce(events)
@@ -616,37 +616,34 @@ final class EventReducerTests: XCTestCase {
         let events: [RecordedRawEvent] = [
             .init(
                 timestamp: 1.0, app: notesApp,
-                payload: .keyDown(keystroke: Keystroke(key: .m), characters: "m", clipboardText: nil)),
+                payload: .keyDown(keystroke: Keystroke(key: .m), characters: "m")),
             // German QWERTZ Option+L -> "@"
             .init(
                 timestamp: 1.1, app: notesApp,
                 payload: .keyDown(
-                    keystroke: Keystroke(key: .l, modifiers: [.option]), characters: "@", clipboardText: nil)),
+                    keystroke: Keystroke(key: .l, modifiers: [.option]), characters: "@")),
             // Option+Shift+2 -> "€"
             .init(
                 timestamp: 1.2, app: notesApp,
                 payload: .keyDown(
                     keystroke: Keystroke(key: .two, modifiers: [.option, .shift]),
-                    characters: "€",
-                    clipboardText: nil)),
+                    characters: "€")),
             // Option+LeftArrow (PUA scalar) must flush text and remain .systemKeystroke
             .init(
                 timestamp: 1.3, app: notesApp,
                 payload: .keyDown(
-                    keystroke: Keystroke(key: .leftArrow, modifiers: [.option]), characters: "\u{F702}",
-                    clipboardText: nil)),
+                    keystroke: Keystroke(key: .leftArrow, modifiers: [.option]), characters: "\u{F702}")),
             // Option+Delete (control char) must remain .systemKeystroke
             .init(
                 timestamp: 1.4, app: notesApp,
                 payload: .keyDown(
                     keystroke: Keystroke(key: .delete, modifiers: [.option]),
-                    characters: "\u{7F}",
-                    clipboardText: nil)),
+                    characters: "\u{7F}")),
             // Option+key with nil characters must remain .systemKeystroke
             .init(
                 timestamp: 1.5, app: notesApp,
                 payload: .keyDown(
-                    keystroke: Keystroke(key: .x, modifiers: [.option]), characters: nil, clipboardText: nil))
+                    keystroke: Keystroke(key: .x, modifiers: [.option]), characters: nil))
         ]
 
         let actions = EventReducer.reduce(events)
@@ -806,10 +803,10 @@ final class EventReducerTests: XCTestCase {
                 )),
             .init(
                 timestamp: 1.2, app: notesApp,
-                payload: .keyDown(keystroke: Keystroke(key: .a), characters: "a", clipboardText: nil)),
+                payload: .keyDown(keystroke: Keystroke(key: .a), characters: "a")),
             .init(
                 timestamp: 1.3, app: notesApp,
-                payload: .keyDown(keystroke: Keystroke(key: .b), characters: "b", clipboardText: nil)),
+                payload: .keyDown(keystroke: Keystroke(key: .b), characters: "b")),
             .init(
                 timestamp: 1.4, app: notesApp,
                 payload: .scrollWheel(deltaX: 0, deltaY: -5, screenPoint: CodablePoint(x: 100, y: 100), modifiers: []))
@@ -843,13 +840,13 @@ final class EventReducerTests: XCTestCase {
             .init(timestamp: 1.6, app: safariApp, payload: .appActivated(app: safariApp, windowTitle: "Tab")),
             .init(
                 timestamp: 1.7, app: safariApp,
-                payload: .keyDown(keystroke: Keystroke(key: .c), characters: "c", clipboardText: nil)),
+                payload: .keyDown(keystroke: Keystroke(key: .c), characters: "c")),
             .init(
                 timestamp: 1.8, app: safariApp,
-                payload: .keyDown(keystroke: Keystroke(key: .delete), characters: nil, clipboardText: nil)),
+                payload: .keyDown(keystroke: Keystroke(key: .delete), characters: nil)),
             .init(
                 timestamp: 1.9, app: safariApp,
-                payload: .keyDown(keystroke: Keystroke(key: .d), characters: "d", clipboardText: nil))
+                payload: .keyDown(keystroke: Keystroke(key: .d), characters: "d"))
         ]
 
         var reducer = IncrementalEventReducer(options: options)

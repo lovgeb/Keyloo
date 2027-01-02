@@ -36,7 +36,6 @@ public final class MacroSelectionStore: ObservableObject {
     @Published public var highlightedActionID: UUID?
     @Published public private(set) var highlightRevision: UInt64 = 0
     @Published public var isRepeatSheetVisible: Bool = false
-    @Published public var repeatTargetMacroID: UUID?
 
     public init() {}
 
@@ -264,7 +263,7 @@ public struct BrowserScopeNotice: Equatable, Identifiable, Sendable {
     }
 }
 
-/// Domain store for transient status toasts, actionable browser scope notices, and modal alerts.
+/// Domain store for transient status toasts and actionable browser scope notices.
 @MainActor
 public final class FeedbackStore: ObservableObject {
     public static let defaultToastDurationSeconds: TimeInterval = 2.6
@@ -274,21 +273,10 @@ public final class FeedbackStore: ObservableObject {
     @Published public var statusActionTitle: String?
     public var statusAction: (@MainActor () -> Void)?
     @Published public var browserScopeNotice: BrowserScopeNotice?
-    @Published public var alertTitle: String?
-    @Published public var alertMessage: String?
-    @Published public var alertPrimaryAction: AlertRecoveryAction?
-    @Published public var alertSecondaryAction: AlertRecoveryAction?
 
     private var toastTask: Task<Void, Never>?
 
     public init() {}
-
-    public func clearAlert() {
-        alertTitle = nil
-        alertMessage = nil
-        alertPrimaryAction = nil
-        alertSecondaryAction = nil
-    }
 
     public func presentToast(
         _ message: String,

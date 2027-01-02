@@ -294,13 +294,7 @@ public enum AXElementInspector {
     ) -> AXUIElement? {
         guard AXIsProcessTrusted(), !shouldAbort() else { return nil }
         let axApp = AXUIElementCreateApplication(pid)
-        guard
-            let root = copyElement(axApp, kAXFocusedWindowAttribute)
-                ?? copyElement(axApp, kAXMainWindowAttribute)
-                ?? Optional(axApp)
-        else {
-            return nil
-        }
+        let root = copyElement(axApp, kAXFocusedWindowAttribute) ?? copyElement(axApp, kAXMainWindowAttribute) ?? axApp
 
         return findElement(
             matching: target,

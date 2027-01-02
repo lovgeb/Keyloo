@@ -12,6 +12,7 @@ public struct SearchableAppPickerView: View {
     private let selectedBundleID: String?
     private let listMinHeight: CGFloat
     private let listMaxHeight: CGFloat
+    private let chooseAppPanelMessage: String
     private let onSelect: @MainActor (RunningAppInfo) -> Void
 
     @State private var searchText: String = ""
@@ -22,12 +23,14 @@ public struct SearchableAppPickerView: View {
         runningAppsStore: RunningAppsStore? = nil,
         listMinHeight: CGFloat = KeylooLayoutBounds.scopePopoverListMinHeight,
         listMaxHeight: CGFloat = KeylooLayoutBounds.scopePopoverListMaxHeight,
+        chooseAppPanelMessage: String = "Choose an application.",
         onSelect: @escaping @MainActor (RunningAppInfo) -> Void
     ) {
         self.selectedBundleID = selectedBundleID
         self._runningAppsStore = ObservedObject(wrappedValue: runningAppsStore ?? .shared)
         self.listMinHeight = listMinHeight
         self.listMaxHeight = listMaxHeight
+        self.chooseAppPanelMessage = chooseAppPanelMessage
         self.onSelect = onSelect
     }
 
@@ -169,7 +172,7 @@ public struct SearchableAppPickerView: View {
         panel.allowedContentTypes = [.applicationBundle]
         panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
         panel.prompt = "Choose"
-        panel.message = "Choose an application."
+        panel.message = chooseAppPanelMessage
 
         guard panel.runModal() == .OK, let url = panel.url else {
             return

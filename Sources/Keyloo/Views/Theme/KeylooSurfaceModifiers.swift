@@ -86,31 +86,39 @@ public struct KeylooInputSurfaceModifier: ViewModifier {
 public struct KeylooFloatingPanelSurfaceModifier: ViewModifier {
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
+    private let cornerRadius: CGFloat
     private let borderColor: Color?
     private let isEmphasized: Bool
+    private let lineWidth: CGFloat?
 
     public init(
+        cornerRadius: CGFloat = KeylooTheme.CornerRadius.floatingPanel,
         borderColor: Color? = nil,
-        isEmphasized: Bool = false
+        isEmphasized: Bool = false,
+        lineWidth: CGFloat? = nil
     ) {
+        self.cornerRadius = cornerRadius
         self.borderColor = borderColor
         self.isEmphasized = isEmphasized
+        self.lineWidth = lineWidth
     }
 
     public func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: KeylooTheme.CornerRadius.floatingPanel, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let resolvedBorderColor: Color = {
             if let borderColor {
                 return colorSchemeContrast == .increased ? borderColor : borderColor.opacity(0.65)
             }
-            return colorSchemeContrast == .increased
-                ? KeylooTheme.controlBorder
-                : Color.white.opacity(0.25)
+            return KeylooTheme.floatingPanelBorder
         }()
-        let resolvedLineWidth =
-            isEmphasized
-            ? KeylooTheme.BorderWidth.active
-            : KeylooTheme.BorderWidth.hairline
+        let resolvedLineWidth: CGFloat = {
+            if let lineWidth {
+                return lineWidth
+            }
+            return isEmphasized
+                ? KeylooTheme.BorderWidth.active
+                : KeylooTheme.BorderWidth.hairline
+        }()
 
         content
             .background(shape.fill(.ultraThickMaterial))
@@ -148,13 +156,17 @@ extension View {
     }
 
     public func keylooFloatingPanelSurface(
+        cornerRadius: CGFloat = KeylooTheme.CornerRadius.floatingPanel,
         borderColor: Color? = nil,
-        isEmphasized: Bool = false
+        isEmphasized: Bool = false,
+        lineWidth: CGFloat? = nil
     ) -> some View {
         modifier(
             KeylooFloatingPanelSurfaceModifier(
+                cornerRadius: cornerRadius,
                 borderColor: borderColor,
-                isEmphasized: isEmphasized
+                isEmphasized: isEmphasized,
+                lineWidth: lineWidth
             )
         )
     }

@@ -439,7 +439,6 @@ public final class UndoRedoManager<State: Equatable> {
     public var canUndo: Bool { !undoStack.isEmpty }
     public var canRedo: Bool { !redoStack.isEmpty }
     public var undoCount: Int { undoStack.count }
-    public var redoCount: Int { redoStack.count }
 
     public func record(previousState: State, newState: State, coalescingKey: String? = nil) {
         guard previousState != newState else { return }

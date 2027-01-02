@@ -14,7 +14,6 @@ private final class TestSecretStore: URLTriggerSecretStore {
 
     func loadSecret() throws -> String? { secret }
     func saveSecret(_ secret: String) throws { self.secret = secret }
-    func deleteSecret() throws { self.secret = nil }
 }
 
 private final class RecordingActionExecutor: MacroActionExecutor, @unchecked Sendable {

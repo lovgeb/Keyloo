@@ -11,6 +11,7 @@ public final class ConflictPalettePanel: FloatingHostingPanel {
             contentSize: NSSize(width: KeylooLayoutBounds.conflictPaletteIdealWidth, height: 220),
             styleMask: [.titled, .fullSizeContentView],
             sizingOptions: [.intrinsicContentSize],
+            isInteractive: true,
             makePlaceholderContent: {
                 AnyView(
                     EmptyView().frame(
@@ -22,15 +23,7 @@ public final class ConflictPalettePanel: FloatingHostingPanel {
                 )
             }
         )
-        titleVisibility = .hidden
-        titlebarAppearsTransparent = true
-        standardWindowButton(.closeButton)?.isHidden = true
-        standardWindowButton(.miniaturizeButton)?.isHidden = true
-        standardWindowButton(.zoomButton)?.isHidden = true
     }
-
-    public override var canBecomeKey: Bool { true }
-    public override var canBecomeMain: Bool { false }
 
     public func positionAndFocus() {
         let appState = self.appState
@@ -43,14 +36,7 @@ public final class ConflictPalettePanel: FloatingHostingPanel {
             )
         }
         layoutHostedViewIfNeeded(resizeToFittingSize: true)
-        if let screen = NSScreen.main {
-            let visible = screen.visibleFrame
-            let x = visible.midX - frame.width / 2
-            let y = visible.midY + visible.height * 0.12 - frame.height / 2
-            setFrameOrigin(NSPoint(x: x, y: y))
-        }
-        makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        presentCenteredInUpperThird()
     }
 
     public override func resignKey() {
@@ -160,14 +146,7 @@ private struct ConflictPaletteView: View {
             idealWidth: KeylooLayoutBounds.conflictPaletteIdealWidth,
             maxWidth: KeylooLayoutBounds.conflictPaletteMaxWidth
         )
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(.ultraThickMaterial)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(KeylooTheme.floatingPanelBorder, lineWidth: 0.8)
-        )
+        .keylooFloatingPanelSurface(lineWidth: 0.8)
         .onAppear {
             selectedIndex = 0
             announceSelection(at: 0)
