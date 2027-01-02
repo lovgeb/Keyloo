@@ -118,8 +118,8 @@ public enum ShellScriptService {
             throw ShellScriptError.launchFailed(error.localizedDescription)
         }
 
-        let stdout = String(decoding: result.stdout, as: UTF8.self)
-        let stderr = String(decoding: result.stderr, as: UTF8.self)
+        let stdout = decodeOutput(result.stdout)
+        let stderr = decodeOutput(result.stderr)
 
         if result.terminationStatus != 0 {
             throw ShellScriptError.nonZeroExit(status: result.terminationStatus, stderr: stderr)
@@ -157,7 +157,7 @@ public enum ShellScriptService {
             if result.terminationStatus == 0 {
                 return ShellScriptSyntaxResult(succeeded: true)
             }
-            let stderr = String(decoding: result.stderr, as: UTF8.self)
+            let stderr = decodeOutput(result.stderr)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let message = stderr.isEmpty ? "Syntax error (exit \(result.terminationStatus))." : stderr
             return ShellScriptSyntaxResult(succeeded: false, errorMessage: message)
@@ -168,6 +168,12 @@ public enum ShellScriptService {
         } catch {
             return ShellScriptSyntaxResult(succeeded: false, errorMessage: error.localizedDescription)
         }
+    }
+
+    private static func decodeOutput(_ data: Data) -> String {
+        String(data: data, encoding: .utf8)
+            ?? String(data: data, encoding: .isoLatin1)
+            ?? ""
     }
 
     static func executionArguments(for script: String, shell: ShellInterpreter) -> [String] {

@@ -124,10 +124,11 @@ final class ShellScriptActionTests: XCTestCase {
             trimTrailingNewline: false
         )
         let lowData = try JSONEncoder().encode(rawLow)
+        let lowJSON = try XCTUnwrap(String(data: lowData, encoding: .utf8))
         let wrapperJSON = """
             {
               "id": "\(UUID().uuidString)",
-              "kind": \(String(decoding: lowData, as: UTF8.self)),
+              "kind": \(lowJSON),
               "waitBeforeSeconds": 0,
               "shouldAutoLaunchApp": false,
               "isEnabled": true
