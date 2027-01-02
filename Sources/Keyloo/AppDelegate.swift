@@ -1,3 +1,4 @@
+import AppIntents
 import AppKit
 import KeylooCore
 import SwiftUI
@@ -19,6 +20,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private var repeatMacroPanel: RepeatMacroPanel?
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
+        let state = appState
+        AppDependencyManager.shared.add(dependency: state)
+        KeylooShortcutsProvider.updateAppShortcutParameters()
+        AppleScriptTriggerBridge.shared.appState = state
         wireCallbacks()
         setupMainMenu()
         appState.refreshLoginItemStatus()
@@ -244,8 +249,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             cancelButton.keyEquivalent = "\u{1b}"
         }
 
+        if let toggleOption = presentation.toggleOption {
+            alert.showsSuppressionButton = true
+            alert.suppressionButton?.title = toggleOption.title
+            alert.suppressionButton?.state = toggleOption.defaultChecked ? .on : .off
+        }
+
         let handleResponse: @MainActor (NSApplication.ModalResponse) -> Void = { response in
-            responseHandlers[response]?()
+            guard let handler = responseHandlers[response] else { return }
+            if let toggleOption = presentation.toggleOption {
+                toggleOption.onToggle(alert.suppressionButton?.state == .on)
+            }
+            handler()
         }
 
         let hostWindow: NSWindow?

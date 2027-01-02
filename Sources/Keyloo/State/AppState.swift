@@ -1370,9 +1370,11 @@ public final class AppState {
     @discardableResult
     public func copyRunURLFromLauncher(_ macro: Macro) -> (success: Bool, message: String) {
         guard preferences.enableURLTriggers else {
-            let message = "Enable URL triggers in Settings → General first"
-            AccessibilityAnnouncer.shared.announce(message, priority: .medium)
-            return (false, message)
+            if isQuickLauncherVisible {
+                hideQuickLauncher(restorePreviousApp: false)
+            }
+            promptEnableURLTriggersAndCopy(for: macro)
+            return (false, "Confirm URL trigger setup to copy run URL")
         }
         guard copyRunURL(for: macro) else {
             return (false, statusMessage ?? "Failed to copy run URL")
@@ -1543,7 +1545,7 @@ public final class AppState {
     @discardableResult
     public func copyRunURL(for macro: Macro) -> Bool {
         guard preferences.enableURLTriggers else {
-            showToast("Enable URL triggers in Settings → General before copying a run URL")
+            promptEnableURLTriggersAndCopy(for: macro)
             return false
         }
         guard let secret = ensureURLTriggerSecret() else {

@@ -120,12 +120,42 @@ public struct PreferencesView: View {
                 }
             }
 
-            Section("URL Triggers") {
-                Toggle("Allow external keyloo:// URL triggers", isOn: $preferencesStore.preferences.enableURLTriggers)
+            Section("External Triggers") {
+                VStack(alignment: .leading, spacing: 4) {
+                    LabeledContent("Apple Shortcuts & Siri") {
+                        StatusBadge("Ready", tone: .success)
+                    }
+                    Text(
+                        "Use the \"Run Macro\" and \"List Macros\" actions in Apple Shortcuts, Siri, or Spotlight."
+                    )
+                    .font(KeylooTypography.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(
+                        "Allow AppleScript triggers",
+                        isOn: $preferencesStore.preferences.enableAppleScriptTriggers
+                    )
+                    Text(
+                        "Lets external scripts and launchers (Stream Deck, Raycast, LaunchBar) list and run "
+                            + "macros via AppleScript. macOS prompts for Automation permission per app."
+                    )
+                    .font(KeylooTypography.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Toggle(
+                    "Allow external keyloo:// URL triggers",
+                    isOn: $preferencesStore.preferences.enableURLTriggers
+                )
                 if preferencesStore.preferences.enableURLTriggers {
                     Toggle(
                         "Ask for confirmation before running URL triggers",
-                        isOn: $preferencesStore.preferences.confirmURLTriggers)
+                        isOn: $preferencesStore.preferences.confirmURLTriggers
+                    )
                     LabeledContent {
                         Button("Regenerate Token") {
                             appState.regenerateURLTriggerSecret()

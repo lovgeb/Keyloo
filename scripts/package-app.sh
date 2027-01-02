@@ -42,8 +42,42 @@ rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 cp "$BIN_PATH" "$MACOS_DIR/$APP_NAME"
 cp "Resources/Info.plist" "$CONTENTS_DIR/Info.plist"
+cp "Resources/Keyloo.sdef" "$RESOURCES_DIR/Keyloo.sdef"
 cp "$ICON_PATH" "$RESOURCES_DIR/AppIcon.icns"
 printf 'APPL????' > "$CONTENTS_DIR/PkgInfo"
+
+echo "==> Extracting AppIntents metadata"
+if ! xcrun --find appintentsmetadataprocessor >/dev/null 2>&1; then
+  echo "Error: xcrun appintentsmetadataprocessor not found (full Xcode toolchain required)" >&2
+  exit 1
+fi
+DEV_DIR="$(xcode-select -p)"
+TOOLCHAIN_DIR="$DEV_DIR/Toolchains/XcodeDefault.xctoolchain"
+SDK_ROOT="$(xcrun --sdk macosx --show-sdk-path)"
+HOST_ARCH="$(uname -m)"
+TARGET_TRIPLE="${HOST_ARCH}-apple-macosx13.0"
+APPINTENTS_SOURCES=()
+while IFS= read -r -d '' swift_file; do
+  APPINTENTS_SOURCES+=("$swift_file")
+done < <(find "Sources/Keyloo" -name '*.swift' -print0 | sort -z)
+if [[ ${#APPINTENTS_SOURCES[@]} -eq 0 ]]; then
+  echo "Error: no Swift source files found under Sources/Keyloo" >&2
+  exit 1
+fi
+xcrun appintentsmetadataprocessor \
+  --output "$RESOURCES_DIR" \
+  --toolchain-dir "$TOOLCHAIN_DIR" \
+  --module-name "$APP_NAME" \
+  --sdk-root "$SDK_ROOT" \
+  --platform-family macOS \
+  --deployment-target 13.0 \
+  --target-triple "$TARGET_TRIPLE" \
+  --binary-file "$BIN_PATH" \
+  --source-files "${APPINTENTS_SOURCES[@]}"
+if [[ ! -d "$RESOURCES_DIR/Metadata.appintents" ]]; then
+  echo "Error: Metadata.appintents was not generated in $RESOURCES_DIR" >&2
+  exit 1
+fi
 
 if [[ -n "${RELEASE_VERSION:-}" ]]; then
   VERSION_CLEAN="$(bash scripts/validate.sh semver "$RELEASE_VERSION")"

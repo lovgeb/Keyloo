@@ -76,10 +76,14 @@
 	<true/>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSAppleScriptEnabled</key>
+	<true/>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Keyloo needs Automation permission to run AppleScripts and control apps when executing macros.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright © 2026 Keyloo. Local native macOS automation.</string>
+	<key>OSAScriptingDefinition</key>
+	<string>Keyloo.sdef</string>
 	<key>UTExportedTypeDeclarations</key>
 	<array>
 		<dict>

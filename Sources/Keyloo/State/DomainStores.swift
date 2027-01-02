@@ -78,6 +78,7 @@ public struct KeylooPreferences: Codable, Equatable {
 
     public var enableURLTriggers: Bool = false
     public var confirmURLTriggers: Bool = true
+    public var enableAppleScriptTriggers: Bool = false
 
     public static let defaultQuickLauncherHotkey = Keystroke(key: .space, modifiers: [.option, .command])
     public static let defaultQuickRecordHotkey = Keystroke(key: .r, modifiers: [.control, .option, .command])
@@ -102,6 +103,7 @@ public struct KeylooPreferences: Codable, Equatable {
         case insertWaitThresholdSeconds
         case enableURLTriggers
         case confirmURLTriggers
+        case enableAppleScriptTriggers
         case quickLauncherHotkey
         case quickRecordHotkey
         case runLastRecordedHotkey
@@ -121,6 +123,8 @@ public struct KeylooPreferences: Codable, Equatable {
             try container.decodeIfPresent(Double.self, forKey: .insertWaitThresholdSeconds) ?? 2.0
         self.enableURLTriggers = try container.decodeIfPresent(Bool.self, forKey: .enableURLTriggers) ?? false
         self.confirmURLTriggers = try container.decodeIfPresent(Bool.self, forKey: .confirmURLTriggers) ?? true
+        self.enableAppleScriptTriggers =
+            try container.decodeIfPresent(Bool.self, forKey: .enableAppleScriptTriggers) ?? false
         self.quickLauncherHotkey =
             container.contains(.quickLauncherHotkey)
             ? try container.decodeIfPresent(Keystroke.self, forKey: .quickLauncherHotkey)
@@ -152,6 +156,7 @@ public struct KeylooPreferences: Codable, Equatable {
         try container.encode(insertWaitThresholdSeconds, forKey: .insertWaitThresholdSeconds)
         try container.encode(enableURLTriggers, forKey: .enableURLTriggers)
         try container.encode(confirmURLTriggers, forKey: .confirmURLTriggers)
+        try container.encode(enableAppleScriptTriggers, forKey: .enableAppleScriptTriggers)
         try container.encode(quickLauncherHotkey, forKey: .quickLauncherHotkey)
         try container.encode(quickRecordHotkey, forKey: .quickRecordHotkey)
         try container.encode(runLastRecordedHotkey, forKey: .runLastRecordedHotkey)
@@ -215,23 +220,43 @@ public struct AlertRecoveryAction {
     }
 }
 
+/// Optional checkbox toggle displayed on a modal alert (for example, opting out of per-run URL prompts).
+public struct AlertToggleOption {
+    public let title: String
+    public let defaultChecked: Bool
+    public let onToggle: @MainActor (Bool) -> Void
+
+    public init(
+        title: String,
+        defaultChecked: Bool = false,
+        onToggle: @escaping @MainActor (Bool) -> Void
+    ) {
+        self.title = title
+        self.defaultChecked = defaultChecked
+        self.onToggle = onToggle
+    }
+}
+
 /// Structured alert payload including optional recovery action buttons.
 public struct AlertPresentation {
     public let title: String
     public let message: String
     public let primaryAction: AlertRecoveryAction?
     public let secondaryAction: AlertRecoveryAction?
+    public let toggleOption: AlertToggleOption?
 
     public init(
         title: String,
         message: String,
         primaryAction: AlertRecoveryAction? = nil,
-        secondaryAction: AlertRecoveryAction? = nil
+        secondaryAction: AlertRecoveryAction? = nil,
+        toggleOption: AlertToggleOption? = nil
     ) {
         self.title = title
         self.message = message
         self.primaryAction = primaryAction
         self.secondaryAction = secondaryAction
+        self.toggleOption = toggleOption
     }
 }
 

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd">
+<dictionary title="Keyloo Terminology">
+    <suite name="Keyloo Suite" code="Kylo" description="Commands for listing and running Keyloo macros.">
+        <command name="run macro" code="KylorunM" description="Run a Keyloo macro by name or UUID.">
+            <cocoa class="KeylooRunMacroScriptCommand"/>
+            <direct-parameter type="text" description="The macro name or UUID string to run."/>
+            <parameter name="repeat count" code="rcnt" type="integer" optional="yes" description="Optional number of times to repeat the macro.">
+                <cocoa key="repeatCount"/>
+            </parameter>
+            <result type="text" description="Execution summary for the completed macro."/>
+        </command>
+        <command name="list macros" code="KylolstM" description="Return the names of all saved Keyloo macros.">
+            <cocoa class="KeylooListMacrosScriptCommand"/>
+            <result description="List of saved macro names.">
+                <type type="text" list="yes"/>
+            </result>
+        </command>
+    </suite>
+</dictionary>
