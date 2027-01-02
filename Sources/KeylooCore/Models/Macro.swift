@@ -153,6 +153,7 @@ public struct Macro: Identifiable, Codable, Hashable, Sendable {
     public var stoppedRecordingAt: Date?
     public var keyboardShortcut: Keystroke?
     public var keyboardShortcutScope: ShortcutScope
+    public var typedStringTrigger: TypedStringTrigger?
     public var shouldResizeWindowsBeforeActions: Bool
     public var shouldConvertAllClicksToCoordinate: Bool
     public var allowURLTrigger: Bool
@@ -168,6 +169,7 @@ public struct Macro: Identifiable, Codable, Hashable, Sendable {
         case stoppedRecordingAt
         case keyboardShortcut
         case keyboardShortcutScope
+        case typedStringTrigger
         case shouldResizeWindowsBeforeActions
         case shouldConvertAllClicksToCoordinate
         case allowURLTrigger
@@ -184,6 +186,7 @@ public struct Macro: Identifiable, Codable, Hashable, Sendable {
         stoppedRecordingAt: Date? = nil,
         keyboardShortcut: Keystroke? = nil,
         keyboardShortcutScope: ShortcutScope = .global,
+        typedStringTrigger: TypedStringTrigger? = nil,
         shouldResizeWindowsBeforeActions: Bool = false,
         shouldConvertAllClicksToCoordinate: Bool = false,
         allowURLTrigger: Bool = false,
@@ -198,6 +201,7 @@ public struct Macro: Identifiable, Codable, Hashable, Sendable {
         self.stoppedRecordingAt = stoppedRecordingAt
         self.keyboardShortcut = keyboardShortcut
         self.keyboardShortcutScope = keyboardShortcutScope
+        self.typedStringTrigger = typedStringTrigger
         self.shouldResizeWindowsBeforeActions = shouldResizeWindowsBeforeActions
         self.shouldConvertAllClicksToCoordinate = shouldConvertAllClicksToCoordinate
         self.allowURLTrigger = allowURLTrigger
@@ -217,6 +221,10 @@ public struct Macro: Identifiable, Codable, Hashable, Sendable {
         self.keyboardShortcut = try container.decodeIfPresent(Keystroke.self, forKey: .keyboardShortcut)
         self.keyboardShortcutScope =
             try container.decodeIfPresent(ShortcutScope.self, forKey: .keyboardShortcutScope) ?? .global
+        self.typedStringTrigger = try container.decodeIfPresent(
+            TypedStringTrigger.self,
+            forKey: .typedStringTrigger
+        )
         self.shouldResizeWindowsBeforeActions =
             try container.decodeIfPresent(Bool.self, forKey: .shouldResizeWindowsBeforeActions) ?? false
         self.shouldConvertAllClicksToCoordinate =
@@ -236,6 +244,7 @@ public struct Macro: Identifiable, Codable, Hashable, Sendable {
         var ids = Set<String>()
         if let start = startingAppBundleID, !start.isEmpty { ids.insert(start) }
         if case .app(let bundleID, _) = keyboardShortcutScope { ids.insert(bundleID) }
+        if case .app(let bundleID, _) = typedStringTrigger?.scope { ids.insert(bundleID) }
         for action in actions {
             if let bundleID = action.appScope?.bundleID, !bundleID.isEmpty {
                 ids.insert(bundleID)

@@ -583,7 +583,7 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
         }
     }
 
-    private static func postLiveKeystroke(_ keystroke: Keystroke) {
+    public static func postLiveKeystroke(_ keystroke: Keystroke) {
         let source = CGEventSource(stateID: .hidSystemState)
         let vk = keystroke.key.virtualKeyCode
         let flags = keystroke.modifiers.cgEventFlags
@@ -595,6 +595,14 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
         if let up = CGEvent(keyboardEventSource: source, virtualKey: vk, keyDown: false) {
             up.flags = flags
             up.post(tap: .cghidEventTap)
+        }
+    }
+
+    public static func postBackspaces(count: Int) {
+        guard count > 0 else { return }
+        let deleteKeystroke = Keystroke(key: .delete)
+        for _ in 0..<count {
+            postLiveKeystroke(deleteKeystroke)
         }
     }
 

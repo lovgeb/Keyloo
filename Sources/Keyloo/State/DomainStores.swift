@@ -63,6 +63,7 @@ public final class MacroSearchStore: ObservableObject {
             macro.name.localizedCaseInsensitiveContains(q)
                 || (macro.keyboardShortcut?.displayString.localizedCaseInsensitiveContains(q) ?? false)
                 || macro.keyboardShortcutScope.displayName.localizedCaseInsensitiveContains(q)
+                || (macro.typedStringTrigger?.keyword.localizedCaseInsensitiveContains(q) ?? false)
         }
     }
 }
@@ -325,6 +326,7 @@ public final class LauncherStore: ObservableObject {
 public final class ConflictPaletteStore: ObservableObject {
     @Published public var isVisible: Bool = false
     @Published public var triggeredKeystroke: Keystroke?
+    @Published public var triggeredTypedString: TypedStringTrigger?
     @Published public var entries: [ConflictPaletteEntry] = []
     @Published public var activeAppWhenOpened: AppReference?
 

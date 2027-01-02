@@ -91,8 +91,26 @@ public final class AppState {
         }
     }
 
+    public var isEditingTypedStringTrigger: Bool = false {
+        didSet {
+            syncMacroTriggerSuppression()
+        }
+    }
+
+    internal var isDeletingTypedStringTrigger: Bool = false {
+        didSet {
+            syncMacroTriggerSuppression()
+        }
+    }
+
+    public var typedStringAutoDeleteHandler: ((Int) async -> Void)?
+
     private func syncMacroTriggerSuppression() {
-        shortcutRecognizer.suppressMacroTriggers = isRecordingHotkey || isConflictPaletteVisible
+        shortcutRecognizer.suppressMacroTriggers =
+            isRecordingHotkey
+            || isConflictPaletteVisible
+            || isEditingTypedStringTrigger
+            || isDeletingTypedStringTrigger
     }
 
     public var availableShortcuts: [String] {
@@ -310,6 +328,7 @@ public final class AppState {
         }
 
         shortcutRecognizer.onMacroConflictTriggered = { [weak self] matchedMacros in
+            let typedTrigger = self?.shortcutRecognizer.lastMatchedTypedStringTrigger
             Task { @MainActor [weak self] in
                 guard let self = self else { return }
                 let currentMacros = matchedMacros.compactMap { matched in
@@ -317,13 +336,26 @@ public final class AppState {
                 }
                 guard !currentMacros.isEmpty else { return }
                 if currentMacros.count == 1 {
-                    self.runMacro(currentMacros[0])
+                    if let typedTrigger, let trigger = currentMacros[0].typedStringTrigger {
+                        await self.runTypedStringMacro(currentMacros[0], trigger: trigger)
+                    } else {
+                        self.runMacro(currentMacros[0])
+                    }
                     return
                 }
-                let keystroke = currentMacros.first?.keyboardShortcut ?? matchedMacros.first?.keyboardShortcut
-                self.showConflictPalette(for: currentMacros, keystroke: keystroke)
+                let keystroke =
+                    typedTrigger == nil
+                    ? (currentMacros.first?.keyboardShortcut ?? matchedMacros.first?.keyboardShortcut)
+                    : nil
+                self.showConflictPalette(
+                    for: currentMacros,
+                    keystroke: keystroke,
+                    typedStringTrigger: typedTrigger
+                )
             }
         }
+
+        setupTypedStringTriggerObservers()
 
         let abortableFlag = self.abortableModeFlag
         shortcutRecognizer.shouldConsumeDoubleEscapeAbort = {
@@ -680,10 +712,16 @@ public final class AppState {
 
         let shortcutChanged = previousMacro.keyboardShortcut != updatedMacro.keyboardShortcut
         let scopeChanged = previousMacro.keyboardShortcutScope != updatedMacro.keyboardShortcutScope
-        let hadOrHasShortcut = previousMacro.keyboardShortcut != nil || updatedMacro.keyboardShortcut != nil
+        let typedTriggerChanged = previousMacro.typedStringTrigger != updatedMacro.typedStringTrigger
+        let hadOrHasShortcut =
+            previousMacro.keyboardShortcut != nil
+            || updatedMacro.keyboardShortcut != nil
+            || previousMacro.typedStringTrigger != nil
+            || updatedMacro.typedStringTrigger != nil
         let shortcutBearingNameChanged = hadOrHasShortcut && previousMacro.name != updatedMacro.name
-        let needsMacroHotkeySync = shortcutChanged || scopeChanged
-        let needsConflictRevisionBump = shortcutChanged || scopeChanged || shortcutBearingNameChanged
+        let needsMacroHotkeySync = shortcutChanged || scopeChanged || typedTriggerChanged
+        let needsConflictRevisionBump =
+            shortcutChanged || scopeChanged || typedTriggerChanged || shortcutBearingNameChanged
 
         let previousList = macros
         var nextList = previousList
@@ -863,6 +901,7 @@ public final class AppState {
         copy.id = UUID()
         copy.name = "\(macro.name) Copy"
         copy.keyboardShortcut = nil
+        copy.typedStringTrigger = nil
         copy.runLogs = []
         copy.actions = macro.actions.map { action in
             var a = action
@@ -883,7 +922,9 @@ public final class AppState {
     }
 
     public func deleteMacro(_ macro: Macro) {
-        let removedHadShortcut = macros.contains { $0.id == macro.id && $0.keyboardShortcut != nil }
+        let removedHadShortcut = macros.contains {
+            $0.id == macro.id && ($0.keyboardShortcut != nil || $0.typedStringTrigger != nil)
+        }
         let previous = macros
         var next = previous
         next.removeAll { $0.id == macro.id }
@@ -913,7 +954,8 @@ public final class AppState {
         guard orderChanged else { return }
 
         let movedShortcutBearingMacro = source.contains { idx in
-            idx < previous.count && previous[idx].keyboardShortcut != nil
+            idx < previous.count
+                && (previous[idx].keyboardShortcut != nil || previous[idx].typedStringTrigger != nil)
         }
         undoRedo.recordUnchecked(previousState: previous)
         macros = next
@@ -1380,59 +1422,8 @@ public final class AppState {
         return (true, "Copied run URL for \"\(macro.name)\"")
     }
 
-    // MARK: - Conflict Palette
-
-    public func showConflictPalette(for tiedMacros: [Macro], keystroke: Keystroke? = nil) {
-        guard tiedMacros.count >= 2 else {
-            if let single = tiedMacros.first {
-                runMacro(single)
-            }
-            return
-        }
-        if isQuickLauncherVisible {
-            hideQuickLauncher(restorePreviousApp: false)
-        }
-        let front = NSWorkspace.shared.frontmostApplication
-        let frontRef = front.map { AXElementInspector.appReference(from: $0) }
-        let context = QuickLauncherContext.resolve(
-            frontmostApp: frontRef,
-            selfBundleID: Bundle.main.bundleIdentifier,
-            cachedWebsiteHost: nil
-        )
-        conflictPaletteStore.activeAppWhenOpened = context.activeApp
-        conflictPaletteStore.triggeredKeystroke = keystroke ?? tiedMacros.first?.keyboardShortcut
-        conflictPaletteStore.entries = ConflictPaletteAllocator.assignTriggerKeys(to: tiedMacros)
-        isConflictPaletteVisible = true
-        onShowConflictPalette?()
-    }
-
-    public func hideConflictPalette(restorePreviousApp: Bool = false) {
-        let previousApp = conflictPaletteStore.activeAppWhenOpened
-        isConflictPaletteVisible = false
-        conflictPaletteStore.entries = []
-        conflictPaletteStore.triggeredKeystroke = nil
-        conflictPaletteStore.activeAppWhenOpened = nil
-        onHideConflictPalette?()
-        if restorePreviousApp {
-            reactivateApp(previousApp)
-        }
-    }
-
-    public func runMacroFromConflictPalette(_ macro: Macro) {
-        let previousApp = conflictPaletteStore.activeAppWhenOpened
-        hideConflictPalette(restorePreviousApp: false)
-        if reactivateApp(previousApp) {
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 100_000_000)
-                self.runMacro(macro)
-            }
-        } else {
-            runMacro(macro)
-        }
-    }
-
     @discardableResult
-    private func reactivateApp(_ appRef: AppReference?) -> Bool {
+    internal func reactivateApp(_ appRef: AppReference?) -> Bool {
         guard let bundleID = appRef?.bundleID,
             let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
                 .first(where: { !$0.isTerminated })

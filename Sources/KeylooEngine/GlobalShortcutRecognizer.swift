@@ -38,11 +38,28 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
         var hasWebsiteScope: Bool = false
     }
 
+    private struct TypedStringEntry {
+        let macro: Macro
+        let trigger: TypedStringTrigger
+        let normalizedWebsiteHost: String?
+    }
+
+    private struct TypedStringBucket {
+        var entries: [TypedStringEntry] = []
+        var hasAppOrWebsiteScope: Bool = false
+        var hasWebsiteScope: Bool = false
+    }
+
     private struct State {
         var globalActions: [RegisteredGlobalAction] = []
         var macros: [Macro] = []
         var globalActionsByKeystroke: [NormalizedKeystroke: RegisteredGlobalAction] = [:]
         var macrosByKeystroke: [NormalizedKeystroke: MacroBucket] = [:]
+        var typedStringBucketsByLowercasedKeyword: [String: TypedStringBucket] = [:]
+        var typedStringLengthsDescending: [Int] = []
+        var maxTypedTriggerLength: Int = 0
+        var typedCharacterBuffer: [Character] = []
+        var lastTypedCharacterTime: TimeInterval?
         var macroIndexRebuildCount: Int = 0
         var globalActionIndexRebuildCount: Int = 0
         var suppressMacroTriggers: Bool = false
@@ -50,6 +67,7 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
         var isWaitingForCyborg: Bool = false
         var cyborgContinueHotkey: Keystroke = Keystroke(key: .return, modifiers: [.control, .option])
         var onMacroTriggered: ((Macro) -> Void)?
+        var onTypedStringMacroTriggered: ((Macro, TypedStringTrigger) -> Void)?
         var onMacroConflictTriggered: (([Macro]) -> Void)?
         var onDoubleEscapeAbort: (() -> Void)?
         var onCyborgEnterPressed: (() -> Void)?
@@ -58,6 +76,7 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
         var activeAppBundleIDProvider: (() -> String?)?
         var cachedFrontmostBundleID: String?
         var lastEscapeTime: TimeInterval?
+        var lastMatchedTypedStringTrigger: TypedStringTrigger?
         var lastWebsiteScopeBlockedNoticeByBundleID: [String: TimeInterval] = [:]
     }
 
@@ -65,6 +84,8 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
     private var state = State()
     private let doubleEscapeWindow: TimeInterval = 0.45
     private let websiteScopeBlockedThrottleInterval: TimeInterval
+    private let typedStringIdleTimeout: TimeInterval
+    private let secureTextFieldChecker: @Sendable () -> Bool
     private let noticeQueue: DispatchQueue
     private var workspaceObserver: NSObjectProtocol?
 
@@ -96,9 +117,21 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
         get { lock.withLock { state.macros } }
         set {
             let index = Self.buildMacroIndex(newValue)
+            let typedIndex = Self.buildTypedStringIndex(newValue)
             lock.withLock {
                 state.macros = newValue
                 state.macrosByKeystroke = index
+                state.typedStringBucketsByLowercasedKeyword = typedIndex.buckets
+                state.typedStringLengthsDescending = typedIndex.lengthsDescending
+                state.maxTypedTriggerLength = typedIndex.maxLength
+                if state.maxTypedTriggerLength == 0 {
+                    state.typedCharacterBuffer.removeAll(keepingCapacity: false)
+                    state.lastTypedCharacterTime = nil
+                } else if state.typedCharacterBuffer.count > state.maxTypedTriggerLength {
+                    state.typedCharacterBuffer.removeFirst(
+                        state.typedCharacterBuffer.count - state.maxTypedTriggerLength
+                    )
+                }
                 state.macroIndexRebuildCount += 1
             }
         }
@@ -107,7 +140,15 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
     /// When true, swallows keypresses for macro execution or hotkey recording without firing macros.
     public var suppressMacroTriggers: Bool {
         get { lock.withLock { state.suppressMacroTriggers } }
-        set { lock.withLock { state.suppressMacroTriggers = newValue } }
+        set {
+            lock.withLock {
+                state.suppressMacroTriggers = newValue
+                if newValue {
+                    state.typedCharacterBuffer.removeAll(keepingCapacity: false)
+                    state.lastTypedCharacterTime = nil
+                }
+            }
+        }
     }
 
     /// When true, intercepts Return/Enter to advance a Cyborg Wait prompt.
@@ -131,6 +172,19 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
     public var onMacroTriggered: ((Macro) -> Void)? {
         get { lock.withLock { state.onMacroTriggered } }
         set { lock.withLock { state.onMacroTriggered = newValue } }
+    }
+
+    /// Optional callback invoked when a single macro is triggered via its `typedStringTrigger`.
+    /// Falls back to `onMacroTriggered` when `nil`.
+    public var onTypedStringMacroTriggered: ((Macro, TypedStringTrigger) -> Void)? {
+        get { lock.withLock { state.onTypedStringMacroTriggered } }
+        set { lock.withLock { state.onTypedStringMacroTriggered = newValue } }
+    }
+
+    /// The `TypedStringTrigger` associated with the most recent trigger dispatch, or `nil` if the
+    /// most recent dispatch came from a keyboard shortcut.
+    public var lastMatchedTypedStringTrigger: TypedStringTrigger? {
+        lock.withLock { state.lastMatchedTypedStringTrigger }
     }
 
     public var onMacroConflictTriggered: (([Macro]) -> Void)? {
@@ -180,6 +234,10 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
         browserHostCache: ActiveBrowserHostCache = ActiveBrowserHostCache(),
         activeAppBundleIDProvider: (() -> String?)? = nil,
         websiteScopeBlockedThrottleInterval: TimeInterval = 15.0,
+        typedStringIdleTimeout: TimeInterval = 5.0,
+        secureTextFieldChecker: @escaping @Sendable () -> Bool = {
+            SecureTextFieldGuard.isFocusedElementSecureTextField()
+        },
         noticeQueue: DispatchQueue = DispatchQueue(
             label: "app.keyloo.shortcut-recognizer.notices",
             qos: .utility
@@ -187,6 +245,8 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
     ) {
         self.browserHostCache = browserHostCache
         self.websiteScopeBlockedThrottleInterval = max(0, websiteScopeBlockedThrottleInterval)
+        self.typedStringIdleTimeout = max(0, typedStringIdleTimeout)
+        self.secureTextFieldChecker = secureTextFieldChecker
         self.noticeQueue = noticeQueue
         self.state.activeAppBundleIDProvider = activeAppBundleIDProvider
 
@@ -217,9 +277,22 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
     }
 
     /// Updates the cached frontmost application bundle identifier (thread-safe).
+    /// Clears any buffered typed-string characters when the active application changes.
     public func updateCachedFrontmostBundleID(_ bundleID: String?) {
         lock.withLock {
-            state.cachedFrontmostBundleID = bundleID
+            if state.cachedFrontmostBundleID != bundleID {
+                state.cachedFrontmostBundleID = bundleID
+                state.typedCharacterBuffer.removeAll(keepingCapacity: false)
+                state.lastTypedCharacterTime = nil
+            }
+        }
+    }
+
+    /// Discards any buffered typed-string characters from volatile in-memory state.
+    public func clearTypedStringBuffer() {
+        lock.withLock {
+            state.typedCharacterBuffer.removeAll(keepingCapacity: false)
+            state.lastTypedCharacterTime = nil
         }
     }
 
@@ -343,15 +416,18 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
 
         switch decision {
         case .doubleEscape(let handler, let shouldConsume):
+            clearTypedStringBuffer()
             let consumed = shouldConsume?() ?? false
             handler?()
             return consumed
 
         case .cyborgContinue(let handler):
+            clearTypedStringBuffer()
             handler?()
             return true
 
         case .globalAction(let handler):
+            clearTypedStringBuffer()
             handler()
             return true
 
@@ -389,9 +465,19 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
                 normalizedActiveWebsiteHost: normalizedActiveHost
             )
             if matched.count == 1 {
+                lock.withLock {
+                    state.lastMatchedTypedStringTrigger = nil
+                    state.typedCharacterBuffer.removeAll(keepingCapacity: false)
+                    state.lastTypedCharacterTime = nil
+                }
                 onMacroTriggered?(matched[0])
                 return true
             } else if matched.count > 1 {
+                lock.withLock {
+                    state.lastMatchedTypedStringTrigger = nil
+                    state.typedCharacterBuffer.removeAll(keepingCapacity: false)
+                    state.lastTypedCharacterTime = nil
+                }
                 if let onMacroConflictTriggered {
                     onMacroConflictTriggered(matched)
                 } else {
@@ -499,6 +585,296 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
                     bestSpecificity = specificity
                 } else {
                     bestMatches.append(entry.macro)
+                }
+            }
+        }
+
+        return bestMatches
+    }
+
+    /// Processes a non-autorepeat `keyDown` event and its decoded Unicode characters against the
+    /// rolling in-memory buffer for typed string triggers.
+    public func handleTypedKey(
+        _ keystroke: Keystroke,
+        characters: String?,
+        now: TimeInterval = Date().timeIntervalSince1970
+    ) {
+        let shouldContinue: Bool = lock.withLock {
+            guard state.maxTypedTriggerLength > 0 else {
+                return false
+            }
+            if state.suppressMacroTriggers
+                || keystroke.modifiers.hasNonShiftModifier
+                || Self.isBufferClearingKey(keystroke.key)
+            {
+                state.typedCharacterBuffer.removeAll(keepingCapacity: false)
+                state.lastTypedCharacterTime = nil
+                return false
+            }
+            return true
+        }
+        guard shouldContinue else { return }
+
+        if secureTextFieldChecker() {
+            clearTypedStringBuffer()
+            return
+        }
+
+        struct CandidateGroup {
+            let entries: [TypedStringEntry]
+            let hasAppOrWebsiteScope: Bool
+            let hasWebsiteScope: Bool
+        }
+
+        struct MatchSnapshot {
+            let candidates: [CandidateGroup]
+            let provider: (() -> String?)?
+            let cachedBundleID: String?
+            let onMacroTriggered: ((Macro) -> Void)?
+            let onTypedStringMacroTriggered: ((Macro, TypedStringTrigger) -> Void)?
+            let onMacroConflictTriggered: (([Macro]) -> Void)?
+            let onWebsiteScopeBlocked: ((WebsiteScopeBlockedReason) -> Void)?
+        }
+
+        let snapshot: MatchSnapshot? = lock.withLock {
+            guard state.maxTypedTriggerLength > 0, !state.suppressMacroTriggers else {
+                state.typedCharacterBuffer.removeAll(keepingCapacity: false)
+                state.lastTypedCharacterTime = nil
+                return nil
+            }
+
+            if let lastTime = state.lastTypedCharacterTime {
+                let elapsed = now - lastTime
+                if elapsed < 0 || elapsed > typedStringIdleTimeout {
+                    state.typedCharacterBuffer.removeAll(keepingCapacity: false)
+                    state.lastTypedCharacterTime = nil
+                }
+            }
+
+            if keystroke.key == .delete {
+                if !state.typedCharacterBuffer.isEmpty {
+                    state.typedCharacterBuffer.removeLast()
+                }
+                state.lastTypedCharacterTime = state.typedCharacterBuffer.isEmpty ? nil : now
+                return nil
+            }
+
+            guard let characters,
+                !characters.isEmpty,
+                !characters.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
+            else {
+                state.typedCharacterBuffer.removeAll(keepingCapacity: false)
+                state.lastTypedCharacterTime = nil
+                return nil
+            }
+
+            state.typedCharacterBuffer.append(contentsOf: characters)
+            if state.typedCharacterBuffer.count > state.maxTypedTriggerLength {
+                state.typedCharacterBuffer.removeFirst(
+                    state.typedCharacterBuffer.count - state.maxTypedTriggerLength
+                )
+            }
+            state.lastTypedCharacterTime = now
+
+            var candidates: [CandidateGroup] = []
+            for length in state.typedStringLengthsDescending where length <= state.typedCharacterBuffer.count {
+                let rawSuffix = String(state.typedCharacterBuffer.suffix(length))
+                let lowerSuffix = rawSuffix.lowercased()
+                guard let bucket = state.typedStringBucketsByLowercasedKeyword[lowerSuffix] else {
+                    continue
+                }
+                let caseMatched = bucket.entries.filter { entry in
+                    !entry.trigger.isCaseSensitive || entry.trigger.keyword == rawSuffix
+                }
+                guard !caseMatched.isEmpty else { continue }
+                candidates.append(
+                    CandidateGroup(
+                        entries: caseMatched,
+                        hasAppOrWebsiteScope: bucket.hasAppOrWebsiteScope,
+                        hasWebsiteScope: bucket.hasWebsiteScope
+                    )
+                )
+            }
+
+            guard !candidates.isEmpty else { return nil }
+
+            return MatchSnapshot(
+                candidates: candidates,
+                provider: state.activeAppBundleIDProvider,
+                cachedBundleID: state.cachedFrontmostBundleID,
+                onMacroTriggered: state.onMacroTriggered,
+                onTypedStringMacroTriggered: state.onTypedStringMacroTriggered,
+                onMacroConflictTriggered: state.onMacroConflictTriggered,
+                onWebsiteScopeBlocked: state.onWebsiteScopeBlocked
+            )
+        }
+
+        guard let snapshot else { return }
+
+        var resolvedAppID: String?
+        var hasResolvedAppID = false
+        var resolvedLookupState: BrowserHostLookupState = .unavailable
+        var resolvedNormalizedHost: String?
+        var hasResolvedWebsiteHost = false
+
+        for candidate in snapshot.candidates {
+            if candidate.hasAppOrWebsiteScope && !hasResolvedAppID {
+                resolvedAppID = snapshot.provider != nil ? snapshot.provider?() : snapshot.cachedBundleID
+                hasResolvedAppID = true
+            }
+            if candidate.hasWebsiteScope && !hasResolvedWebsiteHost {
+                resolvedLookupState = browserHostCache.cachedLookupState(for: resolvedAppID)
+                if case .host(let rawHost) = resolvedLookupState, !rawHost.isEmpty {
+                    resolvedNormalizedHost = ShortcutScope.normalizeHost(rawHost)
+                } else {
+                    resolvedNormalizedHost = nil
+                }
+                hasResolvedWebsiteHost = true
+            }
+
+            let matched = resolveTypedStringEntries(
+                in: candidate.entries,
+                activeAppBundleID: candidate.hasAppOrWebsiteScope ? resolvedAppID : nil,
+                normalizedActiveWebsiteHost: candidate.hasWebsiteScope ? resolvedNormalizedHost : nil
+            )
+
+            if !matched.isEmpty {
+                let primaryTrigger = matched[0].trigger
+                lock.withLock {
+                    state.typedCharacterBuffer.removeAll(keepingCapacity: false)
+                    state.lastTypedCharacterTime = nil
+                    state.lastMatchedTypedStringTrigger = primaryTrigger
+                }
+                if matched.count == 1 {
+                    if let onTypedStringMacroTriggered = snapshot.onTypedStringMacroTriggered {
+                        onTypedStringMacroTriggered(matched[0].macro, primaryTrigger)
+                    } else {
+                        snapshot.onMacroTriggered?(matched[0].macro)
+                    }
+                } else if let onMacroConflictTriggered = snapshot.onMacroConflictTriggered {
+                    onMacroConflictTriggered(matched.map(\.macro))
+                } else if let onTypedStringMacroTriggered = snapshot.onTypedStringMacroTriggered {
+                    onTypedStringMacroTriggered(matched[0].macro, primaryTrigger)
+                } else {
+                    snapshot.onMacroTriggered?(matched[0].macro)
+                }
+                return
+            }
+
+            if candidate.hasWebsiteScope {
+                switch resolvedLookupState {
+                case .automationDenied(let bundleID):
+                    emitWebsiteScopeBlockedIfAllowed(
+                        .automationDenied(bundleID: bundleID),
+                        bundleID: bundleID,
+                        now: now,
+                        handler: snapshot.onWebsiteScopeBlocked
+                    )
+                case .unsupportedBrowser(let bundleID):
+                    emitWebsiteScopeBlockedIfAllowed(
+                        .unsupportedBrowser(bundleID: bundleID),
+                        bundleID: bundleID,
+                        now: now,
+                        handler: snapshot.onWebsiteScopeBlocked
+                    )
+                case .host, .unavailable:
+                    break
+                }
+            }
+        }
+    }
+
+    private static func isBufferClearingKey(_ key: KeyCode) -> Bool {
+        switch key {
+        case .return, .keypadEnter, .tab, .escape, .forwardDelete,
+            .home, .end, .pageUp, .pageDown,
+            .leftArrow, .rightArrow, .upArrow, .downArrow,
+            .help, .keypadClear,
+            .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10,
+            .f11, .f12, .f13, .f14, .f15, .f16, .f17, .f18, .f19, .f20:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func buildTypedStringIndex(
+        _ macros: [Macro]
+    ) -> (buckets: [String: TypedStringBucket], lengthsDescending: [Int], maxLength: Int) {
+        var buckets: [String: TypedStringBucket] = [:]
+        var lengths = Set<Int>()
+        var maxLength = 0
+
+        for macro in macros {
+            guard let trigger = macro.typedStringTrigger, trigger.isValid else { continue }
+            let length = trigger.keyword.count
+            guard length > 0, length <= TypedStringTrigger.maxLength else { continue }
+
+            let key = trigger.keyword.lowercased()
+            let normalizedHost: String?
+            let isAppOrWebsite: Bool
+            let isWebsite: Bool
+
+            switch trigger.scope {
+            case .global:
+                normalizedHost = nil
+                isAppOrWebsite = false
+                isWebsite = false
+            case .app:
+                normalizedHost = nil
+                isAppOrWebsite = true
+                isWebsite = false
+            case .website(let host):
+                normalizedHost = ShortcutScope.normalizeHost(host)
+                isAppOrWebsite = true
+                isWebsite = true
+            }
+
+            var bucket = buckets[key] ?? TypedStringBucket()
+            bucket.entries.append(
+                TypedStringEntry(
+                    macro: macro,
+                    trigger: trigger,
+                    normalizedWebsiteHost: normalizedHost
+                )
+            )
+            if isAppOrWebsite { bucket.hasAppOrWebsiteScope = true }
+            if isWebsite { bucket.hasWebsiteScope = true }
+            buckets[key] = bucket
+
+            lengths.insert(length)
+            if length > maxLength {
+                maxLength = length
+            }
+        }
+
+        return (buckets, lengths.sorted(by: >), min(maxLength, TypedStringTrigger.maxLength))
+    }
+
+    private func resolveTypedStringEntries(
+        in entries: [TypedStringEntry],
+        activeAppBundleID: String?,
+        normalizedActiveWebsiteHost: String?
+    ) -> [TypedStringEntry] {
+        var bestMatches: [TypedStringEntry] = []
+        var bestSpecificity = -1
+
+        for entry in entries {
+            let specificity = entry.trigger.scope.specificity
+            if specificity < bestSpecificity {
+                continue
+            }
+            if entry.trigger.scope.matchesContext(
+                activeAppBundleID: activeAppBundleID,
+                activeWebsiteHost: normalizedActiveWebsiteHost,
+                isActiveWebsiteHostNormalized: true,
+                normalizedTargetHost: entry.normalizedWebsiteHost
+            ) {
+                if specificity > bestSpecificity {
+                    bestMatches = [entry]
+                    bestSpecificity = specificity
+                } else {
+                    bestMatches.append(entry)
                 }
             }
         }

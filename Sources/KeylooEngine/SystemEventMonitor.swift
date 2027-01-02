@@ -274,7 +274,10 @@ public final class SystemEventMonitor: @unchecked Sendable {
         var isPointerGestureTapActive: Bool = false
         var keyConsumer: KeyConsumer?
         var keyObserver: KeyObserver?
+        var typedStringKeyObserver: KeyObserver?
+        var onSecureInputKeyDown: (() -> Void)?
         var mouseClickObserver: MouseClickObserver?
+        var primaryMouseDownObserver: (() -> Void)?
         var mouseMoveObserver: MouseMoveObserver?
         var mouseDragObserver: MouseDragObserver?
         var mouseUpObserver: MouseUpObserver?
@@ -313,9 +316,24 @@ public final class SystemEventMonitor: @unchecked Sendable {
         set { lock.withLock { state.keyObserver = newValue } }
     }
 
+    public var typedStringKeyObserver: KeyObserver? {
+        get { lock.withLock { state.typedStringKeyObserver } }
+        set { lock.withLock { state.typedStringKeyObserver = newValue } }
+    }
+
+    public var onSecureInputKeyDown: (() -> Void)? {
+        get { lock.withLock { state.onSecureInputKeyDown } }
+        set { lock.withLock { state.onSecureInputKeyDown = newValue } }
+    }
+
     public var mouseClickObserver: MouseClickObserver? {
         get { lock.withLock { state.mouseClickObserver } }
         set { lock.withLock { state.mouseClickObserver = newValue } }
+    }
+
+    public var primaryMouseDownObserver: (() -> Void)? {
+        get { lock.withLock { state.primaryMouseDownObserver } }
+        set { lock.withLock { state.primaryMouseDownObserver = newValue } }
     }
 
     public var mouseMoveObserver: MouseMoveObserver? {
@@ -573,21 +591,36 @@ public final class SystemEventMonitor: @unchecked Sendable {
                 let modifiers = ModifierFlags(cgEventFlags: event.flags)
                 let keystroke = Keystroke(key: keyCode, modifiers: modifiers)
 
-                let (consumer, observer) = lock.withLock { (state.keyConsumer, state.keyObserver) }
+                let (consumer, observer, typedObserver, secureHandler) = lock.withLock {
+                    (
+                        state.keyConsumer,
+                        state.keyObserver,
+                        state.typedStringKeyObserver,
+                        state.onSecureInputKeyDown
+                    )
+                }
 
                 if let consumer = consumer, consumer(keystroke, event) {
                     return nil  // Swallow matched hotkey
                 }
 
                 let isAutorepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
-                if !isAutorepeat, !isSecureEventInputEnabled(), let observer = observer {
-                    let chars = Self.extractUnicodeString(from: event)
-                    observer(keystroke, chars, now)
+                if !isAutorepeat {
+                    if isSecureEventInputEnabled() {
+                        secureHandler?()
+                    } else if observer != nil || typedObserver != nil {
+                        let chars = Self.extractUnicodeString(from: event)
+                        observer?(keystroke, chars, now)
+                        typedObserver?(keystroke, chars, now)
+                    }
                 }
             }
 
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
-            let observer = lock.withLock { state.mouseClickObserver }
+            let (observer, primaryDownObserver) = lock.withLock {
+                (state.mouseClickObserver, state.primaryMouseDownObserver)
+            }
+            primaryDownObserver?()
             if let observer = observer {
                 let button: MouseButtonType
                 switch type {
