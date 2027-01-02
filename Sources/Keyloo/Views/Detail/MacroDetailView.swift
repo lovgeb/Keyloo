@@ -131,7 +131,9 @@ public struct MacroDetailView: View {
                         appState.promptRepeatMacro(macro)
                     }
                     Button("Copy Run URL") {
-                        appState.copyRunURL(for: macro)
+                        Task {
+                            _ = await appState.copyRunURL(for: macro)
+                        }
                     }
                     Toggle(
                         "Allow URL Trigger",

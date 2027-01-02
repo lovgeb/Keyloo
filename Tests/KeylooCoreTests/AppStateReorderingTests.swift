@@ -5,7 +5,7 @@ import XCTest
 
 @MainActor
 final class AppStateReorderingTests: XCTestCase {
-    private func makeAppState(macros: [Macro]) throws -> AppState {
+    private func makeAppState(macros: [Macro]) async throws -> AppState {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("keyloo-reorder-tests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
@@ -17,6 +17,7 @@ final class AppStateReorderingTests: XCTestCase {
             persistence: persistence,
             persistenceDebounceInterval: 60.0
         )
+        await appState.waitForInitialLoad()
         appState.undoRedo.clear()
         appState.persistenceWriter.cancelPendingSave()
 
@@ -29,11 +30,11 @@ final class AppStateReorderingTests: XCTestCase {
         return appState
     }
 
-    func testMoveMacroUpDownBoundariesAndUndoRedo() throws {
+    func testMoveMacroUpDownBoundariesAndUndoRedo() async throws {
         let m1 = Macro(name: "First")
         let m2 = Macro(name: "Second")
         let m3 = Macro(name: "Third")
-        let appState = try makeAppState(macros: [m1, m2, m3])
+        let appState = try await makeAppState(macros: [m1, m2, m3])
 
         // Boundary and invalid moves should be no-ops without recording undo
         XCTAssertFalse(appState.moveMacro(id: m1.id, offset: -1))
@@ -61,12 +62,12 @@ final class AppStateReorderingTests: XCTestCase {
         XCTAssertEqual(appState.macros.map(\.id), [m2.id, m1.id, m3.id])
     }
 
-    func testMoveActionUpDownBoundariesAndUndoRedo() throws {
+    func testMoveActionUpDownBoundariesAndUndoRedo() async throws {
         let a1 = MacroAction(kind: .typedText(text: "One"))
         let a2 = MacroAction(kind: .typedText(text: "Two"))
         let a3 = MacroAction(kind: .typedText(text: "Three"))
         let macro = Macro(name: "Steps", actions: [a1, a2, a3])
-        let appState = try makeAppState(macros: [macro])
+        let appState = try await makeAppState(macros: [macro])
 
         // Boundary and invalid moves should be no-ops without recording undo
         XCTAssertFalse(appState.moveAction(id: a1.id, in: macro.id, offset: -1))
@@ -95,12 +96,12 @@ final class AppStateReorderingTests: XCTestCase {
         XCTAssertEqual(appState.macros[0].actions.map(\.id), [a1.id, a3.id, a2.id])
     }
 
-    func testFilteringAndFocusedActionScopingForShortcuts() throws {
+    func testFilteringAndFocusedActionScopingForShortcuts() async throws {
         let a1 = MacroAction(kind: .typedText(text: "Step 1"))
         let a2 = MacroAction(kind: .typedText(text: "Step 2"))
         let m1 = Macro(name: "Alpha", actions: [a1, a2])
         let m2 = Macro(name: "Beta", actions: [])
-        let appState = try makeAppState(macros: [m1, m2])
+        let appState = try await makeAppState(macros: [m1, m2])
 
         appState.selectedMacroID = m1.id
         XCTAssertFalse(appState.canMoveMacro(id: m1.id, offset: -1))
@@ -135,7 +136,7 @@ final class AppStateReorderingTests: XCTestCase {
         XCTAssertEqual(appState.macros.map(\.id), [m2.id, m1.id])
     }
 
-    func testStepInsertDuplicateToggleAndMoveHelpersWithUndoRedo() throws {
+    func testStepInsertDuplicateToggleAndMoveHelpersWithUndoRedo() async throws {
         let appRef = AppReference(bundleID: "com.apple.Notes", name: "Notes")
         let a1 = MacroAction(
             kind: .typedText(text: "First"),
@@ -146,7 +147,7 @@ final class AppStateReorderingTests: XCTestCase {
         )
         let a2 = MacroAction(kind: .typedText(text: "Second"))
         let macro = Macro(name: "Edit Flow", actions: [a1, a2])
-        let appState = try makeAppState(macros: [macro])
+        let appState = try await makeAppState(macros: [macro])
 
         // 1. Insert with bounds clamping (negative -> 0, overflow -> count, middle -> exact index)
         appState.insertAction(.manualWait(seconds: 0.5), in: macro.id, at: -5)

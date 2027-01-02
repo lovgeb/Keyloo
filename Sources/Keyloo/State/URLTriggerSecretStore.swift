@@ -18,7 +18,7 @@ public enum URLTriggerSecretStoreError: LocalizedError, Equatable {
     }
 }
 
-public protocol URLTriggerSecretStore {
+public protocol URLTriggerSecretStore: Sendable {
     func loadSecret() throws -> String?
     func saveSecret(_ secret: String) throws
 }

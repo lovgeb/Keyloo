@@ -128,7 +128,9 @@ public struct PreferencesView: View {
                         isOn: $preferencesStore.preferences.confirmURLTriggers)
                     LabeledContent {
                         Button("Regenerate Token") {
-                            appState.regenerateURLTriggerSecret()
+                            Task {
+                                _ = await appState.regenerateURLTriggerSecret()
+                            }
                         }
                         .controlSize(.small)
                     } label: {
