@@ -1,4 +1,3 @@
-import CoreGraphics
 import Foundation
 
 public struct ReducerOptions: Equatable, Sendable {
@@ -157,7 +156,7 @@ public struct IncrementalEventReducer: Sendable {
             )
             lastEventTimestamp = event.timestamp
 
-        case .keyDown(let keystroke, let characters, _):
+        case .keyDown(let keystroke, let characters):
             maybeInsertWait(at: event.timestamp, app: event.app)
             lastClickMeta = nil
             activeDrag = nil
