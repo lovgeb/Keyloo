@@ -445,7 +445,7 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
         var index: [NormalizedKeystroke: MacroBucket] = [:]
         index.reserveCapacity(macros.count)
         for macro in macros {
-            guard let shortcut = macro.keyboardShortcut else { continue }
+            guard macro.isEnabled, let shortcut = macro.keyboardShortcut else { continue }
             let key = shortcut.normalized
             let normalizedHost: String?
             let isAppOrWebsite: Bool

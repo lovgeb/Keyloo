@@ -669,4 +669,136 @@ final class TargetedMutationAndConflictCacheTests: XCTestCase {
         delegate.performUndo(firstResponder: textView)
         XCTAssertEqual(delegate.appState.macros[0].name, "Original")
     }
+
+    func testToggleMacroEnabledSyncsHotkeysInvalidatesConflictCacheAndSupportsUndo() throws {
+        let sharedShortcut = Keystroke(key: .k, modifiers: [.control, .option, .command])
+        let macroA = Macro(
+            name: "Macro A",
+            actions: [MacroAction(kind: .typedText(text: "A"))],
+            keyboardShortcut: sharedShortcut,
+            keyboardShortcutScope: .global
+        )
+        let macroB = Macro(
+            name: "Macro B",
+            actions: [MacroAction(kind: .typedText(text: "B"))],
+            keyboardShortcut: sharedShortcut,
+            keyboardShortcutScope: .global
+        )
+        let plainMacro = Macro(
+            name: "No Hotkey",
+            actions: [MacroAction(kind: .typedText(text: "Plain"))]
+        )
+
+        let appState = try makeAppState(macros: [macroA, macroB, plainMacro])
+        let baselineRebuilds = appState.shortcutRecognizer.macroIndexRebuildCount
+        let baselineRevision = appState.libraryStore.shortcutRevision
+
+        // Both enabled shortcut macros initially report a duplicate conflict
+        XCTAssertEqual(
+            appState.hotkeyConflicts(for: appState.macros[0]),
+            [.duplicateMacro(macroName: "Macro B", scopeName: "Everywhere")]
+        )
+        XCTAssertEqual(
+            appState.hotkeyConflicts(for: appState.macros[1]),
+            [.duplicateMacro(macroName: "Macro A", scopeName: "Everywhere")]
+        )
+
+        // Disabling Macro A syncs hotkeys, bumps shortcutRevision, preserves its shortcut, and clears conflicts
+        appState.toggleMacroEnabled(id: macroA.id)
+        XCTAssertFalse(appState.macros[0].isEnabled)
+        XCTAssertEqual(appState.macros[0].keyboardShortcut, sharedShortcut)
+        XCTAssertEqual(appState.shortcutRecognizer.macroIndexRebuildCount, baselineRebuilds + 1)
+        XCTAssertEqual(appState.libraryStore.shortcutRevision, baselineRevision + 1)
+        XCTAssertTrue(appState.hotkeyConflicts(for: appState.macros[0]).isEmpty)
+        XCTAssertTrue(appState.hotkeyConflicts(for: appState.macros[1]).isEmpty)
+
+        // Re-enabling Macro A immediately recomputes conflicts for both macros
+        appState.toggleMacroEnabled(id: macroA.id)
+        XCTAssertTrue(appState.macros[0].isEnabled)
+        XCTAssertEqual(appState.shortcutRecognizer.macroIndexRebuildCount, baselineRebuilds + 2)
+        XCTAssertEqual(appState.libraryStore.shortcutRevision, baselineRevision + 2)
+        XCTAssertEqual(
+            appState.hotkeyConflicts(for: appState.macros[0]),
+            [.duplicateMacro(macroName: "Macro B", scopeName: "Everywhere")]
+        )
+        XCTAssertEqual(
+            appState.hotkeyConflicts(for: appState.macros[1]),
+            [.duplicateMacro(macroName: "Macro A", scopeName: "Everywhere")]
+        )
+
+        // Undo restores disabled state and clears conflicts; Redo restores enabled state and conflicts
+        appState.undo()
+        XCTAssertFalse(appState.macros[0].isEnabled)
+        XCTAssertTrue(appState.hotkeyConflicts(for: appState.macros[0]).isEmpty)
+        XCTAssertTrue(appState.hotkeyConflicts(for: appState.macros[1]).isEmpty)
+
+        appState.redo()
+        XCTAssertTrue(appState.macros[0].isEnabled)
+        XCTAssertEqual(
+            appState.hotkeyConflicts(for: appState.macros[1]),
+            [.duplicateMacro(macroName: "Macro A", scopeName: "Everywhere")]
+        )
+
+        // Toggling a macro without a shortcut does not rebuild the hotkey index or bump shortcutRevision
+        let rebuildsBeforePlain = appState.shortcutRecognizer.macroIndexRebuildCount
+        let revisionBeforePlain = appState.libraryStore.shortcutRevision
+        appState.toggleMacroEnabled(id: plainMacro.id)
+        XCTAssertFalse(appState.macros[2].isEnabled)
+        XCTAssertEqual(appState.shortcutRecognizer.macroIndexRebuildCount, rebuildsBeforePlain)
+        XCTAssertEqual(appState.libraryStore.shortcutRevision, revisionBeforePlain)
+    }
+
+    func testHandleIncomingURLBlocksDisabledMacroWithToast() throws {
+        let secret = "test-url-secret-1234"
+        let secretStore = InMemoryURLTriggerSecretStore(secret: secret)
+        let executor = RecordingMockExecutor()
+        let runner = MacroRunner(executor: executor)
+        let disabledMacro = Macro(
+            name: "Paused URL Macro",
+            actions: [MacroAction(kind: .typedText(text: "should-not-run"))],
+            allowURLTrigger: true,
+            isEnabled: false
+        )
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("keyloo-url-disabled-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let persistence = MacroStorePersistence(fileURL: tempDir.appendingPathComponent("macros.json"))
+        try persistence.save([disabledMacro])
+        let suiteName = "app.keyloo.tests.url-disabled.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
+
+        let appState = AppState(
+            persistence: persistence,
+            persistenceDebounceInterval: 60.0,
+            userDefaults: defaults,
+            urlTriggerSecretStore: secretStore,
+            runner: runner
+        )
+        appState.preferences.enableURLTriggers = true
+        appState.preferences.confirmURLTriggers = false
+        let writer = appState.persistenceWriter
+        addTeardownBlock {
+            writer.cancelPendingSave()
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let triggerURL = MacroURLParser.makeRunURL(for: disabledMacro, token: secret)
+        appState.handleIncomingURL(triggerURL)
+
+        XCTAssertEqual(appState.statusMessage, "Macro \"Paused URL Macro\" is disabled")
+        XCTAssertTrue(executor.executedActions.isEmpty)
+    }
+}
+
+private final class InMemoryURLTriggerSecretStore: URLTriggerSecretStore {
+    private var secret: String?
+
+    init(secret: String?) {
+        self.secret = secret
+    }
+
+    func loadSecret() throws -> String? { secret }
+    func saveSecret(_ secret: String) throws { self.secret = secret }
 }

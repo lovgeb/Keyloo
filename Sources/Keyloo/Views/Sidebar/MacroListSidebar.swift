@@ -70,6 +70,9 @@ public struct MacroListSidebar: View {
                             conflicts: conflicts
                         )
                         .tag(macro.id)
+                        .accessibilityAction(named: Text(macro.isEnabled ? "Disable Macro" : "Enable Macro")) {
+                            appState.toggleMacroEnabled(id: macro.id)
+                        }
                         .accessibilityAction(named: Text("Move Up")) {
                             if canMoveUp {
                                 moveMacro(macro, offset: -1)
@@ -86,6 +89,9 @@ public struct MacroListSidebar: View {
                             }
                             Button("Repeat…") {
                                 appState.promptRepeatMacro(macro)
+                            }
+                            Button(macro.isEnabled ? "Disable Macro" : "Enable Macro") {
+                                appState.toggleMacroEnabled(id: macro.id)
                             }
                             Divider()
                             Button("Move Up") {
@@ -392,6 +398,7 @@ private struct MacroSidebarRow: View {
                     )
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel(macro.isEnabled ? macro.name : "\(macro.name), disabled")
                 HStack(spacing: 6) {
                     Text("\(macro.actions.count) \(macro.actions.count == 1 ? "step" : "steps")")
                         .font(KeylooTypography.footnote)
@@ -400,6 +407,15 @@ private struct MacroSidebarRow: View {
                                 ? KeylooTheme.selectedRowSubtitle
                                 : (isInactiveSelection ? KeylooTheme.inactiveSelectedRowSubtitle : .secondary)
                         )
+                    if !macro.isEnabled {
+                        Text("· Disabled")
+                            .font(KeylooTypography.footnote)
+                            .foregroundColor(
+                                isActiveSelection
+                                    ? KeylooTheme.selectedRowSubtitle
+                                    : (isInactiveSelection ? KeylooTheme.inactiveSelectedRowSubtitle : .secondary)
+                            )
+                    }
                     if !macro.keyboardShortcutScope.isGlobal {
                         Text("· \(macro.keyboardShortcutScope.displayName)")
                             .font(KeylooTypography.footnote)
@@ -464,6 +480,7 @@ private struct MacroSidebarRow: View {
                 )
             }
         }
+        .opacity(macro.isEnabled ? 1.0 : 0.55)
         .padding(.vertical, 3)
     }
 }

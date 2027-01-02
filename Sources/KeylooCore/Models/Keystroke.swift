@@ -449,6 +449,7 @@ public enum HotkeyValidator {
         }
 
         for macro in macros {
+            guard macro.isEnabled else { continue }
             if let macroID = macroID, macro.id == macroID { continue }
             guard let existing = macro.keyboardShortcut else { continue }
             if existing.matches(keystroke) && macro.keyboardShortcutScope.isSameBucket(as: scope) {
@@ -483,7 +484,7 @@ public enum HotkeyValidator {
         }
 
         for macro in macros {
-            guard let existing = macro.keyboardShortcut, existing.matches(keystroke) else { continue }
+            guard macro.isEnabled, let existing = macro.keyboardShortcut, existing.matches(keystroke) else { continue }
             conflicts.append(
                 .duplicateMacro(
                     macroName: macro.name,
@@ -510,7 +511,8 @@ public enum HotkeyValidator {
         var bestSpecificity = -1
 
         for macro in macros {
-            guard let shortcut = macro.keyboardShortcut,
+            guard macro.isEnabled,
+                let shortcut = macro.keyboardShortcut,
                 shortcut.normalized == normalizedKey
             else {
                 continue
