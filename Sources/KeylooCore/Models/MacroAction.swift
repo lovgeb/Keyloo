@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 public struct AppReference: Codable, Hashable, Sendable {
@@ -41,6 +42,125 @@ public enum ClickCoordinateDefaults {
     public static let screenPoint = CodablePoint(x: 400, y: 300)
 }
 
+public enum WindowBoundsDefaults {
+    public static let minDimension: Double = 1.0
+    public static let maxDimension: Double = 16_384.0
+    public static let minCoordinate: Double = -32_768.0
+    public static let maxCoordinate: Double = 32_768.0
+    public static let customBounds = CodableRect(x: 100, y: 100, width: 1_000, height: 700)
+
+    /// Clamps custom frame coordinates and ensures finite positive dimensions.
+    public static func sanitize(_ rect: CodableRect) -> CodableRect {
+        let safeX = rect.x.isFinite ? max(minCoordinate, min(rect.x, maxCoordinate)) : customBounds.x
+        let safeY = rect.y.isFinite ? max(minCoordinate, min(rect.y, maxCoordinate)) : customBounds.y
+        let safeWidth: Double
+        if rect.width.isFinite, rect.width > 0 {
+            safeWidth = max(minDimension, min(rect.width, maxDimension))
+        } else {
+            safeWidth = customBounds.width
+        }
+        let safeHeight: Double
+        if rect.height.isFinite, rect.height > 0 {
+            safeHeight = max(minDimension, min(rect.height, maxDimension))
+        } else {
+            safeHeight = customBounds.height
+        }
+        return CodableRect(x: safeX, y: safeY, width: safeWidth, height: safeHeight)
+    }
+}
+
+public enum WindowLayoutPreset: String, Codable, CaseIterable, Hashable, Sendable {
+    case leftHalf
+    case rightHalf
+    case topHalf
+    case bottomHalf
+    case center
+    case maximize
+    case customBounds
+
+    public var displayName: String {
+        switch self {
+        case .leftHalf: return "Left Half"
+        case .rightHalf: return "Right Half"
+        case .topHalf: return "Top Half"
+        case .bottomHalf: return "Bottom Half"
+        case .center: return "Center"
+        case .maximize: return "Maximize"
+        case .customBounds: return "Custom Bounds"
+        }
+    }
+
+    /// Computes the target window frame in Accessibility (top-left origin) coordinates.
+    public func targetFrame(
+        in visibleFrame: CGRect,
+        currentWindowFrame: CGRect? = nil,
+        customBounds: CodableRect? = nil
+    ) -> CGRect {
+        let halfWidth = floor(visibleFrame.width / 2.0)
+        let halfHeight = floor(visibleFrame.height / 2.0)
+        switch self {
+        case .leftHalf:
+            return CGRect(
+                x: visibleFrame.minX,
+                y: visibleFrame.minY,
+                width: max(1, halfWidth),
+                height: max(1, visibleFrame.height)
+            )
+        case .rightHalf:
+            return CGRect(
+                x: visibleFrame.minX + halfWidth,
+                y: visibleFrame.minY,
+                width: max(1, visibleFrame.width - halfWidth),
+                height: max(1, visibleFrame.height)
+            )
+        case .topHalf:
+            return CGRect(
+                x: visibleFrame.minX,
+                y: visibleFrame.minY,
+                width: max(1, visibleFrame.width),
+                height: max(1, halfHeight)
+            )
+        case .bottomHalf:
+            return CGRect(
+                x: visibleFrame.minX,
+                y: visibleFrame.minY + halfHeight,
+                width: max(1, visibleFrame.width),
+                height: max(1, visibleFrame.height - halfHeight)
+            )
+        case .center:
+            let baseWidth: CGFloat
+            let baseHeight: CGFloat
+            if let current = currentWindowFrame,
+                current.width.isFinite,
+                current.height.isFinite,
+                current.width > 0,
+                current.height > 0
+            {
+                baseWidth = min(current.width, visibleFrame.width)
+                baseHeight = min(current.height, visibleFrame.height)
+            } else {
+                baseWidth = round(visibleFrame.width * 0.7)
+                baseHeight = round(visibleFrame.height * 0.7)
+            }
+            let width = max(1, baseWidth)
+            let height = max(1, baseHeight)
+            let x = visibleFrame.minX + floor((visibleFrame.width - width) / 2.0)
+            let y = visibleFrame.minY + floor((visibleFrame.height - height) / 2.0)
+            return CGRect(x: x, y: y, width: width, height: height)
+        case .maximize:
+            return CGRect(
+                x: visibleFrame.minX,
+                y: visibleFrame.minY,
+                width: max(1, visibleFrame.width),
+                height: max(1, visibleFrame.height)
+            )
+        case .customBounds:
+            let sanitized = WindowBoundsDefaults.sanitize(customBounds ?? WindowBoundsDefaults.customBounds)
+            return sanitized.cgRect
+        }
+    }
+}
+
 public enum MacroActionKind: Codable, Hashable, Sendable {
     case systemKeystroke(Keystroke)
     case typedText(text: String)
@@ -59,6 +179,12 @@ public enum MacroActionKind: Codable, Hashable, Sendable {
     case menuBarItemSelect(itemTitle: String, menuPath: [String])
     case dockItemClick(itemName: String, targetBundleID: String?)
     case activateApp(app: AppReference, windowTitle: String?)
+    case manageWindow(
+        app: AppReference?,
+        windowTitle: String?,
+        preset: WindowLayoutPreset,
+        customBounds: CodableRect?
+    )
     case insertDate(format: DateFormatSpec)
     case manualWait(seconds: Double)
     case cyborgWait(prompt: String, continueOnEnter: Bool)
@@ -77,6 +203,7 @@ public enum MacroActionKind: Codable, Hashable, Sendable {
         case .menuBarItemSelect: return "Menu Bar Item"
         case .dockItemClick: return "Dock Item"
         case .activateApp: return "Activate App"
+        case .manageWindow: return "Manage Window"
         case .insertDate: return "Insert Date"
         case .manualWait: return "Wait"
         case .cyborgWait: return "Pause for User"
@@ -97,6 +224,7 @@ public enum MacroActionKind: Codable, Hashable, Sendable {
         case .menuBarItemSelect: return "menubar.rectangle"
         case .dockItemClick: return "dock.rectangle"
         case .activateApp: return "app.badge"
+        case .manageWindow: return "macwindow.on.rectangle"
         case .insertDate: return "calendar"
         case .manualWait: return "clock"
         case .cyborgWait: return "hand.raised"
@@ -163,6 +291,26 @@ public enum MacroActionKind: Codable, Hashable, Sendable {
                 return "Activate \(app.name) (\"\(wt)\")"
             }
             return "Activate \(app.name)"
+        case .manageWindow(let app, let windowTitle, let preset, let customBounds):
+            let trimmedTitle = windowTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let targetLabel: String
+            if let app {
+                if let title = trimmedTitle, !title.isEmpty {
+                    targetLabel = "\(app.name) (\"\(title)\")"
+                } else {
+                    targetLabel = app.name
+                }
+            } else if let title = trimmedTitle, !title.isEmpty {
+                targetLabel = "window \"\(title)\""
+            } else {
+                targetLabel = "front window"
+            }
+            if preset == .customBounds {
+                let bounds = WindowBoundsDefaults.sanitize(customBounds ?? WindowBoundsDefaults.customBounds)
+                let rectSummary = "(\(Int(bounds.x)), \(Int(bounds.y)), \(Int(bounds.width))×\(Int(bounds.height)))"
+                return "Move/resize \(targetLabel) to \(rectSummary)"
+            }
+            return "\(preset.displayName): \(targetLabel)"
         case .insertDate(let format):
             return "Insert date (\(format.format(Date())))"
         case .manualWait(let seconds):
@@ -216,6 +364,20 @@ public enum MacroActionKind: Codable, Hashable, Sendable {
                 screenPoint: screenPoint,
                 originalWindowSize: originalWindowSize
             )
+        case .manageWindow(let app, let windowTitle, let preset, let customBounds):
+            let normalizedTitle = Self.normalizedOptionalWindowTitle(windowTitle)
+            let sanitizedBounds: CodableRect?
+            if preset == .customBounds {
+                sanitizedBounds = WindowBoundsDefaults.sanitize(customBounds ?? WindowBoundsDefaults.customBounds)
+            } else {
+                sanitizedBounds = customBounds.map(WindowBoundsDefaults.sanitize)
+            }
+            return .manageWindow(
+                app: app,
+                windowTitle: normalizedTitle,
+                preset: preset,
+                customBounds: sanitizedBounds
+            )
         default:
             return self
         }
@@ -231,6 +393,42 @@ public enum MacroActionKind: Codable, Hashable, Sendable {
     /// Formats a menu path array into a `>`-delimited string for inline editing.
     public static func formatMenuPath(_ path: [String]) -> String {
         path.joined(separator: " > ")
+    }
+
+    /// Normalizes an optional window title filter, returning `nil` for empty or whitespace-only values.
+    public static func normalizedOptionalWindowTitle(_ raw: String?) -> String? {
+        guard let raw, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return raw
+    }
+
+    /// Returns a copy of an `.activateApp` action with its optional `windowTitle` updated or cleared.
+    public func updatingActivateAppWindowTitle(_ newTitle: String?) -> MacroActionKind {
+        guard case .activateApp(let app, _) = self else {
+            return self
+        }
+        return .activateApp(app: app, windowTitle: Self.normalizedOptionalWindowTitle(newTitle))
+    }
+
+    /// Returns a copy of a `.manageWindow` action with its preset updated,
+    /// populating default bounds for `.customBounds`.
+    public func updatingManageWindowPreset(_ newPreset: WindowLayoutPreset) -> MacroActionKind {
+        guard case .manageWindow(let app, let windowTitle, _, let customBounds) = self else {
+            return self
+        }
+        let resolvedBounds: CodableRect?
+        if newPreset == .customBounds {
+            resolvedBounds = WindowBoundsDefaults.sanitize(customBounds ?? WindowBoundsDefaults.customBounds)
+        } else {
+            resolvedBounds = customBounds
+        }
+        return .manageWindow(
+            app: app,
+            windowTitle: windowTitle,
+            preset: newPreset,
+            customBounds: resolvedBounds
+        )
     }
 
     /// Returns a `.dockItemClick` targeting an installed app with synchronized `itemName` and `targetBundleID`.

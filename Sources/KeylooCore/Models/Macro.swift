@@ -6,6 +6,7 @@ public enum MacroRunErrorKind: String, Codable, Hashable, Sendable {
     case menuItemNotFound
     case dockItemNotFound
     case appNotFound
+    case windowNotFound
     case invalidURL
     case invalidBrowser
     case macroNotFound
@@ -248,6 +249,9 @@ public struct Macro: Identifiable, Codable, Hashable, Sendable {
             }
             if case .openURL(_, let browserID?) = action.kind, !browserID.isEmpty {
                 ids.insert(browserID)
+            }
+            if case .manageWindow(let app?, _, _, _) = action.kind, !app.bundleID.isEmpty {
+                ids.insert(app.bundleID)
             }
         }
         return ids
