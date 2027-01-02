@@ -16,6 +16,7 @@ public struct SearchableAppPickerView: View {
     private let onSelect: @MainActor (RunningAppInfo) -> Void
 
     @State private var searchText: String = ""
+    @State private var emptySearchAnnouncementKey = "searchable-app-picker.\(UUID().uuidString).empty-results"
     private var metrics = KeylooScaledMetrics()
 
     public init(
@@ -38,6 +39,9 @@ public struct SearchableAppPickerView: View {
         let filteredApps = RunningAppsStore.filterApps(runningAppsStore.installedApps(), query: searchText)
         let runningApps = filteredApps.filter(\.isRunning)
         let closedApps = filteredApps.filter { !$0.isRunning }
+        let trimmedQuery = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let emptySearchAnnouncement: String? =
+            (filteredApps.isEmpty && !trimmedQuery.isEmpty) ? "No matching apps" : nil
 
         VStack(alignment: .leading, spacing: metrics.compactSpacing) {
             searchField
@@ -92,6 +96,13 @@ public struct SearchableAppPickerView: View {
             }
             .buttonStyle(.interactiveRow(cornerRadius: 6))
         }
+        .announceStatus(
+            emptySearchAnnouncement,
+            priority: .medium,
+            debounce: 0.4,
+            key: emptySearchAnnouncementKey,
+            resetToken: trimmedQuery
+        )
     }
 
     private var searchField: some View {

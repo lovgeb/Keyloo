@@ -1,3 +1,4 @@
+import AppKit
 import KeylooCore
 import KeylooEngine
 import SwiftUI
@@ -74,10 +75,14 @@ public struct ScopePickerPopover: View {
             }
 
             if let websiteHostError {
-                Text(websiteHostError)
-                    .font(KeylooTypography.caption)
-                    .foregroundColor(KeylooTheme.recordText)
-                    .fixedSize(horizontal: false, vertical: true)
+                InlineValidationBanner(
+                    websiteHostError,
+                    style: .error,
+                    font: KeylooTypography.caption,
+                    priority: .high,
+                    debounce: 0,
+                    key: "scope-picker.website-host-error"
+                )
             }
 
             browserSupportHint

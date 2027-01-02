@@ -884,15 +884,14 @@ public struct ActionRowView: View, Equatable {
                 if !urlString.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     && !OpenURLValidator.isValidWebURL(urlString)
                 {
-                    HStack(alignment: .top, spacing: 4) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(KeylooTypography.smallIcon)
-                            .foregroundColor(KeylooTheme.statusWarning)
-                        Text("Only http:// and https:// URLs with a valid host are allowed.")
-                            .font(KeylooTypography.footnote)
-                            .foregroundColor(KeylooTheme.warningText)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                    InlineValidationBanner(
+                        "Only http:// and https:// URLs with a valid host are allowed.",
+                        style: .warning,
+                        priority: .high,
+                        debounce: 0.4,
+                        key: "action-row.\(action.id.uuidString).open-url",
+                        resetToken: urlString
+                    )
                 }
 
                 OpenURLBrowserPickerView(browserBundleID: browserBundleID) { newBrowserBundleID in
