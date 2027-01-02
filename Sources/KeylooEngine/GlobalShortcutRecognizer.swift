@@ -85,9 +85,13 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
     private let doubleEscapeWindow: TimeInterval = 0.45
     private let websiteScopeBlockedThrottleInterval: TimeInterval
     private let typedStringIdleTimeout: TimeInterval
-    private let secureTextFieldChecker: @Sendable () -> Bool
+    private let secureFocusMonitor: SecureFieldFocusMonitor
+    private let isSecureEventInputEnabled: @Sendable () -> Bool
+    private let hasCustomActiveAppProvider: Bool
     private let noticeQueue: DispatchQueue
+    private let secureFocusQueue: DispatchQueue
     private var workspaceObserver: NSObjectProtocol?
+    private var workspaceTerminationObserver: NSObjectProtocol?
 
     public let browserHostCache: ActiveBrowserHostCache
 
@@ -134,6 +138,7 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
                 }
                 state.macroIndexRebuildCount += 1
             }
+            syncSecureFocusMonitor(hasTypedTriggers: typedIndex.maxLength > 0)
         }
     }
 
@@ -230,25 +235,58 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
         }
     }
 
-    public init(
+    public convenience init(
         browserHostCache: ActiveBrowserHostCache = ActiveBrowserHostCache(),
         activeAppBundleIDProvider: (() -> String?)? = nil,
         websiteScopeBlockedThrottleInterval: TimeInterval = 15.0,
         typedStringIdleTimeout: TimeInterval = 5.0,
-        secureTextFieldChecker: @escaping @Sendable () -> Bool = {
-            SecureTextFieldGuard.isFocusedElementSecureTextField()
-        },
         noticeQueue: DispatchQueue = DispatchQueue(
             label: "app.keyloo.shortcut-recognizer.notices",
             qos: .utility
         )
     ) {
+        self.init(
+            browserHostCache: browserHostCache,
+            activeAppBundleIDProvider: activeAppBundleIDProvider,
+            websiteScopeBlockedThrottleInterval: websiteScopeBlockedThrottleInterval,
+            typedStringIdleTimeout: typedStringIdleTimeout,
+            secureFocusMonitor: SecureFieldFocusMonitor(),
+            isSecureEventInputEnabled: { SecureTextFieldGuard.isSecureEventInputEnabled() },
+            noticeQueue: noticeQueue
+        )
+    }
+
+    init(
+        browserHostCache: ActiveBrowserHostCache = ActiveBrowserHostCache(),
+        activeAppBundleIDProvider: (() -> String?)? = nil,
+        websiteScopeBlockedThrottleInterval: TimeInterval = 15.0,
+        typedStringIdleTimeout: TimeInterval = 5.0,
+        secureFocusMonitor: SecureFieldFocusMonitor,
+        isSecureEventInputEnabled: @escaping @Sendable () -> Bool = {
+            SecureTextFieldGuard.isSecureEventInputEnabled()
+        },
+        noticeQueue: DispatchQueue = DispatchQueue(
+            label: "app.keyloo.shortcut-recognizer.notices",
+            qos: .utility
+        ),
+        secureFocusQueue: DispatchQueue = DispatchQueue(
+            label: "app.keyloo.shortcut-recognizer.secure-focus",
+            qos: .userInitiated
+        )
+    ) {
         self.browserHostCache = browserHostCache
         self.websiteScopeBlockedThrottleInterval = max(0, websiteScopeBlockedThrottleInterval)
         self.typedStringIdleTimeout = max(0, typedStringIdleTimeout)
-        self.secureTextFieldChecker = secureTextFieldChecker
+        self.secureFocusMonitor = secureFocusMonitor
+        self.isSecureEventInputEnabled = isSecureEventInputEnabled
+        self.hasCustomActiveAppProvider = activeAppBundleIDProvider != nil
         self.noticeQueue = noticeQueue
+        self.secureFocusQueue = secureFocusQueue
         self.state.activeAppBundleIDProvider = activeAppBundleIDProvider
+
+        self.secureFocusMonitor.onSecureFocusEvent = { [weak self] in
+            self?.clearTypedStringBuffer()
+        }
 
         if activeAppBundleIDProvider == nil {
             if Thread.isMainThread {
@@ -264,15 +302,34 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
                 object: nil,
                 queue: .main
             ) { [weak self] note in
+                guard let self = self else { return }
                 let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-                self?.updateCachedFrontmostBundleID(app?.bundleIdentifier)
+                self.updateCachedFrontmostBundleID(app?.bundleIdentifier)
+                self.secureFocusMonitor.updateFrontmostApplication(
+                    pid: app?.processIdentifier,
+                    refreshQueue: self.secureFocusQueue
+                )
+            }
+            self.workspaceTerminationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didTerminateApplicationNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] note in
+                guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
+                    return
+                }
+                self?.secureFocusMonitor.handleApplicationTerminated(pid: app.processIdentifier)
             }
         }
     }
 
     deinit {
+        secureFocusMonitor.stop()
         if let observer = workspaceObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+        if let terminationObserver = workspaceTerminationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(terminationObserver)
         }
     }
 
@@ -293,6 +350,55 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
         lock.withLock {
             state.typedCharacterBuffer.removeAll(keepingCapacity: false)
             state.lastTypedCharacterTime = nil
+        }
+    }
+
+    /// Clears the rolling buffer on mouse clicks and asynchronously verifies focus if a target app
+    /// may have missed a secure-field blur notification.
+    public func handlePrimaryMouseDown() {
+        clearTypedStringBuffer()
+        if secureFocusMonitor.isSecureFieldFocused {
+            let focusMonitor = self.secureFocusMonitor
+            let expectedGeneration = focusMonitor.currentGeneration
+            secureFocusQueue.async {
+                focusMonitor.verifyFocusedElementIfNeeded(expectedGeneration: expectedGeneration)
+            }
+        }
+    }
+
+    /// Re-attaches the event-driven secure text field observer for the current frontmost app
+    /// when typed-string triggers are active (e.g. after Accessibility permission is granted).
+    public func refreshSecureFocusObserverIfNeeded() {
+        let hasTypedTriggers = lock.withLock { state.maxTypedTriggerLength > 0 }
+        guard hasTypedTriggers else { return }
+        startSecureFocusMonitor()
+    }
+
+    private func syncSecureFocusMonitor(hasTypedTriggers: Bool) {
+        guard hasTypedTriggers else {
+            secureFocusMonitor.stop()
+            return
+        }
+        guard !secureFocusMonitor.isRunning else { return }
+        startSecureFocusMonitor()
+    }
+
+    private func startSecureFocusMonitor() {
+        if hasCustomActiveAppProvider {
+            secureFocusMonitor.start(frontmostPID: nil, refreshQueue: secureFocusQueue)
+            return
+        }
+        if Thread.isMainThread {
+            let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            secureFocusMonitor.start(frontmostPID: pid, refreshQueue: secureFocusQueue)
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                let shouldStart = self.lock.withLock { self.state.maxTypedTriggerLength > 0 }
+                guard shouldStart else { return }
+                let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+                self.secureFocusMonitor.start(frontmostPID: pid, refreshQueue: self.secureFocusQueue)
+            }
         }
     }
 
@@ -599,24 +705,26 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
         characters: String?,
         now: TimeInterval = Date().timeIntervalSince1970
     ) {
-        let shouldContinue: Bool = lock.withLock {
-            guard state.maxTypedTriggerLength > 0 else {
-                return false
-            }
-            if state.suppressMacroTriggers
-                || keystroke.modifiers.hasNonShiftModifier
-                || Self.isBufferClearingKey(keystroke.key)
-            {
-                state.typedCharacterBuffer.removeAll(keepingCapacity: false)
-                state.lastTypedCharacterTime = nil
-                return false
-            }
-            return true
+        let hasTypedTriggers: Bool = lock.withLock {
+            state.maxTypedTriggerLength > 0
         }
-        guard shouldContinue else { return }
+        guard hasTypedTriggers else { return }
 
-        if secureTextFieldChecker() {
+        if isSecureEventInputEnabled() {
             clearTypedStringBuffer()
+            return
+        }
+
+        let focusDecision = secureFocusMonitor.evaluateSynchronously()
+        if focusDecision.shouldDrop {
+            clearTypedStringBuffer()
+            if focusDecision.shouldVerifyOnNavigation, Self.isFocusTransitionKey(keystroke.key) {
+                let focusMonitor = self.secureFocusMonitor
+                let expectedGeneration = focusDecision.generation
+                secureFocusQueue.async {
+                    focusMonitor.verifyFocusedElementIfNeeded(expectedGeneration: expectedGeneration)
+                }
+            }
             return
         }
 
@@ -637,7 +745,13 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
         }
 
         let snapshot: MatchSnapshot? = lock.withLock {
-            guard state.maxTypedTriggerLength > 0, !state.suppressMacroTriggers else {
+            guard state.maxTypedTriggerLength > 0 else {
+                return nil
+            }
+            if state.suppressMacroTriggers
+                || keystroke.modifiers.hasNonShiftModifier
+                || Self.isBufferClearingKey(keystroke.key)
+            {
                 state.typedCharacterBuffer.removeAll(keepingCapacity: false)
                 state.lastTypedCharacterTime = nil
                 return nil
@@ -781,6 +895,15 @@ public final class GlobalShortcutRecognizer: @unchecked Sendable {
                     break
                 }
             }
+        }
+    }
+
+    private static func isFocusTransitionKey(_ key: KeyCode) -> Bool {
+        switch key {
+        case .tab, .return, .keypadEnter, .escape:
+            return true
+        default:
+            return false
         }
     }
 

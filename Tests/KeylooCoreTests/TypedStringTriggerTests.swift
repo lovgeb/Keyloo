@@ -34,6 +34,87 @@ private final class LockedHostBox: @unchecked Sendable {
     }
 }
 
+private final class TypedStringLockedClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var currentTime: TimeInterval
+
+    init(initial: TimeInterval) {
+        self.currentTime = initial
+    }
+
+    var now: TimeInterval {
+        lock.withLock { currentTime }
+    }
+
+    func advance(by delta: TimeInterval) {
+        lock.withLock { currentTime += delta }
+    }
+}
+
+private final class TypedStringMockAXFocusHandle: AXFocusObserverHandle, @unchecked Sendable {
+    private let lock = NSLock()
+    private var invalidated = false
+    private let onFocusChanged: @Sendable (Bool) -> Void
+
+    init(onFocusChanged: @escaping @Sendable (Bool) -> Void) {
+        self.onFocusChanged = onFocusChanged
+    }
+
+    var isInvalidated: Bool {
+        lock.withLock { invalidated }
+    }
+
+    func emit(isSecure: Bool) {
+        let shouldFire = lock.withLock { !invalidated }
+        guard shouldFire else { return }
+        onFocusChanged(isSecure)
+    }
+
+    func invalidate() {
+        lock.withLock { invalidated = true }
+    }
+}
+
+private final class TypedStringMockAXFocusBackend: AXFocusObserverBackend, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _focusedElementIsSecure = false
+    private var _secureCheckCount = 0
+    private var handlesByPID: [pid_t: TypedStringMockAXFocusHandle] = [:]
+
+    var focusedElementIsSecure: Bool {
+        get { lock.withLock { _focusedElementIsSecure } }
+        set { lock.withLock { _focusedElementIsSecure = newValue } }
+    }
+
+    var secureCheckCount: Int {
+        lock.withLock { _secureCheckCount }
+    }
+
+    func latestHandle(for pid: pid_t) -> TypedStringMockAXFocusHandle? {
+        lock.withLock { handlesByPID[pid] }
+    }
+
+    func isAccessibilityTrusted() -> Bool {
+        true
+    }
+
+    func observeFocusedElementChanges(
+        pid: pid_t,
+        onFocusChanged: @escaping @Sendable (_ isSecure: Bool) -> Void
+    ) -> AXFocusObserverHandle? {
+        let handle = TypedStringMockAXFocusHandle(onFocusChanged: onFocusChanged)
+        lock.withLock { handlesByPID[pid] = handle }
+        return handle
+    }
+
+    func isFocusedElementSecureTextField() -> Bool {
+        lock.withLock {
+            _secureCheckCount += 1
+            return _focusedElementIsSecure
+        }
+    }
+}
+
 private final class TypedStringMockTapHandle: EventTapHandle {
     let options: CGEventTapOptions
     let callback: (_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>?
@@ -272,10 +353,7 @@ final class TypedStringTriggerTests: XCTestCase {
             typedStringTrigger: TypedStringTrigger(keyword: "//PR", scope: .global, isCaseSensitive: true)
         )
 
-        let recognizer = GlobalShortcutRecognizer(
-            activeAppBundleIDProvider: { nil },
-            secureTextFieldChecker: { false }
-        )
+        let recognizer = GlobalShortcutRecognizer(activeAppBundleIDProvider: { nil })
         recognizer.macros = [shortMacro, longMacro, caseSensitiveMacro]
 
         var triggeredNames: [String] = []
@@ -301,10 +379,7 @@ final class TypedStringTriggerTests: XCTestCase {
             name: "Signature",
             typedStringTrigger: TypedStringTrigger(keyword: "//sig", scope: .global)
         )
-        let recognizer = GlobalShortcutRecognizer(
-            activeAppBundleIDProvider: { nil },
-            secureTextFieldChecker: { false }
-        )
+        let recognizer = GlobalShortcutRecognizer(activeAppBundleIDProvider: { nil })
         recognizer.macros = [sigMacro]
 
         var triggered: [Macro] = []
@@ -332,8 +407,7 @@ final class TypedStringTriggerTests: XCTestCase {
         var activeApp: String? = "com.apple.Safari"
         let recognizer = GlobalShortcutRecognizer(
             browserHostCache: browserCache,
-            activeAppBundleIDProvider: { activeApp },
-            secureTextFieldChecker: { false }
+            activeAppBundleIDProvider: { activeApp }
         )
 
         let globalMacro = Macro(
@@ -387,10 +461,7 @@ final class TypedStringTriggerTests: XCTestCase {
             typedStringTrigger: TypedStringTrigger(keyword: "//sig", scope: .global)
         )
 
-        let recognizer = GlobalShortcutRecognizer(
-            activeAppBundleIDProvider: { nil },
-            secureTextFieldChecker: { false }
-        )
+        let recognizer = GlobalShortcutRecognizer(activeAppBundleIDProvider: { nil })
         recognizer.macros = [first, second]
 
         var conflictMacros: [Macro] = []
@@ -410,37 +481,123 @@ final class TypedStringTriggerTests: XCTestCase {
         XCTAssertEqual(entries[1].triggerKey, "B")
     }
 
-    func testSecureFieldSuppressionClearsBufferAndPreventsMatching() {
-        let isSecure = LockedFlag(false)
+    func testSecureFieldSuppressionUsesEventDrivenMonitorWithoutPerKeystrokeAXIPC() throws {
+        let clock = TypedStringLockedClock(initial: 1_000.0)
+        let isSecureEventInput = LockedFlag(false)
+        let axBackend = TypedStringMockAXFocusBackend()
+        let focusMonitor = SecureFieldFocusMonitor(
+            backend: axBackend,
+            postSecureTransitionWindow: 0.15,
+            nowProvider: { clock.now }
+        )
+        let focusQueue = DispatchQueue(label: "test.typedString.secureFocus")
         let sigMacro = Macro(
             name: "Signature",
             typedStringTrigger: TypedStringTrigger(keyword: "//sig", scope: .global)
         )
         let recognizer = GlobalShortcutRecognizer(
             activeAppBundleIDProvider: { nil },
-            secureTextFieldChecker: { isSecure.current }
+            secureFocusMonitor: focusMonitor,
+            isSecureEventInputEnabled: { isSecureEventInput.current },
+            secureFocusQueue: focusQueue
         )
         recognizer.macros = [sigMacro]
+
+        focusMonitor.updateFrontmostApplication(pid: 4242, refreshQueue: focusQueue)
+        focusQueue.sync {}
+        let handle = try XCTUnwrap(axBackend.latestHandle(for: 4242))
 
         var triggeredCount = 0
         recognizer.onMacroTriggered = { _ in triggeredCount += 1 }
 
-        // Type partial prefix in a normal field
+        // 1. Typing in a normal field performs zero per-keystroke AX IPC inside handleTypedKey.
+        let checksBeforeTyping = axBackend.secureCheckCount
         feedText("//si", into: recognizer, startTime: 500.0)
+        XCTAssertEqual(axBackend.secureCheckCount, checksBeforeTyping)
 
-        // Focus moves to a secure password field: buffer must be discarded and character ignored
-        isSecure.current = true
-        feedText("g", into: recognizer, startTime: 500.3)
-        XCTAssertEqual(triggeredCount, 0)
-
-        // Even after leaving the secure field, prior partial prefix must remain cleared
-        isSecure.current = false
+        // 2. Programmatic password focus (modal/JS focus without Tab, click, or app switch)
+        //    clears the rolling buffer immediately via onSecureFocusEvent, even with no keystroke
+        //    typed while inside the password field.
+        handle.emit(isSecure: true)
+        handle.emit(isSecure: false)
+        clock.advance(by: 0.20)
         feedText("g", into: recognizer, startTime: 500.5)
         XCTAssertEqual(triggeredCount, 0)
+        XCTAssertEqual(axBackend.secureCheckCount, checksBeforeTyping)
 
-        // Typing full trigger outside secure field fires normally
-        feedText("//sig", into: recognizer, startTime: 501.0)
+        // 3. Keystrokes typed while focused on a secure field or within the post-secure transition
+        //    window are dropped synchronously without triggering or calling AX IPC.
+        feedText("//si", into: recognizer, startTime: 501.0)
+        handle.emit(isSecure: true)
+        feedText("g", into: recognizer, startTime: 501.3)
+        handle.emit(isSecure: false)
+        clock.advance(by: 0.05)
+        feedText("//sig", into: recognizer, startTime: 501.4)
+        XCTAssertEqual(triggeredCount, 0)
+        XCTAssertEqual(axBackend.secureCheckCount, checksBeforeTyping)
+
+        // 4. Carbon IsSecureEventInputEnabled() guard clears the buffer and drops keystrokes.
+        clock.advance(by: 0.20)
+        feedText("//si", into: recognizer, startTime: 502.0)
+        isSecureEventInput.current = true
+        feedText("g", into: recognizer, startTime: 502.3)
+        isSecureEventInput.current = false
+        feedText("g", into: recognizer, startTime: 502.5)
+        XCTAssertEqual(triggeredCount, 0)
+
+        // 5. Typing full trigger outside secure field fires normally with zero per-keystroke AX IPC.
+        feedText("//sig", into: recognizer, startTime: 503.0)
         XCTAssertEqual(triggeredCount, 1)
+        XCTAssertEqual(axBackend.secureCheckCount, checksBeforeTyping)
+    }
+
+    func testSecureFocusSelfHealsOnTabAndPrimaryMouseDownWhenBlurNotificationMissed() throws {
+        let clock = TypedStringLockedClock(initial: 2_000.0)
+        let axBackend = TypedStringMockAXFocusBackend()
+        let focusMonitor = SecureFieldFocusMonitor(
+            backend: axBackend,
+            postSecureTransitionWindow: 0.15,
+            nowProvider: { clock.now }
+        )
+        let focusQueue = DispatchQueue(label: "test.typedString.selfHeal")
+        let sigMacro = Macro(
+            name: "Signature",
+            typedStringTrigger: TypedStringTrigger(keyword: "//sig", scope: .global)
+        )
+        let recognizer = GlobalShortcutRecognizer(
+            activeAppBundleIDProvider: { nil },
+            secureFocusMonitor: focusMonitor,
+            isSecureEventInputEnabled: { false },
+            secureFocusQueue: focusQueue
+        )
+        recognizer.macros = [sigMacro]
+
+        focusMonitor.updateFrontmostApplication(pid: 5150, refreshQueue: focusQueue)
+        focusQueue.sync {}
+        let handle = try XCTUnwrap(axBackend.latestHandle(for: 5150))
+
+        var triggeredCount = 0
+        recognizer.onMacroTriggered = { _ in triggeredCount += 1 }
+
+        // 1. Enter password field, then move away without an AX blur notification; Tab self-heals.
+        handle.emit(isSecure: true)
+        axBackend.focusedElementIsSecure = false
+        recognizer.handleTypedKey(Keystroke(key: .tab), characters: "\t", now: 510.0)
+        focusQueue.sync {}
+        XCTAssertFalse(focusMonitor.isSecureFieldFocused)
+
+        feedText("//sig", into: recognizer, startTime: 510.2)
+        XCTAssertEqual(triggeredCount, 1)
+
+        // 2. Enter password field again without blur notification; primary mouse click self-heals.
+        handle.emit(isSecure: true)
+        axBackend.focusedElementIsSecure = false
+        recognizer.handlePrimaryMouseDown()
+        focusQueue.sync {}
+        XCTAssertFalse(focusMonitor.isSecureFieldFocused)
+
+        feedText("//sig", into: recognizer, startTime: 511.0)
+        XCTAssertEqual(triggeredCount, 2)
     }
 
     func testBufferClearsOnAppSwitchMouseClickNavigationModifiersSuppressionAndIdleTimeout() {
@@ -450,8 +607,7 @@ final class TypedStringTriggerTests: XCTestCase {
         )
         let recognizer = GlobalShortcutRecognizer(
             activeAppBundleIDProvider: { nil },
-            typedStringIdleTimeout: 1.0,
-            secureTextFieldChecker: { false }
+            typedStringIdleTimeout: 1.0
         )
         recognizer.macros = [sigMacro]
 
@@ -506,10 +662,7 @@ final class TypedStringTriggerTests: XCTestCase {
             name: "Max Length",
             typedStringTrigger: TypedStringTrigger(keyword: maxKeyword, scope: .global)
         )
-        let recognizer = GlobalShortcutRecognizer(
-            activeAppBundleIDProvider: { nil },
-            secureTextFieldChecker: { false }
-        )
+        let recognizer = GlobalShortcutRecognizer(activeAppBundleIDProvider: { nil })
         recognizer.macros = [macro]
 
         var triggeredCount = 0

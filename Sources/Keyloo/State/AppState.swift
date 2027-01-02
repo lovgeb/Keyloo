@@ -426,6 +426,7 @@ public final class AppState {
                         self.permissions.refresh()
                     }
                     self.browserHostCache.refreshAXObserverIfNeeded()
+                    self.shortcutRecognizer.refreshSecureFocusObserverIfNeeded()
                 } else {
                     self.eventMonitor.stop()
                 }

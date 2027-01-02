@@ -22,7 +22,7 @@ extension AppState {
         }
 
         eventMonitor.primaryMouseDownObserver = { [weak self] in
-            self?.shortcutRecognizer.clearTypedStringBuffer()
+            self?.shortcutRecognizer.handlePrimaryMouseDown()
         }
 
         eventMonitor.onSecureInputKeyDown = { [weak self] in

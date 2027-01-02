@@ -271,6 +271,10 @@ final class SecureFieldFocusMonitor: @unchecked Sendable {
         set { lock.withLock { state.onSecureFocusEvent = newValue } }
     }
 
+    var isRunning: Bool {
+        lock.withLock { state.isRunning }
+    }
+
     var isSecureFieldFocused: Bool {
         lock.withLock { state.isSecureFieldFocused }
     }
