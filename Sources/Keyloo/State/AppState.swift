@@ -194,7 +194,7 @@ public final class AppState {
     private let runningAppsStore: RunningAppsStore
     internal var cancellables = Set<AnyCancellable>()
     private var errorHUDDismissTask: Task<Void, Never>?
-    internal var browserScopeNoticeState = BrowserScopeNoticeTimerState()
+    internal var browserScopeNoticeDismissTask: Task<Void, Never>?
     private var isHoveringErrorHUD: Bool = false
     private var importTask: Task<Void, Never>?
     private var wasRecording: Bool = false

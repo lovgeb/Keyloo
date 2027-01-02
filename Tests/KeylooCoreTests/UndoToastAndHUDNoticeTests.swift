@@ -1,6 +1,5 @@
 import Foundation
 import KeylooCore
-import KeylooEngine
 import XCTest
 
 @testable import Keyloo
@@ -219,37 +218,5 @@ final class UndoToastAndHUDNoticeTests: XCTestCase {
         store.setToastHovering(true)
         try? await Task.sleep(nanoseconds: 250_000_000)
         XCTAssertNil(store.statusMessage)
-    }
-
-    func testAutomationBrowserScopeNoticePausesAutoDismissWhileHovered() async throws {
-        let appState = try makeAppState()
-        appState.browserScopeNoticeState.autoDismissDelayOverride = 0.15
-
-        appState.handleWebsiteScopeBlocked(.automationDenied(bundleID: "com.apple.Safari"))
-        let notice = try XCTUnwrap(appState.feedbackStore.browserScopeNotice)
-        XCTAssertTrue(notice.showsOpenSettingsButton)
-
-        // Hovering pauses the auto-dismiss timer.
-        appState.setBrowserScopeNoticeHovering(true)
-        try? await Task.sleep(nanoseconds: 250_000_000)
-        XCTAssertEqual(appState.feedbackStore.browserScopeNotice?.id, notice.id)
-
-        // Leaving hover resumes auto-dismiss.
-        appState.setBrowserScopeNoticeHovering(false)
-        try? await Task.sleep(nanoseconds: 250_000_000)
-        XCTAssertNil(appState.feedbackStore.browserScopeNotice)
-    }
-
-    func testUnsupportedBrowserScopeNoticeIsNotPausedByHover() async throws {
-        let appState = try makeAppState()
-        appState.browserScopeNoticeState.autoDismissDelayOverride = 0.15
-
-        appState.handleWebsiteScopeBlocked(.unsupportedBrowser(bundleID: "com.example.CustomBrowser"))
-        let notice = try XCTUnwrap(appState.feedbackStore.browserScopeNotice)
-        XCTAssertFalse(notice.showsOpenSettingsButton)
-
-        appState.setBrowserScopeNoticeHovering(true)
-        try? await Task.sleep(nanoseconds: 250_000_000)
-        XCTAssertNil(appState.feedbackStore.browserScopeNotice)
     }
 }

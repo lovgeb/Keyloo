@@ -5,14 +5,6 @@ import KeylooCore
 import KeylooEngine
 
 @MainActor
-internal struct BrowserScopeNoticeTimerState {
-    var dismissTask: Task<Void, Never>?
-    var dismissDelay: TimeInterval = AppState.browserScopeNoticeAutoDismissSeconds
-    var isHovering: Bool = false
-    var autoDismissDelayOverride: TimeInterval?
-}
-
-@MainActor
 extension AppState {
     public static let browserScopeNoticeAutoDismissSeconds: TimeInterval = 8.0
     public static let unsupportedBrowserNoticeAutoDismissSeconds: TimeInterval = 6.0
@@ -77,15 +69,10 @@ extension AppState {
             dismissDelay = Self.unsupportedBrowserNoticeAutoDismissSeconds
         }
 
-        let effectiveDelay = browserScopeNoticeState.autoDismissDelayOverride ?? dismissDelay
-        browserScopeNoticeState.dismissDelay = effectiveDelay
-        if !notice.showsOpenSettingsButton {
-            browserScopeNoticeState.isHovering = false
-        }
         feedbackStore.browserScopeNotice = notice
         updateHUDVisibility()
         AccessibilityAnnouncer.shared.announce("\(notice.title). \(notice.message)", priority: .high)
-        scheduleBrowserScopeNoticeAutoDismiss(for: notice.id, delaySeconds: effectiveDelay)
+        scheduleBrowserScopeNoticeAutoDismiss(for: notice.id, delaySeconds: dismissDelay)
     }
 
     public func openAutomationSettingsFromNotice() {
@@ -94,48 +81,22 @@ extension AppState {
     }
 
     public func dismissBrowserScopeNotice() {
-        browserScopeNoticeState.dismissTask?.cancel()
-        browserScopeNoticeState.dismissTask = nil
-        browserScopeNoticeState.isHovering = false
+        browserScopeNoticeDismissTask?.cancel()
+        browserScopeNoticeDismissTask = nil
         if feedbackStore.browserScopeNotice != nil {
             feedbackStore.browserScopeNotice = nil
             updateHUDVisibility()
         }
     }
 
-    public func setBrowserScopeNoticeHovering(_ hovering: Bool) {
-        guard let notice = feedbackStore.browserScopeNotice, notice.showsOpenSettingsButton else {
-            browserScopeNoticeState.isHovering = false
-            return
-        }
-        browserScopeNoticeState.isHovering = hovering
-        if hovering {
-            browserScopeNoticeState.dismissTask?.cancel()
-            browserScopeNoticeState.dismissTask = nil
-        } else {
-            scheduleBrowserScopeNoticeAutoDismiss(
-                for: notice.id,
-                delaySeconds: browserScopeNoticeState.dismissDelay
-            )
-        }
-    }
-
     private func scheduleBrowserScopeNoticeAutoDismiss(for noticeID: UUID, delaySeconds: TimeInterval) {
-        browserScopeNoticeState.dismissTask?.cancel()
-        guard let notice = feedbackStore.browserScopeNotice,
-            notice.id == noticeID,
-            !(browserScopeNoticeState.isHovering && notice.showsOpenSettingsButton)
-        else {
-            return
-        }
+        browserScopeNoticeDismissTask?.cancel()
         let delayNanoseconds = UInt64(max(0.1, delaySeconds) * 1_000_000_000)
-        browserScopeNoticeState.dismissTask = Task { @MainActor [weak self] in
+        browserScopeNoticeDismissTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: delayNanoseconds)
-            guard let self,
+            guard let self = self,
                 !Task.isCancelled,
-                let currentNotice = self.feedbackStore.browserScopeNotice,
-                currentNotice.id == noticeID,
-                !(self.browserScopeNoticeState.isHovering && currentNotice.showsOpenSettingsButton)
+                self.feedbackStore.browserScopeNotice?.id == noticeID
             else {
                 return
             }
