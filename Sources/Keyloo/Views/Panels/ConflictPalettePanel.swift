@@ -153,7 +153,7 @@ private struct ConflictPaletteView: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
-            .background(Color(NSColor.controlBackgroundColor).opacity(0.5))
+            .background(Color(nsColor: NSColor.controlBackgroundColor).opacity(0.5))
         }
         .frame(
             minWidth: KeylooLayoutBounds.conflictPaletteMinWidth,

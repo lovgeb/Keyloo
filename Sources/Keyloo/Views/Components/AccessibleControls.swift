@@ -252,7 +252,7 @@ public struct AccessibleTextEditor: View {
             if shouldShowPlaceholder, let placeholder {
                 Text(placeholder)
                     .font(font)
-                    .foregroundColor(Color(NSColor.placeholderTextColor))
+                    .foregroundColor(Color(nsColor: NSColor.placeholderTextColor))
                     .multilineTextAlignment(.leading)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1)
@@ -261,7 +261,7 @@ public struct AccessibleTextEditor: View {
             }
         }
         .padding(4)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Color(NSColor.textBackgroundColor)))
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: NSColor.textBackgroundColor)))
         .keylooInputBorder(cornerRadius: 6, isHighlighted: isFocused)
         .accessibleFocusRing(isFocused: isFocused, cornerRadius: 6)
     }
