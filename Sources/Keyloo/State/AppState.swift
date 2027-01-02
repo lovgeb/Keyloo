@@ -170,6 +170,9 @@ public final class AppState {
     public var onPresentAlert: ((AlertPresentation) -> Void)?
     public var onStatusIconStateChanged: (() -> Void)?
     public var isMainWindowKey: (() -> Bool)?
+    public var onRevealFilesInFinder: ([URL]) -> Void = { urls in
+        NSWorkspace.shared.activateFileViewerSelecting(urls)
+    }
 
     public private(set) var activeAppWhenRepeatOpened: AppReference?
 
@@ -204,7 +207,7 @@ public final class AppState {
     private let preferencesKey = "app.keyloo.preferences.v1"
     private let userDefaults: UserDefaults
     private let urlTriggerSecretStore: any URLTriggerSecretStore
-    private let pasteboard: NSPasteboard
+    internal let pasteboard: NSPasteboard
 
     public init(
         persistence: MacroStorePersistence = MacroStorePersistence(),
@@ -637,7 +640,7 @@ public final class AppState {
 
     public func revealCorruptedBackupInFinder() {
         let targetURL = storeCorruptionBackupURL ?? persistence.fileURL
-        NSWorkspace.shared.activateFileViewerSelecting([targetURL])
+        revealFileInFinder(targetURL)
     }
 
     public func retryLoadMacros() {
@@ -662,13 +665,20 @@ public final class AppState {
     }
 
     public func resetStoreToStarterDefaults() {
+        let quarantineBackupURL = storeCorruptionBackupURL
         macros = StarterMacros.defaults()
         libraryStore.incrementShortcutRevision()
         selectedMacroID = macros.first?.id
         undoRedo.clear()
         clearStoreCorruptionState()
         persistMacrosImmediately(syncMacroHotkeys: true)
-        showToast("Reset macro library to starter defaults")
+        if let quarantineBackupURL {
+            showToast("Reset macro library to starter defaults", actionTitle: "Reveal Backup") { [weak self] in
+                self?.revealFileInFinder(quarantineBackupURL)
+            }
+        } else {
+            showToast("Reset macro library to starter defaults")
+        }
     }
 
     private func mutateMacro(id macroID: UUID, coalescingKey: String? = nil, _ block: (inout Macro) -> Void) {

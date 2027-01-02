@@ -1,3 +1,4 @@
+import AppKit
 import KeylooCore
 import KeylooEngine
 import SwiftUI
@@ -485,11 +486,18 @@ private struct PermissionsTabView: View {
 private struct BackupTabView: View {
     let appState: AppState
     @ObservedObject var libraryStore: MacroLibraryStore
+    @State private var rollingBackupStatus: RollingBackupStatus
+
+    init(appState: AppState, libraryStore: MacroLibraryStore) {
+        self.appState = appState
+        self._libraryStore = ObservedObject(wrappedValue: libraryStore)
+        self._rollingBackupStatus = State(initialValue: appState.rollingBackupStatus())
+    }
 
     var body: some View {
         Form {
             Section("Macro Library Backup") {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 8) {
                     Text("Your macros are stored locally at:")
                         .font(KeylooTypography.caption)
                         .foregroundColor(.secondary)
@@ -500,6 +508,57 @@ private struct BackupTabView: View {
                         .padding(8)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .keylooInputSurface()
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            storeLocationButtons
+                        }
+                        VStack(alignment: .leading, spacing: 6) {
+                            storeLocationButtons
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Text("Rolling Backup (macros.backup.json)")
+                            .font(KeylooTypography.calloutMedium)
+                        if rollingBackupStatus.exists {
+                            StatusBadge("Available", tone: .success)
+                        }
+                    }
+
+                    if rollingBackupStatus.exists {
+                        if let lastModified = rollingBackupStatus.lastModified {
+                            Text("Last modified \(lastModified.formatted(date: .abbreviated, time: .shortened))")
+                                .font(KeylooTypography.caption)
+                                .foregroundColor(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Text("Backup file is available on disk.")
+                                .font(KeylooTypography.caption)
+                                .foregroundColor(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } else {
+                        Text(
+                            "No rolling backup exists yet. Keyloo saves a backup copy to macros.backup.json "
+                                + "automatically before overwriting macros.json."
+                        )
+                        .font(KeylooTypography.caption)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    Button {
+                        appState.revealRollingBackupInFinder()
+                    } label: {
+                        Label("Reveal Backup in Finder", systemImage: "folder")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(!rollingBackupStatus.exists)
+                    .padding(.top, 2)
                 }
                 .padding(.vertical, 2)
             }
@@ -517,6 +576,35 @@ private struct BackupTabView: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear {
+            refreshRollingBackupStatus()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshRollingBackupStatus()
+        }
+    }
+
+    private func refreshRollingBackupStatus() {
+        rollingBackupStatus = appState.rollingBackupStatus()
+    }
+
+    @ViewBuilder
+    private var storeLocationButtons: some View {
+        Button {
+            appState.revealMacroStoreInFinder()
+        } label: {
+            Label("Reveal in Finder", systemImage: "folder")
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+
+        Button {
+            appState.copyMacroStorePath()
+        } label: {
+            Label("Copy Path", systemImage: "doc.on.doc")
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
     }
 
     @ViewBuilder

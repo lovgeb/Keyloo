@@ -99,6 +99,7 @@ private struct PermissionBannerContainer: View {
 private struct StoreStatusBannersContainer: View {
     let appState: AppState
     @ObservedObject var libraryStore: MacroLibraryStore
+    @State private var isResetDefaultsAlertPresented: Bool = false
 
     @ViewBuilder
     private var blockedActionButtons: some View {
@@ -119,8 +120,12 @@ private struct StoreStatusBannersContainer: View {
         }
         .buttonStyle(.borderedProminent)
         .controlSize(.small)
-        Button("Reset Defaults") {
-            appState.resetStoreToStarterDefaults()
+        Divider()
+            .frame(width: 1, height: 16)
+            .padding(.horizontal, 2)
+            .accessibilityHidden(true)
+        Button("Reset Defaults", role: .destructive) {
+            isResetDefaultsAlertPresented = true
         }
         .buttonStyle(.bordered)
         .controlSize(.small)
@@ -141,85 +146,104 @@ private struct StoreStatusBannersContainer: View {
     }
 
     var body: some View {
-        if libraryStore.isPersistenceBlocked {
-            let skippedText =
-                libraryStore.storeSkippedEntryCount > 0
-                ? " Skipped \(libraryStore.storeSkippedEntryCount) unreadable macro(s)."
-                : ""
-            let backupText =
-                libraryStore.storeCorruptionBackupURL != nil
-                ? " A backup copy was saved."
-                : ""
+        VStack(spacing: 0) {
+            if libraryStore.isPersistenceBlocked {
+                let skippedText =
+                    libraryStore.storeSkippedEntryCount > 0
+                    ? " Skipped \(libraryStore.storeSkippedEntryCount) unreadable macro(s)."
+                    : ""
+                let backupText =
+                    libraryStore.storeCorruptionBackupURL != nil
+                    ? " A backup copy was saved."
+                    : ""
 
-            let blockedMessage = HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(KeylooTypography.bannerIcon)
-                    .foregroundColor(KeylooTheme.statusWarning)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Macro library could not be loaded cleanly — automatic saving is paused")
-                        .font(KeylooTypography.calloutSemibold)
+                let blockedMessage = HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(KeylooTypography.bannerIcon)
+                        .foregroundColor(KeylooTheme.statusWarning)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Macro library could not be loaded cleanly — automatic saving is paused")
+                            .font(KeylooTypography.calloutSemibold)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(
+                            "Your original macros.json file is protected from being overwritten."
+                                + "\(skippedText)\(backupText)"
+                        )
+                        .font(KeylooTypography.footnote)
+                        .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(
-                        "Your original macros.json file is protected from being overwritten.\(skippedText)\(backupText)"
-                    )
-                    .font(KeylooTypography.footnote)
-                    .foregroundColor(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
+
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        blockedMessage
+                        Spacer()
+                        HStack(spacing: 8) {
+                            blockedActionButtons
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        blockedMessage
+                        WrappingHStack(horizontalSpacing: 8, verticalSpacing: 6) {
+                            blockedActionButtons
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(KeylooTheme.warningSubtleFill)
+                .overlay(Divider(), alignment: .bottom)
             }
 
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) {
-                    blockedMessage
-                    Spacer()
-                    HStack(spacing: 8) {
-                        blockedActionButtons
-                    }
+            if let saveError = libraryStore.persistenceErrorMessage {
+                let saveErrorMessage = HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: "externaldrive.badge.exclamationmark")
+                        .font(KeylooTypography.bannerIcon)
+                        .foregroundColor(KeylooTheme.recordText)
+                    Text(saveError)
+                        .font(KeylooTypography.calloutMedium)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                VStack(alignment: .leading, spacing: 8) {
-                    blockedMessage
-                    WrappingHStack(horizontalSpacing: 8, verticalSpacing: 6) {
-                        blockedActionButtons
+
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        saveErrorMessage
+                        Spacer()
+                        HStack(spacing: 8) {
+                            saveErrorActionButtons
+                        }
                     }
+                    VStack(alignment: .leading, spacing: 8) {
+                        saveErrorMessage
+                        WrappingHStack(horizontalSpacing: 8, verticalSpacing: 6) {
+                            saveErrorActionButtons
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(KeylooTheme.destructiveSubtleFill)
+                .overlay(Divider(), alignment: .bottom)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .background(KeylooTheme.warningSubtleFill)
-            .overlay(Divider(), alignment: .bottom)
         }
-
-        if let saveError = libraryStore.persistenceErrorMessage {
-            let saveErrorMessage = HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "externaldrive.badge.exclamationmark")
-                    .font(KeylooTypography.bannerIcon)
-                    .foregroundColor(KeylooTheme.recordText)
-                Text(saveError)
-                    .font(KeylooTypography.calloutMedium)
-                    .fixedSize(horizontal: false, vertical: true)
+        .alert(
+            "Reset Macro Library to Starter Defaults?",
+            isPresented: $isResetDefaultsAlertPresented
+        ) {
+            Button("Cancel", role: .cancel) {}
+            Button("Reset Defaults", role: .destructive) {
+                appState.resetStoreToStarterDefaults()
             }
-
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) {
-                    saveErrorMessage
-                    Spacer()
-                    HStack(spacing: 8) {
-                        saveErrorActionButtons
-                    }
-                }
-                VStack(alignment: .leading, spacing: 8) {
-                    saveErrorMessage
-                    WrappingHStack(horizontalSpacing: 8, verticalSpacing: 6) {
-                        saveErrorActionButtons
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .background(KeylooTheme.destructiveSubtleFill)
-            .overlay(Divider(), alignment: .bottom)
+        } message: {
+            Text(
+                AppState.resetDefaultsConfirmationMessage(
+                    activeMacroCount: libraryStore.macros.count,
+                    hasQuarantineBackup: libraryStore.storeCorruptionBackupURL != nil
+                )
+            )
         }
     }
 }
