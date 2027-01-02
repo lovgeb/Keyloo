@@ -1700,10 +1700,12 @@ final class MacroRunnerTests: XCTestCase {
     @MainActor
     func testStaleRunCleanupDoesNotClobberNewerRunHUDState() async {
         final class DeferredUnwindExecutor: MacroActionExecutor, @unchecked Sendable {
-            let started = DispatchSemaphore(value: 0)
+            private let lock = NSLock()
+            private var started = false
             let release = DispatchSemaphore(value: 0)
+            var hasStarted: Bool { lock.withLock { started } }
             func execute(action: MacroAction, in macro: Macro, isAborted: @Sendable () -> Bool) async throws {
-                started.signal()
+                lock.withLock { started = true }
                 await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
                     DispatchQueue.global().async {
                         _ = self.release.wait(timeout: .now() + 2.0)
@@ -1723,7 +1725,10 @@ final class MacroRunnerTests: XCTestCase {
         )
 
         let firstTask = Task { @MainActor in await runner.run(macro: first, allMacros: [first, second]) }
-        XCTAssertEqual(executor.started.wait(timeout: .now() + 2.0), .success)
+        for _ in 0..<200 where !executor.hasStarted {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(executor.hasStarted)
 
         let secondTask = Task { @MainActor in await runner.run(macro: second, allMacros: [first, second]) }
         for _ in 0..<50 where !runner.isWaitingForCyborg {

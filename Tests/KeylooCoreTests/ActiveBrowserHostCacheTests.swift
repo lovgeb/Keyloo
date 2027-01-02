@@ -851,7 +851,7 @@ final class ActiveBrowserHostCacheTests: XCTestCase {
         let field = BrowserMockAXNode(
             attributes: [
                 kAXRoleAttribute: "AXTextField" as NSString,
-                kAXPlaceholderValueAttribute: "Search or enter website name" as NSString
+                kAXPlaceholderValueAttribute: "Search or enter website address" as NSString
             ]
         )
         let provider = BrowserMockAXProvider(visitedIDs: LockedBox(Set()), supportsBatching: true)

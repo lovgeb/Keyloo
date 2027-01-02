@@ -222,7 +222,7 @@ public final class LaunchServicesAppIndex: @unchecked Sendable {
 
         if let key = normalizedKey, !key.isEmpty {
             stateLock.withLock {
-                state.knownNonBrowserBundleIDs.insert(key)
+                _ = state.knownNonBrowserBundleIDs.insert(key)
             }
         }
         return false
