@@ -1,6 +1,52 @@
+import AppKit
 import KeylooCore
 import KeylooEngine
 import SwiftUI
+
+/// Reorder drag grip for macro step rows with hover emphasis, reduced-motion-aware
+/// transitions, and balanced `NSCursor.openHand` pointer feedback.
+@MainActor
+struct ActionRowDragHandle: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
+    @State private var hasPushedCursor = false
+
+    let minHeight: CGFloat
+
+    var body: some View {
+        Image(systemName: "line.3.horizontal")
+            .font(KeylooTypography.smallIcon)
+            .foregroundColor(isHovered ? .primary : .secondary.opacity(0.65))
+            .frame(minWidth: 16, minHeight: minHeight)
+            .background(
+                RoundedRectangle(cornerRadius: KeylooTheme.CornerRadius.pill, style: .continuous)
+                    .fill(isHovered ? Color(nsColor: NSColor.separatorColor).opacity(0.25) : .clear)
+            )
+            .contentShape(Rectangle())
+            .animation(InteractiveMotion.transition(reduceMotion: reduceMotion), value: isHovered)
+            .onHover { hovering in
+                isHovered = hovering
+                updateCursor(hovering: hovering)
+            }
+            .onDisappear {
+                updateCursor(hovering: false)
+            }
+            .help("Drag to reorder step")
+            .accessibilityHidden(true)
+    }
+
+    private func updateCursor(hovering: Bool) {
+        if hovering {
+            if !hasPushedCursor {
+                NSCursor.openHand.push()
+                hasPushedCursor = true
+            }
+        } else if hasPushedCursor {
+            NSCursor.pop()
+            hasPushedCursor = false
+        }
+    }
+}
 
 /// Buffered text field for `>`-delimited menu paths that preserves raw spaces and delimiters
 /// while typing and commits parsed segments as a single edit on submit, focus loss, or disappear.
@@ -161,8 +207,6 @@ struct DockItemPickerView: View {
         VStack(alignment: .leading, spacing: metrics.compactSpacing) {
             LabeledFieldRow(
                 "Dock icon:",
-                labelFont: KeylooTypography.callout,
-                labelColor: .secondary,
                 spacing: metrics.compactSpacing
             ) {
                 Picker(
@@ -199,8 +243,6 @@ struct DockItemPickerView: View {
             if isCustomMode {
                 LabeledFieldRow(
                     "Item name:",
-                    labelFont: KeylooTypography.footnote,
-                    labelColor: .secondary,
                     spacing: metrics.compactSpacing
                 ) {
                     TextField(
