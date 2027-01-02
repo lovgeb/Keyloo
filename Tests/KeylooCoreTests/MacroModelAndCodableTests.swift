@@ -1146,4 +1146,249 @@ final class MacroModelAndCodableTests: XCTestCase {
         XCTAssertEqual(history.undo(currentState: "after-delete"), "with-deleted-macro")
         XCTAssertNil(history.undo(currentState: "with-deleted-macro"))
     }
+
+    func testSaveRotatesRollingBackupWithIndependentInodes() throws {
+        let rootDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("keyloo-save-rotation-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+
+        let storeDir = rootDir.appendingPathComponent("store", isDirectory: true)
+        let storeURL = storeDir.appendingPathComponent("macros.json")
+        let store = MacroStorePersistence(fileURL: storeURL)
+
+        // 1. First save creates compact macros.json with 0600 permissions and skips rolling backup.
+        let firstVersion = [Macro(name: "Version 1", actions: [MacroAction(kind: .typedText(text: "first"))])]
+        try store.save(firstVersion)
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: storeURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.rollingBackupURL.path))
+        let rawFirst = try String(contentsOf: storeURL, encoding: .utf8)
+        XCTAssertFalse(rawFirst.contains("\n"))
+        XCTAssertEqual(try store.load(), firstVersion)
+
+        let v1Attrs = try FileManager.default.attributesOfItem(atPath: storeURL.path)
+        let v1Mode = (v1Attrs[.posixPermissions] as? NSNumber)?.intValue
+        XCTAssertEqual(v1Mode.map { $0 & 0o777 }, 0o600)
+        let v1Inode = try XCTUnwrap((v1Attrs[.systemFileNumber] as? NSNumber)?.uint64Value)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: storeDir.path).sorted(), ["macros.json"])
+
+        // 2. Simulate externally loosened permissions; second save rotates via hard link and tightens to 0600.
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: storeURL.path)
+        let secondVersion = [Macro(name: "Version 2", actions: [MacroAction(kind: .typedText(text: "second"))])]
+        try store.save(secondVersion)
+
+        XCTAssertEqual(try store.load(), secondVersion)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.rollingBackupURL.path))
+        let backupStore = MacroStorePersistence(fileURL: store.rollingBackupURL)
+        XCTAssertEqual(try backupStore.load(), firstVersion)
+
+        let v2Attrs = try FileManager.default.attributesOfItem(atPath: storeURL.path)
+        let v2Mode = (v2Attrs[.posixPermissions] as? NSNumber)?.intValue
+        XCTAssertEqual(v2Mode.map { $0 & 0o777 }, 0o600)
+        let v2Inode = try XCTUnwrap((v2Attrs[.systemFileNumber] as? NSNumber)?.uint64Value)
+
+        let backup1Attrs = try FileManager.default.attributesOfItem(atPath: store.rollingBackupURL.path)
+        let backup1Mode = (backup1Attrs[.posixPermissions] as? NSNumber)?.intValue
+        XCTAssertEqual(backup1Mode.map { $0 & 0o777 }, 0o600)
+        let backup1Inode = try XCTUnwrap((backup1Attrs[.systemFileNumber] as? NSNumber)?.uint64Value)
+
+        XCTAssertEqual(backup1Inode, v1Inode)
+        XCTAssertNotEqual(v2Inode, v1Inode)
+        XCTAssertNotEqual(v2Inode, backup1Inode)
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: storeDir.path).sorted(),
+            ["macros.backup.json", "macros.json"]
+        )
+
+        // 3. Third save rotates again with independent inodes and no leftover staged temp files.
+        let thirdVersion = [Macro(name: "Version 3", actions: [MacroAction(kind: .typedText(text: "third"))])]
+        try store.save(thirdVersion)
+
+        XCTAssertEqual(try store.load(), thirdVersion)
+        XCTAssertEqual(try backupStore.load(), secondVersion)
+
+        let v3Attrs = try FileManager.default.attributesOfItem(atPath: storeURL.path)
+        let v3Mode = (v3Attrs[.posixPermissions] as? NSNumber)?.intValue
+        XCTAssertEqual(v3Mode.map { $0 & 0o777 }, 0o600)
+        let v3Inode = try XCTUnwrap((v3Attrs[.systemFileNumber] as? NSNumber)?.uint64Value)
+
+        let backup2Attrs = try FileManager.default.attributesOfItem(atPath: store.rollingBackupURL.path)
+        let backup2Mode = (backup2Attrs[.posixPermissions] as? NSNumber)?.intValue
+        XCTAssertEqual(backup2Mode.map { $0 & 0o777 }, 0o600)
+        let backup2Inode = try XCTUnwrap((backup2Attrs[.systemFileNumber] as? NSNumber)?.uint64Value)
+
+        XCTAssertEqual(backup2Inode, v2Inode)
+        XCTAssertNotEqual(v3Inode, v2Inode)
+        XCTAssertNotEqual(v3Inode, backup2Inode)
+        XCTAssertEqual(
+            try FileManager.default.contentsOfDirectory(atPath: storeDir.path).sorted(),
+            ["macros.backup.json", "macros.json"]
+        )
+    }
+
+    func testLazySanitizeSkipsCleanAndScrubsDirtyMacros() {
+        let cleanTarget = AXElementTarget(role: "AXButton", title: "Save", valuePreview: nil)
+        let cleanMacros = [
+            Macro(
+                name: "Clean Text",
+                actions: [
+                    MacroAction(kind: .typedText(text: "hello")),
+                    MacroAction(kind: .pasteText(text: "custom", strategy: .customText))
+                ]
+            ),
+            Macro(
+                name: "Clean Clipboard And Click",
+                actions: [
+                    MacroAction(kind: .pasteText(text: "", strategy: .currentClipboard)),
+                    MacroAction(
+                        kind: .systemClick(
+                            button: .left,
+                            clickCount: 1,
+                            modifiers: [],
+                            strategy: .element,
+                            elementTarget: cleanTarget,
+                            windowRelative: nil,
+                            screenPoint: nil,
+                            originalWindowSize: nil
+                        )
+                    )
+                ]
+            )
+        ]
+
+        let sanitizedClean = MacroStorePersistence.sanitizeForPersistence(cleanMacros)
+        XCTAssertEqual(sanitizedClean, cleanMacros)
+        XCTAssertEqual(
+            cleanMacros.withUnsafeBufferPointer { $0.baseAddress },
+            sanitizedClean.withUnsafeBufferPointer { $0.baseAddress }
+        )
+
+        var dirtyClickAction = MacroAction(kind: .manualWait(seconds: 0))
+        dirtyClickAction.kind = .systemClick(
+            button: .left,
+            clickCount: 1,
+            modifiers: [],
+            strategy: .element,
+            elementTarget: AXElementTarget(role: "AXTextField", title: "Token", valuePreview: "secret-preview"),
+            windowRelative: nil,
+            screenPoint: nil,
+            originalWindowSize: nil
+        )
+        let dirtyMacros = [
+            cleanMacros[0],
+            Macro(
+                name: "Dirty Clipboard",
+                actions: [
+                    MacroAction(kind: .pasteText(text: "secret-clipboard", strategy: .currentClipboard)),
+                    MacroAction(kind: .pasteText(text: "keep-me", strategy: .customText))
+                ]
+            ),
+            Macro(name: "Dirty Click", actions: [dirtyClickAction])
+        ]
+
+        let sanitizedDirty = MacroStorePersistence.sanitizeForPersistence(dirtyMacros)
+        XCTAssertEqual(sanitizedDirty.count, 3)
+        XCTAssertEqual(sanitizedDirty[0], cleanMacros[0])
+        XCTAssertEqual(
+            dirtyMacros[0].actions.withUnsafeBufferPointer { $0.baseAddress },
+            sanitizedDirty[0].actions.withUnsafeBufferPointer { $0.baseAddress }
+        )
+        XCTAssertEqual(sanitizedDirty[1].actions[0].kind, .pasteText(text: "", strategy: .currentClipboard))
+        XCTAssertEqual(sanitizedDirty[1].actions[1].kind, .pasteText(text: "keep-me", strategy: .customText))
+
+        if case .systemClick(_, _, _, _, let sanitizedTarget, _, _, _) = sanitizedDirty[2].actions[0].kind {
+            XCTAssertNil(sanitizedTarget?.valuePreview)
+            XCTAssertEqual(sanitizedTarget?.title, "Token")
+        } else {
+            XCTFail("Expected sanitized systemClick action")
+        }
+
+        // Verify original input array was not mutated.
+        XCTAssertEqual(
+            dirtyMacros[1].actions[0].kind,
+            .pasteText(text: "secret-clipboard", strategy: .currentClipboard)
+        )
+        if case .systemClick(_, _, _, _, let originalTarget, _, _, _) = dirtyMacros[2].actions[0].kind {
+            XCTAssertEqual(originalTarget?.valuePreview, "secret-preview")
+        } else {
+            XCTFail("Expected original systemClick action")
+        }
+    }
+
+    func testSaveAndFlushPerformanceOn200MacrosWith25RunLogs() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("keyloo-save-perf-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let storeURL = tempDir.appendingPathComponent("macros.json")
+        let store = MacroStorePersistence(fileURL: storeURL)
+        let fixedDate = Date(timeIntervalSince1970: 1_700_000_000)
+
+        var library: [Macro] = []
+        library.reserveCapacity(200)
+        for index in 0..<200 {
+            let logs: [MacroRunLog] = (0..<25).map { runIndex in
+                MacroRunLog(
+                    startedAt: fixedDate.addingTimeInterval(Double(runIndex) * 60.0),
+                    durationSeconds: 0.25,
+                    succeeded: true,
+                    executedActionCount: 3
+                )
+            }
+            library.append(
+                Macro(
+                    name: "Perf Macro \(index)",
+                    actions: [
+                        MacroAction(kind: .typedText(text: "Payload for macro \(index)")),
+                        MacroAction(kind: .pasteText(text: "Snippet \(index)", strategy: .customText)),
+                        MacroAction(kind: .manualWait(seconds: 0.1))
+                    ],
+                    runLogs: logs
+                )
+            )
+        }
+
+        let prettyEncoder = JSONEncoder()
+        prettyEncoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        prettyEncoder.dateEncodingStrategy = .iso8601
+        let prettyByteCount = try prettyEncoder.encode(library).count
+
+        let saveStart = CFAbsoluteTimeGetCurrent()
+        try store.save(library)
+        var updatedLibrary = library
+        updatedLibrary[0].name = "Perf Macro 0 Updated"
+        try store.save(updatedLibrary)
+        let saveElapsed = CFAbsoluteTimeGetCurrent() - saveStart
+
+        let compactByteCount = try Data(contentsOf: storeURL).count
+        XCTAssertLessThan(compactByteCount, prettyByteCount)
+        XCTAssertLessThan(
+            saveElapsed, 5.0, "Two compact saves with hard-link rotation should complete quickly (took \(saveElapsed)s)"
+        )
+
+        let writer = DebouncedMacroPersistence(
+            persistence: store,
+            debounceInterval: 5.0,
+            queueLabel: "com.keyloo.test.perf-flush"
+        )
+        var flushedLibrary = updatedLibrary
+        flushedLibrary[0].name = "Perf Macro 0 Flushed"
+        writer.scheduleSave(flushedLibrary)
+
+        let flushStart = CFAbsoluteTimeGetCurrent()
+        let flushResult = writer.flush()
+        let flushElapsed = CFAbsoluteTimeGetCurrent() - flushStart
+
+        XCTAssertNotNil(flushResult)
+        if case .failure(let error) = flushResult {
+            XCTFail("Unexpected flush failure: \(error)")
+        }
+        XCTAssertLessThan(flushElapsed, 2.0, "Flush of 200 macros should stay fast (took \(flushElapsed)s)")
+        XCTAssertEqual(try store.load().first?.name, "Perf Macro 0 Flushed")
+        XCTAssertEqual(
+            try MacroStorePersistence(fileURL: store.rollingBackupURL).load().first?.name,
+            "Perf Macro 0 Updated"
+        )
+    }
 }
