@@ -323,6 +323,11 @@ extension AppState {
             return
         }
 
+        guard macro.isEnabled else {
+            showToast("Macro \"\(macro.name)\" is disabled")
+            return
+        }
+
         guard macro.allowURLTrigger else {
             showToast("URL triggers are disabled for \"\(macro.name)\"")
             return
@@ -359,6 +364,7 @@ extension AppState {
                 self?.dismissToast()
                 self?.onShowPreferences?()
             }
+            promptEnableURLTriggersAndCopy(for: macro)
             return false
         }
         guard let secret = await ensureURLTriggerSecret() else {
@@ -391,7 +397,11 @@ extension AppState {
     @discardableResult
     public func copyRunURLFromLauncher(_ macro: Macro) async -> (success: Bool, message: String) {
         guard preferences.enableURLTriggers else {
-            let message = "URL triggers are off. Enable them in Settings → General first."
+            if isQuickLauncherVisible {
+                hideQuickLauncher(restorePreviousApp: false)
+            }
+            promptEnableURLTriggersAndCopy(for: macro)
+            let message = "Confirm URL trigger setup to copy run URL"
             AccessibilityAnnouncer.shared.announce(message, priority: .medium)
             return (false, message)
         }

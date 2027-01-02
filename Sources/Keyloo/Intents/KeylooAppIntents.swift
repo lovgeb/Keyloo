@@ -5,6 +5,7 @@ import KeylooEngine
 
 public enum KeylooIntentError: Error, CustomLocalizedStringResourceConvertible, LocalizedError, Equatable {
     case macroNotFound(String)
+    case macroDisabled(String)
     case macroAborted(String)
     case macroFailed(String, String)
 
@@ -12,6 +13,8 @@ public enum KeylooIntentError: Error, CustomLocalizedStringResourceConvertible, 
         switch self {
         case .macroNotFound(let name):
             return "Macro \"\(name)\" was not found."
+        case .macroDisabled(let name):
+            return "Macro \"\(name)\" is disabled. Enable it in Keyloo before running."
         case .macroAborted(let name):
             return "Macro \"\(name)\" was aborted."
         case .macroFailed(let name, let message):
@@ -23,6 +26,8 @@ public enum KeylooIntentError: Error, CustomLocalizedStringResourceConvertible, 
         switch self {
         case .macroNotFound(let name):
             return "Macro \"\(name)\" was not found."
+        case .macroDisabled(let name):
+            return "Macro \"\(name)\" is disabled. Enable it in Keyloo before running."
         case .macroAborted(let name):
             return "Macro \"\(name)\" was aborted."
         case .macroFailed(let name, let message):
@@ -138,6 +143,9 @@ public struct RunMacroIntent: AppIntent {
     ) async throws -> String {
         guard let liveMacro = appState.libraryStore.macros.first(where: { $0.id == macroID }) else {
             throw KeylooIntentError.macroNotFound(fallbackName)
+        }
+        guard liveMacro.isEnabled else {
+            throw KeylooIntentError.macroDisabled(liveMacro.name)
         }
         let clampedRepeat = clampedRepeatCount(repeatCount)
         let log = await appState.runMacroAwaitingResult(macro: liveMacro, repeatCount: clampedRepeat)

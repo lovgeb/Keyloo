@@ -54,8 +54,6 @@ fi
 DEV_DIR="$(xcode-select -p)"
 TOOLCHAIN_DIR="$DEV_DIR/Toolchains/XcodeDefault.xctoolchain"
 SDK_ROOT="$(xcrun --sdk macosx --show-sdk-path)"
-HOST_ARCH="$(uname -m)"
-TARGET_TRIPLE="${HOST_ARCH}-apple-macosx13.0"
 APPINTENTS_SOURCES=()
 while IFS= read -r -d '' swift_file; do
   APPINTENTS_SOURCES+=("$swift_file")
@@ -64,16 +62,33 @@ if [[ ${#APPINTENTS_SOURCES[@]} -eq 0 ]]; then
   echo "Error: no Swift source files found under Sources/Keyloo" >&2
   exit 1
 fi
-xcrun appintentsmetadataprocessor \
-  --output "$RESOURCES_DIR" \
-  --toolchain-dir "$TOOLCHAIN_DIR" \
-  --module-name "$APP_NAME" \
-  --sdk-root "$SDK_ROOT" \
-  --platform-family macOS \
-  --deployment-target 13.0 \
-  --target-triple "$TARGET_TRIPLE" \
-  --binary-file "$BIN_PATH" \
-  --source-files "${APPINTENTS_SOURCES[@]}"
+if [[ "$BUILD_UNIVERSAL" == "1" ]]; then
+  APPINTENTS_ARCHES=("arm64" "x86_64")
+else
+  APPINTENTS_ARCHES=("$(uname -m)")
+fi
+APPINTENTS_STAGE_DIR="$BUILD_DIR/appintents-metadata"
+rm -rf "$APPINTENTS_STAGE_DIR"
+for arch in "${APPINTENTS_ARCHES[@]}"; do
+  ARCH_OUT="$APPINTENTS_STAGE_DIR/$arch"
+  mkdir -p "$ARCH_OUT"
+  xcrun appintentsmetadataprocessor \
+    --output "$ARCH_OUT" \
+    --toolchain-dir "$TOOLCHAIN_DIR" \
+    --module-name "$APP_NAME" \
+    --sdk-root "$SDK_ROOT" \
+    --platform-family macOS \
+    --deployment-target 13.0 \
+    --target-triple "${arch}-apple-macosx13.0" \
+    --binary-file "$BIN_PATH" \
+    --source-files "${APPINTENTS_SOURCES[@]}"
+  if [[ ! -d "$ARCH_OUT/Metadata.appintents" ]]; then
+    echo "Error: Metadata.appintents was not generated for arch $arch" >&2
+    exit 1
+  fi
+done
+cp -R "$APPINTENTS_STAGE_DIR/${APPINTENTS_ARCHES[0]}/Metadata.appintents" "$RESOURCES_DIR/Metadata.appintents"
+rm -rf "$APPINTENTS_STAGE_DIR"
 if [[ ! -d "$RESOURCES_DIR/Metadata.appintents" ]]; then
   echo "Error: Metadata.appintents was not generated in $RESOURCES_DIR" >&2
   exit 1

@@ -8,6 +8,7 @@ public enum AppleScriptTriggerError: LocalizedError, Equatable {
     case emptyTarget
     case macroNotFound(String)
     case ambiguousMacroName(String)
+    case macroDisabled(String)
     case macroAborted(String)
     case macroFailed(String, String)
 
@@ -23,6 +24,8 @@ public enum AppleScriptTriggerError: LocalizedError, Equatable {
             return -1_728
         case .ambiguousMacroName:
             return -1_719
+        case .macroDisabled:
+            return -10_004
         case .macroAborted:
             return -128
         case .macroFailed:
@@ -42,6 +45,8 @@ public enum AppleScriptTriggerError: LocalizedError, Equatable {
             return "No Keyloo macro found matching \"\(target)\"."
         case .ambiguousMacroName(let target):
             return "Multiple Keyloo macros match \"\(target)\". Specify the macro UUID instead."
+        case .macroDisabled(let name):
+            return "Macro \"\(name)\" is disabled. Enable it in Keyloo before running."
         case .macroAborted(let name):
             return "Macro \"\(name)\" was aborted."
         case .macroFailed(let name, let message):
@@ -125,6 +130,10 @@ public final class AppleScriptTriggerBridge {
             macro = matched
         case .failure(let error):
             return .failure(error)
+        }
+
+        guard macro.isEnabled else {
+            return .failure(.macroDisabled(macro.name))
         }
 
         let clampedRepeat = repeatCount.map(MacroLimits.clampRepeatCount)

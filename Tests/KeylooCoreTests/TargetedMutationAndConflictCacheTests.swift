@@ -671,7 +671,7 @@ final class TargetedMutationAndConflictCacheTests: XCTestCase {
         XCTAssertEqual(delegate.appState.macros[0].name, "Original")
     }
 
-    func testToggleMacroEnabledSyncsHotkeysInvalidatesConflictCacheAndSupportsUndo() throws {
+    func testToggleMacroEnabledSyncsHotkeysInvalidatesConflictCacheAndSupportsUndo() async throws {
         let sharedShortcut = Keystroke(key: .k, modifiers: [.control, .option, .command])
         let macroA = Macro(
             name: "Macro A",
@@ -690,7 +690,7 @@ final class TargetedMutationAndConflictCacheTests: XCTestCase {
             actions: [MacroAction(kind: .typedText(text: "Plain"))]
         )
 
-        let appState = try makeAppState(macros: [macroA, macroB, plainMacro])
+        let appState = try await makeAppState(macros: [macroA, macroB, plainMacro])
         let baselineRebuilds = appState.shortcutRecognizer.macroIndexRebuildCount
         let baselineRevision = appState.libraryStore.shortcutRevision
 
@@ -749,7 +749,7 @@ final class TargetedMutationAndConflictCacheTests: XCTestCase {
         XCTAssertEqual(appState.libraryStore.shortcutRevision, revisionBeforePlain)
     }
 
-    func testHandleIncomingURLBlocksDisabledMacroWithToast() throws {
+    func testHandleIncomingURLBlocksDisabledMacroWithToast() async throws {
         let secret = "test-url-secret-1234"
         let secretStore = InMemoryURLTriggerSecretStore(secret: secret)
         let executor = RecordingMockExecutor()
@@ -776,7 +776,8 @@ final class TargetedMutationAndConflictCacheTests: XCTestCase {
             urlTriggerSecretStore: secretStore,
             runner: runner
         )
-        appState.preferences.enableURLTriggers = true
+        await appState.waitForInitialLoad()
+        _ = await appState.setEnableURLTriggers(true)
         appState.preferences.confirmURLTriggers = false
         let writer = appState.persistenceWriter
         addTeardownBlock {
@@ -787,19 +788,26 @@ final class TargetedMutationAndConflictCacheTests: XCTestCase {
 
         let triggerURL = MacroURLParser.makeRunURL(for: disabledMacro, token: secret)
         appState.handleIncomingURL(triggerURL)
+        await appState.waitForPendingURLTriggers()
 
         XCTAssertEqual(appState.statusMessage, "Macro \"Paused URL Macro\" is disabled")
         XCTAssertTrue(executor.executedActions.isEmpty)
     }
 }
 
-private final class InMemoryURLTriggerSecretStore: URLTriggerSecretStore {
+private final class InMemoryURLTriggerSecretStore: URLTriggerSecretStore, @unchecked Sendable {
+    private let lock = NSLock()
     private var secret: String?
 
     init(secret: String?) {
         self.secret = secret
     }
 
-    func loadSecret() throws -> String? { secret }
-    func saveSecret(_ secret: String) throws { self.secret = secret }
+    func loadSecret() throws -> String? {
+        lock.withLock { secret }
+    }
+
+    func saveSecret(_ secret: String) throws {
+        lock.withLock { self.secret = secret }
+    }
 }

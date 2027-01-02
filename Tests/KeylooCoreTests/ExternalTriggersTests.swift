@@ -3,6 +3,7 @@ import Foundation
 import Keyloo
 import KeylooCore
 import KeylooEngine
+import Security
 import XCTest
 
 private final class ExternalTriggerMockExecutor: MacroActionExecutor, @unchecked Sendable {
@@ -24,19 +25,47 @@ private final class ExternalTriggerMockExecutor: MacroActionExecutor, @unchecked
     }
 }
 
-private final class StubSecretStore: URLTriggerSecretStore {
-    var secret: String?
+private final class StubSecretStore: URLTriggerSecretStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _secret: String?
+    private var _loadError: Error?
+    private var _saveError: Error?
+
+    var secret: String? {
+        get { lock.withLock { _secret } }
+        set { lock.withLock { _secret = newValue } }
+    }
+
+    var loadError: Error? {
+        get { lock.withLock { _loadError } }
+        set { lock.withLock { _loadError = newValue } }
+    }
+
+    var saveError: Error? {
+        get { lock.withLock { _saveError } }
+        set { lock.withLock { _saveError = newValue } }
+    }
 
     init(secret: String? = nil) {
-        self.secret = secret
+        self._secret = secret
     }
 
     func loadSecret() throws -> String? {
-        secret
+        try lock.withLock {
+            if let error = _loadError {
+                throw error
+            }
+            return _secret
+        }
     }
 
     func saveSecret(_ secret: String) throws {
-        self.secret = secret
+        try lock.withLock {
+            if let error = _saveError {
+                throw error
+            }
+            _secret = secret
+        }
     }
 }
 
@@ -46,7 +75,7 @@ final class ExternalTriggersTests: XCTestCase {
         macros: [Macro] = [],
         executor: ExternalTriggerMockExecutor = ExternalTriggerMockExecutor(),
         secretStore: StubSecretStore = StubSecretStore()
-    ) throws -> (
+    ) async throws -> (
         appState: AppState,
         executor: ExternalTriggerMockExecutor,
         secretStore: StubSecretStore,
@@ -72,6 +101,7 @@ final class ExternalTriggersTests: XCTestCase {
             pasteboard: pasteboard,
             runner: runner
         )
+        await appState.waitForInitialLoad()
         appState.undoRedo.clear()
         appState.persistenceWriter.cancelPendingSave()
 
@@ -115,7 +145,7 @@ final class ExternalTriggersTests: XCTestCase {
             name: "Daily Standup",
             actions: [MacroAction(kind: .typedText(text: "Done"))]
         )
-        let env = try makeTestAppState(macros: [macro])
+        let env = try await makeTestAppState(macros: [macro])
 
         let summary = try await RunMacroIntent.execute(
             macroID: macro.id,
@@ -172,10 +202,34 @@ final class ExternalTriggersTests: XCTestCase {
         }
     }
 
-    func testMacroEntityQueryReflectsLiveRenamesAndDeletions() throws {
+    func testRunMacroIntentRejectsDisabledMacro() async throws {
+        let macro = Macro(
+            name: "Paused Standup",
+            actions: [MacroAction(kind: .typedText(text: "Should not run"))],
+            isEnabled: false
+        )
+        let env = try await makeTestAppState(macros: [macro])
+
+        do {
+            _ = try await RunMacroIntent.execute(
+                macroID: macro.id,
+                fallbackName: macro.name,
+                repeatCount: 1,
+                using: env.appState
+            )
+            XCTFail("Expected macroDisabled error")
+        } catch let error as KeylooIntentError {
+            XCTAssertEqual(error, .macroDisabled("Paused Standup"))
+            XCTAssertTrue(error.errorDescription?.contains("disabled") ?? false)
+        }
+        XCTAssertEqual(env.executor.executedCount, 0)
+        XCTAssertTrue(env.appState.macros.first?.runLogs.isEmpty ?? false)
+    }
+
+    func testMacroEntityQueryReflectsLiveRenamesAndDeletions() async throws {
         let first = Macro(name: "Morning Prep")
         let second = Macro(name: "Deploy Build")
-        let env = try makeTestAppState(macros: [first, second])
+        let env = try await makeTestAppState(macros: [first, second])
 
         let initial = ListMacrosIntent.execute(using: env.appState)
         XCTAssertEqual(initial.map(\.name), ["Morning Prep", "Deploy Build"])
@@ -228,7 +282,7 @@ final class ExternalTriggersTests: XCTestCase {
             name: "Quick Sync",
             actions: [MacroAction(kind: .typedText(text: "ok"))]
         )
-        let env = try makeTestAppState(macros: [macro])
+        let env = try await makeTestAppState(macros: [macro])
 
         XCTAssertEqual(
             AppleScriptTriggerBridge.shared.listMacros(using: env.appState),
@@ -261,9 +315,31 @@ final class ExternalTriggersTests: XCTestCase {
         XCTAssertEqual(env.executor.executedCount, 2)
     }
 
-    func testGuidedCopyRunURLEnablesTriggersAndCopiesURL() throws {
+    func testAppleScriptBridgeRejectsDisabledMacro() async throws {
+        let macro = Macro(
+            name: "Paused Sync",
+            actions: [MacroAction(kind: .typedText(text: "nope"))],
+            isEnabled: false
+        )
+        let env = try await makeTestAppState(macros: [macro])
+        env.appState.preferences.enableAppleScriptTriggers = true
+
+        let result = await AppleScriptTriggerBridge.shared.runMacro(
+            target: "Paused Sync",
+            repeatCount: 1,
+            using: env.appState
+        )
+        XCTAssertEqual(result, .failure(.macroDisabled("Paused Sync")))
+        if case .failure(let error) = result {
+            XCTAssertTrue(error.errorDescription?.contains("disabled") ?? false)
+            XCTAssertEqual(error.scriptErrorNumber, -10_004)
+        }
+        XCTAssertEqual(env.executor.executedCount, 0)
+    }
+
+    func testGuidedCopyRunURLEnablesTriggersAndCopiesURL() async throws {
         let macro = Macro(name: "Stream Deck Trigger")
-        let env = try makeTestAppState(macros: [macro])
+        let env = try await makeTestAppState(macros: [macro])
         XCTAssertFalse(env.appState.preferences.enableURLTriggers)
         XCTAssertTrue(env.appState.preferences.confirmURLTriggers)
         XCTAssertFalse(macro.allowURLTrigger)
@@ -274,13 +350,14 @@ final class ExternalTriggersTests: XCTestCase {
         }
 
         // Initial copy when disabled opens the guided prompt without mutating preferences
-        XCTAssertFalse(env.appState.copyRunURL(for: macro))
+        let initialCopied = await env.appState.copyRunURL(for: macro)
+        XCTAssertFalse(initialCopied)
         XCTAssertEqual(presentedAlerts.count, 1)
         XCTAssertFalse(env.appState.preferences.enableURLTriggers)
         XCTAssertNil(env.pasteboard.string(forType: .string))
 
         // Quick Launcher entry point also routes through the guided prompt
-        let launcherResult = env.appState.copyRunURLFromLauncher(macro)
+        let launcherResult = await env.appState.copyRunURLFromLauncher(macro)
         XCTAssertFalse(launcherResult.success)
         XCTAssertEqual(presentedAlerts.count, 2)
 
@@ -290,6 +367,7 @@ final class ExternalTriggersTests: XCTestCase {
         XCTAssertFalse(toggleOption.defaultChecked)
         toggleOption.onToggle(true)
         prompt.primaryAction?.handler()
+        await env.appState.waitForPendingURLTriggers()
 
         XCTAssertTrue(env.appState.preferences.enableURLTriggers)
         XCTAssertFalse(env.appState.preferences.confirmURLTriggers)
@@ -304,5 +382,19 @@ final class ExternalTriggersTests: XCTestCase {
         let types = Set(env.pasteboard.types ?? [])
         XCTAssertTrue(types.contains(AppState.concealedPasteboardType))
         XCTAssertTrue(types.contains(AppState.transientPasteboardType))
+    }
+
+    func testGuidedEnableFailsClosedOnKeychainError() async throws {
+        let macro = Macro(name: "Keychain Protected")
+        let secretStore = StubSecretStore()
+        secretStore.saveError = URLTriggerSecretStoreError.keychainError(errSecInteractionNotAllowed)
+        let env = try await makeTestAppState(macros: [macro], secretStore: secretStore)
+
+        let copied = await env.appState.enableURLTriggersAndCopyRunURL(for: macro, confirmBeforeRun: false)
+        XCTAssertFalse(copied)
+        XCTAssertFalse(env.appState.preferences.enableURLTriggers)
+        XCTAssertTrue(env.appState.preferences.confirmURLTriggers)
+        XCTAssertNotNil(env.appState.preferencesStore.urlTriggerKeychainError)
+        XCTAssertNil(env.pasteboard.string(forType: .string))
     }
 }

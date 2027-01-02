@@ -33,10 +33,16 @@ extension AppState {
                 + "run \"\(macro.name)\" using a private Keychain token.",
             primaryAction: AlertRecoveryAction(title: "Enable & Copy URL") { [weak self] in
                 guard let self else { return }
-                self.enableURLTriggersAndCopyRunURL(
-                    for: macro,
-                    confirmBeforeRun: !runUnattended
-                )
+                let taskID = UUID()
+                let task = Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    defer { self.pendingURLTriggerTasks.removeValue(forKey: taskID) }
+                    _ = await self.enableURLTriggersAndCopyRunURL(
+                        for: macro,
+                        confirmBeforeRun: !runUnattended
+                    )
+                }
+                self.pendingURLTriggerTasks[taskID] = task
             },
             toggleOption: toggleOption
         )
@@ -46,9 +52,11 @@ extension AppState {
     public func enableURLTriggersAndCopyRunURL(
         for macro: Macro,
         confirmBeforeRun: Bool
-    ) -> Bool {
-        preferences.enableURLTriggers = true
+    ) async -> Bool {
+        guard await setEnableURLTriggers(true) else {
+            return false
+        }
         preferences.confirmURLTriggers = confirmBeforeRun
-        return copyRunURL(for: macro)
+        return await copyRunURL(for: macro)
     }
 }
