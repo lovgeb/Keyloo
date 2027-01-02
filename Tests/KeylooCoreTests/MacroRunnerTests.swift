@@ -255,6 +255,7 @@ final class MacroRunnerTests: XCTestCase {
             userDefaults: defaults,
             runner: runner
         )
+        await appState.waitForInitialLoad()
         let writer = appState.persistenceWriter
         addTeardownBlock {
             writer.cancelPendingSave()
@@ -1449,6 +1450,7 @@ final class MacroRunnerTests: XCTestCase {
             permissions: permissions,
             eventMonitor: SystemEventMonitor(backend: FailingTapBackend())
         )
+        await appState.waitForInitialLoad()
         let writer = appState.persistenceWriter
         defer {
             permissions.stopMonitoring()
@@ -1578,6 +1580,7 @@ final class MacroRunnerTests: XCTestCase {
             userDefaults: defaults,
             runner: runner
         )
+        await appState.waitForInitialLoad()
         appState.macros = [macro]
 
         var showMainWindowCount = 0

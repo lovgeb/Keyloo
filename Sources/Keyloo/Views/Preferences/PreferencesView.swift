@@ -7,6 +7,7 @@ public struct PreferencesView: View {
     private let appState: AppState
     @ObservedObject private var preferencesStore: PreferencesStore
     @ObservedObject private var libraryStore: MacroLibraryStore
+    @State private var showRegenerateTokenConfirmation = false
     private var metrics = KeylooScaledMetrics()
 
     public init(appState: AppState) {
@@ -149,8 +150,16 @@ public struct PreferencesView: View {
 
                 Toggle(
                     "Allow external keyloo:// URL triggers",
-                    isOn: $preferencesStore.preferences.enableURLTriggers
+                    isOn: Binding(
+                        get: { preferencesStore.preferences.enableURLTriggers },
+                        set: { enabled in
+                            Task {
+                                _ = await appState.setEnableURLTriggers(enabled)
+                            }
+                        }
+                    )
                 )
+                urlTriggerKeychainNotice
                 if preferencesStore.preferences.enableURLTriggers {
                     Toggle(
                         "Ask for confirmation before running URL triggers",
@@ -158,11 +167,11 @@ public struct PreferencesView: View {
                     )
                     LabeledContent {
                         Button("Regenerate Token") {
-                            appState.regenerateURLTriggerSecret()
+                            showRegenerateTokenConfirmation = true
                         }
                         .controlSize(.small)
                     } label: {
-                        Text("URL authorization token")
+                        Text("URL trigger token")
                             .font(KeylooTypography.caption)
                             .foregroundColor(.secondary)
                     }
@@ -170,6 +179,46 @@ public struct PreferencesView: View {
             }
         }
         .formStyle(.grouped)
+        .confirmationDialog(
+            "Regenerate URL trigger token?",
+            isPresented: $showRegenerateTokenConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Regenerate Token", role: .destructive) {
+                Task {
+                    _ = await appState.regenerateURLTriggerSecret()
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(
+                "Existing external keyloo:// links will stop working "
+                    + "until you copy them again with the new URL trigger token."
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var urlTriggerKeychainNotice: some View {
+        if let errorMessage = preferencesStore.urlTriggerKeychainError {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(KeylooTypography.smallIcon)
+                    .foregroundColor(KeylooTheme.warningText)
+                    .accessibilityHidden(true)
+                Text(errorMessage)
+                    .font(KeylooTypography.caption)
+                    .foregroundColor(KeylooTheme.warningText)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button("Retry") {
+                    Task {
+                        _ = await appState.retryURLTriggerKeychainAccess()
+                    }
+                }
+                .controlSize(.small)
+            }
+        }
     }
 
     @ViewBuilder

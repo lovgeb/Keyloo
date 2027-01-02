@@ -130,11 +130,19 @@ public struct MacroDetailView: View {
                     Button("Repeat Macro…") {
                         appState.promptRepeatMacro(macro)
                     }
-                    Button("Copy Run URL") {
-                        appState.copyRunURL(for: macro)
+                    Button(
+                        preferencesStore.preferences.enableURLTriggers
+                            ? "Copy Run URL"
+                            : "Copy Run URL (URL Triggers Off)"
+                    ) {
+                        Task {
+                            _ = await appState.copyRunURL(for: macro)
+                        }
                     }
                     Toggle(
-                        "Allow URL Trigger",
+                        preferencesStore.preferences.enableURLTriggers
+                            ? "Allow URL Trigger"
+                            : "Allow URL Trigger (URL Triggers Off)",
                         isOn: binding.allowURLTrigger
                     )
                     Button("Export Macro…") {
