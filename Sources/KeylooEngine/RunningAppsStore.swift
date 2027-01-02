@@ -73,7 +73,6 @@ public final class RunningAppsStore: ObservableObject {
     private let pendingInstalledAppsGroup = DispatchGroup()
     private let observerBag: WorkspaceObserverBag
     private var isLoadingInstalledApps = false
-    private var needsInstalledAppsRefresh = false
 
     public init(
         runningAppsProvider: @escaping RunningAppsProvider = { RunningAppsStore.defaultRunningApps() },
@@ -141,15 +140,6 @@ public final class RunningAppsStore: ObservableObject {
         return allInstalledApps
     }
 
-    /// Requests a coalesced asynchronous rescan of installed `.app` bundles on `workerQueue`.
-    public func refreshInstalledApps() {
-        if isLoadingInstalledApps {
-            needsInstalledAppsRefresh = true
-        } else {
-            startInstalledAppsLoad()
-        }
-    }
-
     /// Suspends until all currently in-flight background installed-app scans have completed on `@MainActor`.
     public func waitForPendingInstalledAppLoads() async {
         await withCheckedContinuation { continuation in
@@ -191,11 +181,6 @@ public final class RunningAppsStore: ObservableObject {
             hasLoadedInstalledApps = true
         }
         isLoadingInstalledApps = false
-
-        if needsInstalledAppsRefresh {
-            needsInstalledAppsRefresh = false
-            startInstalledAppsLoad()
-        }
     }
 
     private func rebuildAllInstalledApps() {
