@@ -1,4 +1,5 @@
 import Foundation
+import Keyloo
 import KeylooCore
 import XCTest
 
@@ -396,5 +397,214 @@ final class SyncedMacroStoreAndRollingBackupTests: XCTestCase {
             }
         }
         XCTAssertEqual(try String(contentsOf: coordinatorB.syncFileURL, encoding: .utf8), brokenJSON)
+    }
+
+    // MARK: - In-Flight Local Edit Survival
+
+    func testReconcileInFlightLocalEditsPreservesLocalMutationsAndRemoteAdditions() {
+        let editedID = UUID()
+        let deletedID = UUID()
+        let untouchedID = UUID()
+        let addedLocalID = UUID()
+        let addedRemoteID = UUID()
+
+        let snapEdited = Macro(id: editedID, name: "Original Edited")
+        let snapDeleted = Macro(id: deletedID, name: "Deleted In Flight")
+        let snapUntouched = Macro(id: untouchedID, name: "Untouched Original")
+
+        var inFlightEdited = snapEdited
+        inFlightEdited.name = "Edited While Sync In Flight"
+        let inFlightAdded = Macro(id: addedLocalID, name: "Added While Sync In Flight")
+
+        var remoteUpdatedUntouched = snapUntouched
+        remoteUpdatedUntouched.name = "Updated From Remote"
+        let remoteAdded = Macro(id: addedRemoteID, name: "Added From Remote")
+
+        let reconciled = MacroSyncMerger.reconcileInFlightLocalEdits(
+            snapshot: [snapEdited, snapDeleted, snapUntouched],
+            currentLocalMacros: [inFlightEdited, snapUntouched, inFlightAdded],
+            mergedMacros: [snapEdited, snapDeleted, remoteUpdatedUntouched, remoteAdded]
+        )
+
+        XCTAssertEqual(reconciled.map(\.id), [editedID, untouchedID, addedLocalID, addedRemoteID])
+        XCTAssertEqual(reconciled.first(where: { $0.id == editedID })?.name, "Edited While Sync In Flight")
+        XCTAssertEqual(reconciled.first(where: { $0.id == untouchedID })?.name, "Updated From Remote")
+        XCTAssertEqual(reconciled.first(where: { $0.id == addedLocalID })?.name, "Added While Sync In Flight")
+        XCTAssertEqual(reconciled.first(where: { $0.id == addedRemoteID })?.name, "Added From Remote")
+        XCTAssertNil(reconciled.first(where: { $0.id == deletedID }))
+    }
+
+    @MainActor
+    func testAppStateInFlightLocalEditSurvivesAsyncSyncCompletion() async throws {
+        let rootDir = try makeTempDir(prefix: "keyloo-inflight-appstate")
+        let syncFolder = try makeTempDir(prefix: "keyloo-inflight-sync")
+        let remoteStateDir = try makeTempDir(prefix: "keyloo-inflight-remote")
+        let suiteName = "com.keyloo.tests.sync.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: rootDir)
+            try? FileManager.default.removeItem(at: syncFolder)
+            try? FileManager.default.removeItem(at: remoteStateDir)
+        }
+
+        // Seed the remote sync folder with a macro from another Mac.
+        let remoteMacro = Macro(name: "From Remote Mac")
+        let remoteCoordinator = SyncedMacroStoreCoordinator(
+            syncFolderURL: syncFolder,
+            stateStore: MacroSyncStateStore(fileURL: remoteStateDir.appendingPathComponent("sync-state.json")),
+            debounceInterval: 0.05
+        )
+        _ = try remoteCoordinator.syncNow(localMacros: [remoteMacro])
+
+        // Prepare local AppState with a local macro.
+        let localMacro = Macro(name: "Local Original")
+        let storeURL = rootDir.appendingPathComponent("macros.json")
+        let persistence = MacroStorePersistence(fileURL: storeURL)
+        try persistence.save([localMacro])
+
+        let appState = AppState(
+            persistence: persistence,
+            persistenceDebounceInterval: 60.0,
+            userDefaults: defaults
+        )
+        defer {
+            appState.disableSync()
+            appState.persistenceWriter.cancelPendingSave()
+        }
+
+        let initialRevision = appState.libraryStore.mutationRevision
+        XCTAssertTrue(appState.configureSyncFolder(syncFolder))
+
+        // Immediately perform a local edit while the initial async sync task is in flight.
+        appState.macros[0].name = "Local In-Flight Edit"
+        XCTAssertGreaterThan(appState.libraryStore.mutationRevision, initialRevision)
+
+        // Wait for both the initial sync and any follow-up sync pass to complete.
+        let deadline = Date().addingTimeInterval(5.0)
+        while Date() < deadline {
+            if appState.syncStore.status == .idle,
+                appState.macros.contains(where: { $0.id == remoteMacro.id })
+            {
+                break
+            }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        appState.flushPendingPersistence()
+
+        XCTAssertEqual(
+            appState.macros.first(where: { $0.id == localMacro.id })?.name,
+            "Local In-Flight Edit"
+        )
+        XCTAssertTrue(appState.macros.contains(where: { $0.id == remoteMacro.id }))
+
+        let finalEnvelope = try XCTUnwrap(try remoteCoordinator.readRemoteEnvelope())
+        XCTAssertEqual(
+            finalEnvelope.records.first(where: { $0.macro.id == localMacro.id })?.macro.name,
+            "Local In-Flight Edit"
+        )
+    }
+
+    // MARK: - Corrupted Sync State Quarantine & POSIX Security Hardening
+
+    func testCorruptedSyncStateIsQuarantinedAndSurfacesActionableError() throws {
+        let syncFolder = try makeTempDir(prefix: "keyloo-corrupt-state-sync")
+        let localDir = try makeTempDir(prefix: "keyloo-corrupt-state-local")
+        defer {
+            try? FileManager.default.removeItem(at: syncFolder)
+            try? FileManager.default.removeItem(at: localDir)
+        }
+
+        let stateURL = localDir.appendingPathComponent("sync-state.json")
+        let stateStore = MacroSyncStateStore(fileURL: stateURL)
+        let coordinator = SyncedMacroStoreCoordinator(
+            syncFolderURL: syncFolder,
+            stateStore: stateStore,
+            debounceInterval: 0.05
+        )
+
+        let macro = Macro(name: "Deleted Macro")
+        _ = try coordinator.syncNow(localMacros: [macro])
+
+        // Corrupt sync-state.json so tombstones/lastSyncedHashes cannot be decoded.
+        let brokenState = "{ truncated-sync-state"
+        try Data(brokenState.utf8).write(to: stateURL, options: [.atomic])
+
+        var capturedBackupURL: URL?
+        XCTAssertThrowsError(try coordinator.pullAndMerge(localMacros: [])) { error in
+            guard case MacroSyncError.corruptedLocalSyncState(_, let backupURL) = error else {
+                XCTFail("Expected corruptedLocalSyncState, got \(error)")
+                return
+            }
+            capturedBackupURL = backupURL
+        }
+
+        let backupURL = try XCTUnwrap(capturedBackupURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: backupURL.path))
+        XCTAssertTrue(backupURL.lastPathComponent.hasPrefix("sync-state.corrupted-"))
+        XCTAssertEqual(try String(contentsOf: backupURL, encoding: .utf8), brokenState)
+
+        let backupAttrs = try FileManager.default.attributesOfItem(atPath: backupURL.path)
+        let backupMode = (backupAttrs[.posixPermissions] as? NSNumber)?.intValue
+        XCTAssertEqual(backupMode.map { $0 & 0o777 }, 0o600)
+    }
+
+    func testSyncedEnvelopeUses0600PermissionsRejectsSymlinksAndHandlesFailedWrite() throws {
+        let syncFolder = try makeTempDir(prefix: "keyloo-posix-sync")
+        let localDir = try makeTempDir(prefix: "keyloo-posix-local")
+        let externalDir = try makeTempDir(prefix: "keyloo-posix-external")
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: syncFolder.path)
+            try? FileManager.default.removeItem(at: syncFolder)
+            try? FileManager.default.removeItem(at: localDir)
+            try? FileManager.default.removeItem(at: externalDir)
+        }
+
+        let stateURL = localDir.appendingPathComponent("sync-state.json")
+        let coordinator = SyncedMacroStoreCoordinator(
+            syncFolderURL: syncFolder,
+            stateStore: MacroSyncStateStore(fileURL: stateURL),
+            debounceInterval: 0.05
+        )
+
+        let macro = Macro(name: "Hardened Sync Macro")
+        _ = try coordinator.syncNow(localMacros: [macro])
+
+        let syncAttrs = try FileManager.default.attributesOfItem(atPath: coordinator.syncFileURL.path)
+        let syncMode = (syncAttrs[.posixPermissions] as? NSNumber)?.intValue
+        XCTAssertEqual(syncMode.map { $0 & 0o777 }, 0o600)
+
+        let stateAttrs = try FileManager.default.attributesOfItem(atPath: stateURL.path)
+        let stateMode = (stateAttrs[.posixPermissions] as? NSNumber)?.intValue
+        XCTAssertEqual(stateMode.map { $0 & 0o777 }, 0o600)
+
+        // Symlinked sync folder must be rejected.
+        let folderSymlink = externalDir.appendingPathComponent("symlinked-sync-folder")
+        try FileManager.default.createSymbolicLink(at: folderSymlink, withDestinationURL: syncFolder)
+        XCTAssertThrowsError(try SyncedMacroStoreCoordinator.validateSyncFolder(folderSymlink)) { error in
+            guard case MacroSyncError.unsupportedSyncFileType = error else {
+                XCTFail("Expected unsupportedSyncFileType for symlink folder, got \(error)")
+                return
+            }
+        }
+
+        // Symlinked sync file must be rejected on read and write.
+        let externalTarget = externalDir.appendingPathComponent("target.json")
+        try Data("{}".utf8).write(to: externalTarget, options: [.atomic])
+        try FileManager.default.removeItem(at: coordinator.syncFileURL)
+        try FileManager.default.createSymbolicLink(at: coordinator.syncFileURL, withDestinationURL: externalTarget)
+
+        XCTAssertThrowsError(try coordinator.readRemoteEnvelope()) { error in
+            guard case MacroSyncError.unsupportedSyncFileType = error else {
+                XCTFail("Expected unsupportedSyncFileType on symlink read, got \(error)")
+                return
+            }
+        }
+        XCTAssertThrowsError(try coordinator.syncNow(localMacros: [macro])) { error in
+            guard case MacroSyncError.unsupportedSyncFileType = error else {
+                XCTFail("Expected unsupportedSyncFileType on symlink write, got \(error)")
+                return
+            }
+        }
     }
 }

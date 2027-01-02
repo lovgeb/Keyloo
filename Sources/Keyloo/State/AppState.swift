@@ -194,9 +194,7 @@ public final class AppState {
     private let launchServicesIndex: LaunchServicesAppIndex
     private let runningAppsStore: RunningAppsStore
     internal var cancellables = Set<AnyCancellable>()
-    internal var syncCoordinator: SyncedMacroStoreCoordinator?
-    internal var syncTask: Task<Void, Never>?
-    internal var isApplyingRemoteSync: Bool = false
+    internal var syncRuntime = SyncRuntimeState()
     private var errorHUDDismissTask: Task<Void, Never>?
     internal var browserScopeNoticeDismissTask: Task<Void, Never>?
     private var isHoveringErrorHUD: Bool = false
@@ -252,8 +250,7 @@ public final class AppState {
         setupPersistenceCallbacks()
         setupEngine()
         refreshShortcutsList()
-        refreshRollingBackups()
-        configureSyncFromPreferences()
+        initializeSyncAndBackups()
     }
 
     public var globalActionDefinitions: [(name: String, keystroke: Keystroke)] {
@@ -343,11 +340,6 @@ public final class AppState {
         )
         .sink { [weak self] isRunning, isRecording, isPickingElement in
             self?.abortableModeFlag.set(isRunning || isRecording || isPickingElement)
-            if !isRunning && !isRecording && !isPickingElement {
-                Task { @MainActor [weak self] in
-                    self?.flushDeferredRemoteSyncIfReady()
-                }
-            }
         }
         .store(in: &cancellables)
 
@@ -626,9 +618,7 @@ public final class AppState {
             return
         }
         persistenceWriter.scheduleSave(macros)
-        if !isApplyingRemoteSync {
-            scheduleCoordinatedSyncIfActive()
-        }
+        scheduleCoordinatedSyncIfActive()
     }
 
     public func persistMacrosImmediately(syncMacroHotkeys: Bool = false) {
@@ -640,10 +630,7 @@ public final class AppState {
             return
         }
         persistenceWriter.saveImmediately(macros)
-        refreshRollingBackups()
-        if !isApplyingRemoteSync {
-            scheduleCoordinatedSyncIfActive()
-        }
+        handleImmediatePersistenceCompleted()
     }
 
     public func flushPendingPersistence() {
@@ -1664,15 +1651,13 @@ public final class AppState {
                     let allowedBrowsers = launchServicesIndex.registeredWebBrowserBundleIDs()
                     guard !Task.isCancelled else { return nil }
 
-                    let effectiveMode: MacroImportMode =
-                        (loaded.sourceFormat == .keyloo) ? defaultMode : .importAsCopies
                     let plan = MacroImporter.prepareImport(
                         bundle: loaded.bundle,
                         existingMacros: existingMacros,
                         installedBundleIDs: installedIDs,
                         globalActions: globalActions,
                         allowedBrowserBundleIDs: allowedBrowsers,
-                        mode: effectiveMode,
+                        mode: loaded.sourceFormat == .keyloo ? defaultMode : .importAsCopies,
                         sourceFormat: loaded.sourceFormat,
                         duplicateResolutions: [:],
                         restoreURLTriggerFlags: false,

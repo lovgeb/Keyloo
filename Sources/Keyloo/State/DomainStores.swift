@@ -5,7 +5,11 @@ import KeylooCore
 /// Domain store for macro library data, persistence/recovery status, import plans, and available shortcuts.
 @MainActor
 public final class MacroLibraryStore: ObservableObject {
-    @Published public var macros: [Macro] = []
+    @Published public var macros: [Macro] = [] {
+        didSet {
+            mutationRevision &+= 1
+        }
+    }
     @Published public var lastRecordedMacroID: UUID?
     @Published public var availableShortcuts: [String] = []
 
@@ -16,6 +20,10 @@ public final class MacroLibraryStore: ObservableObject {
     @Published public var storeCorruptionBackupURL: URL?
     @Published public var storeSkippedEntryCount: Int = 0
     @Published public var persistenceErrorMessage: String?
+
+    /// Monotonically incremented whenever `macros` is mutated, allowing async sync completions
+    /// to detect in-flight local edits and avoid stale-snapshot overwrites.
+    public private(set) var mutationRevision: UInt64 = 0
 
     /// Monotonically incremented whenever macro shortcut metadata relevant to conflict validation
     /// changes (shortcut, scope, name of a shortcut-bearing macro, or bulk reload/undo/redo).
@@ -363,11 +371,16 @@ public enum SyncStatus: Equatable, Sendable {
 
     public var badgeTitle: String {
         switch self {
-        case .disabled: return "Local Only"
-        case .paused: return "Paused"
-        case .idle: return "Synced"
-        case .syncing: return "Syncing…"
-        case .error: return "Error"
+        case .disabled:
+            return "Local Only"
+        case .paused:
+            return "Paused"
+        case .idle:
+            return "Synced"
+        case .syncing:
+            return "Syncing…"
+        case .error:
+            return "Error"
         }
     }
 }
@@ -378,6 +391,7 @@ public final class SyncStore: ObservableObject {
     @Published public var status: SyncStatus = .disabled
     @Published public var lastSyncedAt: Date?
     @Published public var lastErrorMessage: String?
+    @Published public var corruptedSyncStateBackupURL: URL?
     @Published public var activeSyncFileURL: URL?
     @Published public var rollingBackups: [RollingBackupSnapshot] = []
     @Published public var hasPendingDeferredReload: Bool = false

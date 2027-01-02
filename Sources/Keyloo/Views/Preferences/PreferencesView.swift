@@ -639,10 +639,19 @@ private struct BackupTabView: View {
     @ViewBuilder
     private var syncStatusDetail: some View {
         if let errorMessage = syncStore.lastErrorMessage {
-            Text(errorMessage)
-                .font(KeylooTypography.caption)
-                .foregroundColor(KeylooTheme.recordText)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(errorMessage)
+                    .font(KeylooTypography.caption)
+                    .foregroundColor(KeylooTheme.recordText)
+                    .fixedSize(horizontal: false, vertical: true)
+                if syncStore.corruptedSyncStateBackupURL != nil {
+                    Button("Reveal Corrupted Sync State Backup") {
+                        appState.revealCorruptedSyncStateBackupInFinder()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
         } else if syncStore.hasPendingDeferredReload {
             Text("Remote update waiting until recording or macro playback finishes.")
                 .font(KeylooTypography.caption)

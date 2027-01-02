@@ -4,8 +4,10 @@ import Foundation
 public enum MacroSyncError: LocalizedError, Equatable {
     case invalidSyncFolder(String)
     case syncFolderNotWritable(String)
+    case unsupportedSyncFileType(String)
     case unsupportedSchemaVersion(Int)
     case corruptedRemoteEnvelope(String)
+    case corruptedLocalSyncState(detail: String, quarantineBackupURL: URL?)
     case coordinationFailed(String)
 
     public var errorDescription: String? {
@@ -14,10 +16,19 @@ public enum MacroSyncError: LocalizedError, Equatable {
             return "Sync folder is invalid or does not exist: \(path)"
         case .syncFolderNotWritable(let path):
             return "Sync folder is not writable: \(path)"
+        case .unsupportedSyncFileType(let path):
+            return "Sync file must be a regular file (symlinks, directories, and special files are not supported): "
+                + path
         case .unsupportedSchemaVersion(let version):
             return "Synced library uses unsupported schema version \(version)."
         case .corruptedRemoteEnvelope(let detail):
             return "Synced library file is corrupted and was not overwritten: \(detail)"
+        case .corruptedLocalSyncState(let detail, let quarantineBackupURL):
+            if let quarantineBackupURL {
+                return "Local sync state was corrupted and quarantined to \(quarantineBackupURL.lastPathComponent). "
+                    + "Sync was halted to prevent resurrecting deleted macros: \(detail)"
+            }
+            return "Local sync state was corrupted. Sync was halted to prevent resurrecting deleted macros: \(detail)"
         case .coordinationFailed(let detail):
             return "File coordination failed: \(detail)"
         }
@@ -345,7 +356,8 @@ public enum MacroSyncMerger {
 
             switch (localMacro, remoteRecord) {
             case (let local?, let remote?):
-                let localMeta = nextState.macroMetadata[id]
+                let localMeta =
+                    nextState.macroMetadata[id]
                     ?? MacroSyncMetadata(
                         modifiedAt: now,
                         modifiedByDeviceID: nextState.deviceID,
@@ -442,7 +454,8 @@ public enum MacroSyncMerger {
                 }
 
             case (let local?, nil):
-                let localMeta = nextState.macroMetadata[id]
+                let localMeta =
+                    nextState.macroMetadata[id]
                     ?? MacroSyncMetadata(
                         modifiedAt: now,
                         modifiedByDeviceID: nextState.deviceID,
@@ -520,6 +533,49 @@ public enum MacroSyncMerger {
         )
     }
 
+    /// Reconciles local edits, additions, and deletions made while an async sync pass was in flight
+    /// against the `mergedMacros` produced from `snapshot`, ensuring in-flight local edits survive
+    /// sync completion while still incorporating remote additions and edits to untouched macros.
+    public static func reconcileInFlightLocalEdits(
+        snapshot: [Macro],
+        currentLocalMacros: [Macro],
+        mergedMacros: [Macro]
+    ) -> [Macro] {
+        let dedupSnapshot = MacroStorePersistence.deduplicateIDs(snapshot)
+        let dedupCurrent = MacroStorePersistence.deduplicateIDs(currentLocalMacros)
+        let dedupMerged = MacroStorePersistence.deduplicateIDs(mergedMacros)
+
+        let snapshotByID = Dictionary(uniqueKeysWithValues: dedupSnapshot.map { ($0.id, $0) })
+        let currentByID = Dictionary(uniqueKeysWithValues: dedupCurrent.map { ($0.id, $0) })
+        let mergedByID = Dictionary(uniqueKeysWithValues: dedupMerged.map { ($0.id, $0) })
+
+        var result: [Macro] = []
+        result.reserveCapacity(max(dedupCurrent.count, dedupMerged.count))
+
+        for current in dedupCurrent {
+            if let snap = snapshotByID[current.id] {
+                if current != snap {
+                    // Edited locally while sync was in flight: preserve the in-flight edit.
+                    result.append(current)
+                } else if let merged = mergedByID[current.id] {
+                    // Untouched locally: accept the merged revision.
+                    result.append(merged)
+                }
+                // Otherwise, untouched locally and deleted remotely via tombstone: omit.
+            } else {
+                // Added locally while sync was in flight: preserve it.
+                result.append(current)
+            }
+        }
+
+        // Append brand-new remote macros and conflict copies that were not in the pre-sync snapshot.
+        for merged in dedupMerged where snapshotByID[merged.id] == nil && currentByID[merged.id] == nil {
+            result.append(merged)
+        }
+
+        return result
+    }
+
     private static func isNewer(
         candidateDate: Date,
         candidateDevice: String,
@@ -568,28 +624,67 @@ public struct MacroSyncStateStore: Sendable {
         storeFileURL.deletingLastPathComponent().appendingPathComponent("sync-state.json")
     }
 
-    public func load() -> MacroLocalSyncState {
-        guard FileManager.default.fileExists(atPath: fileURL.path),
-            let data = try? Data(contentsOf: fileURL),
-            let decoded = try? MacroSyncCodec.makeDecoder().decode(MacroLocalSyncState.self, from: data)
-        else {
-            return MacroLocalSyncState()
+    public func load() throws -> MacroLocalSyncState {
+        let data: Data
+        do {
+            guard let rawData = try MacroStorePersistence.readRegularFileData(at: fileURL) else {
+                return MacroLocalSyncState()
+            }
+            data = rawData
+        } catch {
+            let backupURL = quarantineCorruptedState(from: nil)
+            throw MacroSyncError.corruptedLocalSyncState(
+                detail: error.localizedDescription,
+                quarantineBackupURL: backupURL
+            )
         }
-        return decoded
+
+        do {
+            return try MacroSyncCodec.makeDecoder().decode(MacroLocalSyncState.self, from: data)
+        } catch {
+            let backupURL = quarantineCorruptedState(from: data)
+            throw MacroSyncError.corruptedLocalSyncState(
+                detail: error.localizedDescription,
+                quarantineBackupURL: backupURL
+            )
+        }
     }
 
     public func save(_ state: MacroLocalSyncState) throws {
         let directory = fileURL.deletingLastPathComponent()
-        try FileManager.default.createDirectory(
-            at: directory,
-            withIntermediateDirectories: true,
-            attributes: [.posixPermissions: Self.storeDirectoryPermissionsMode]
-        )
+        try MacroStorePersistence.ensureStoreDirectory(at: directory)
         let data = try MacroSyncCodec.makeEncoder(prettyPrinted: false).encode(state)
-        try data.write(to: fileURL, options: [.atomic])
-        try? FileManager.default.setAttributes(
-            [.posixPermissions: Self.storeFilePermissionsMode],
-            ofItemAtPath: fileURL.path
-        )
+        try MacroStorePersistence.writeAtomicallyProtected(data, to: fileURL)
+    }
+
+    private func quarantineCorruptedState(from data: Data?) -> URL? {
+        let directory = fileURL.deletingLastPathComponent()
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let timestamp = formatter.string(from: Date())
+        let baseName = fileURL.deletingPathExtension().lastPathComponent
+        let suffix = UUID().uuidString.prefix(8).lowercased()
+        let backupURL = directory.appendingPathComponent("\(baseName).corrupted-\(timestamp)-\(suffix).json")
+
+        do {
+            try MacroStorePersistence.ensureStoreDirectory(at: directory)
+            if let data {
+                try MacroStorePersistence.writeAtomicallyProtected(data, to: backupURL)
+                return backupURL
+            }
+            if !MacroStorePersistence.isSymbolicLink(at: fileURL) {
+                try FileManager.default.copyItem(at: fileURL, to: backupURL)
+                try FileManager.default.setAttributes(
+                    [.posixPermissions: Self.storeFilePermissionsMode],
+                    ofItemAtPath: backupURL.path
+                )
+                return backupURL
+            }
+            return nil
+        } catch {
+            return nil
+        }
     }
 }

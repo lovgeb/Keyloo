@@ -1206,7 +1206,9 @@ final class MacroModelAndCodableTests: XCTestCase {
         try store.save(thirdVersion)
 
         XCTAssertEqual(try store.load(), thirdVersion)
-        XCTAssertEqual(try backupStore.load(), secondVersion)
+        let latestBackupStore = MacroStorePersistence(fileURL: store.rollingBackupURL)
+        XCTAssertEqual(try latestBackupStore.load(), secondVersion)
+        XCTAssertEqual(try backupStore.load(), firstVersion)
 
         let v3Attrs = try FileManager.default.attributesOfItem(atPath: storeURL.path)
         let v3Mode = (v3Attrs[.posixPermissions] as? NSNumber)?.intValue

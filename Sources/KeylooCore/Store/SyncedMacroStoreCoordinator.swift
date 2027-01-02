@@ -56,7 +56,7 @@ public final class SyncedMacroStoreCoordinator: @unchecked Sendable {
     public static let syncFileName = "KeylooMacros.sync.json"
 
     public typealias RemoteChangeHandler = @Sendable () -> Void
-    public typealias SyncCompletionHandler = @Sendable (Result<MacroSyncMergeResult, Error>) -> Void
+    public typealias SyncCompletionHandler = @Sendable (Result<MacroSyncMergeResult, Error>, [Macro], UInt64) -> Void
 
     public let syncFolderURL: URL
     public let syncFileURL: URL
@@ -69,6 +69,7 @@ public final class SyncedMacroStoreCoordinator: @unchecked Sendable {
     private var isObserving: Bool = false
     private var lastWrittenDigest: String?
     private var pendingLocalMacros: [Macro]?
+    private var pendingLocalRevision: UInt64 = 0
     private var pendingWorkItem: DispatchWorkItem?
     private var pendingGeneration: UInt64 = 0
     private var onRemoteChange: RemoteChangeHandler?
@@ -95,10 +96,13 @@ public final class SyncedMacroStoreCoordinator: @unchecked Sendable {
         stopObserving()
     }
 
-    /// Validates that `folderURL` is an existing, writable local directory.
+    /// Validates that `folderURL` is an existing, writable, non-symlink local directory.
     public static func validateSyncFolder(_ folderURL: URL) throws {
         guard folderURL.isFileURL else {
             throw MacroSyncError.invalidSyncFolder(folderURL.absoluteString)
+        }
+        guard !MacroStorePersistence.isSymbolicLink(at: folderURL) else {
+            throw MacroSyncError.unsupportedSyncFileType(folderURL.path)
         }
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: folderURL.path, isDirectory: &isDir),
@@ -158,9 +162,10 @@ public final class SyncedMacroStoreCoordinator: @unchecked Sendable {
     }
 
     /// Schedules a debounced coordinated sync of `localMacros` on the background sync queue.
-    public func scheduleSync(localMacros: [Macro]) {
+    public func scheduleSync(localMacros: [Macro], revision: UInt64 = 0) {
         let item: DispatchWorkItem = lock.withLock {
             pendingLocalMacros = localMacros
+            pendingLocalRevision = revision
             pendingGeneration &+= 1
             let expectedGeneration = pendingGeneration
             pendingWorkItem?.cancel()
@@ -231,18 +236,19 @@ public final class SyncedMacroStoreCoordinator: @unchecked Sendable {
 
     @discardableResult
     private func drainPendingSyncOnQueue(expectedGeneration: UInt64?) -> Result<MacroSyncMergeResult, Error>? {
-        let work: (macros: [Macro], completion: SyncCompletionHandler?)? = lock.withLock {
+        let work: (macros: [Macro], revision: UInt64, completion: SyncCompletionHandler?)? = lock.withLock {
             if let expected = expectedGeneration, pendingGeneration != expected {
                 return nil
             }
             guard let macros = pendingLocalMacros else {
                 return nil
             }
+            let revision = pendingLocalRevision
             pendingLocalMacros = nil
             if expectedGeneration != nil {
                 pendingWorkItem = nil
             }
-            return (macros, onSyncCompleted)
+            return (macros, revision, onSyncCompleted)
         }
         guard let work else { return nil }
 
@@ -253,7 +259,7 @@ public final class SyncedMacroStoreCoordinator: @unchecked Sendable {
         } catch {
             result = .failure(error)
         }
-        work.completion?(result)
+        work.completion?(result, work.macros, work.revision)
         return result
     }
 
@@ -268,12 +274,8 @@ public final class SyncedMacroStoreCoordinator: @unchecked Sendable {
         var rawData: Data?
 
         coordinator.coordinate(readingItemAt: syncFileURL, options: [], error: &coordinatorError) { coordinatedURL in
-            guard FileManager.default.fileExists(atPath: coordinatedURL.path) else {
-                rawData = nil
-                return
-            }
             do {
-                rawData = try Data(contentsOf: coordinatedURL)
+                rawData = try MacroStorePersistence.readRegularFileData(at: coordinatedURL)
             } catch {
                 innerError = error
             }
@@ -297,7 +299,7 @@ public final class SyncedMacroStoreCoordinator: @unchecked Sendable {
 
     private func performCoordinatedMergeAndSync(localMacros: [Macro], now: Date) throws -> MacroSyncMergeResult {
         try Self.validateSyncFolder(syncFolderURL)
-        let localState = stateStore.load()
+        let localState = try stateStore.load()
 
         let coordinator = NSFileCoordinator(filePresenter: activePresenter())
         var coordinatorError: NSError?
@@ -361,10 +363,9 @@ public final class SyncedMacroStoreCoordinator: @unchecked Sendable {
     }
 
     private func readEnvelopeIfExists(at url: URL) throws -> MacroSyncEnvelope? {
-        guard FileManager.default.fileExists(atPath: url.path) else {
+        guard let data = try MacroStorePersistence.readRegularFileData(at: url) else {
             return nil
         }
-        let data = try Data(contentsOf: url)
         return try decodeEnvelope(from: data)
     }
 
@@ -382,6 +383,9 @@ public final class SyncedMacroStoreCoordinator: @unchecked Sendable {
     }
 
     private func writeEnvelope(_ envelope: MacroSyncEnvelope, to url: URL) throws {
+        guard !MacroStorePersistence.isSymbolicLink(at: url) else {
+            throw MacroSyncError.unsupportedSyncFileType(url.path)
+        }
         var sanitizedEnvelope = envelope
         sanitizedEnvelope.records = envelope.records.map { record in
             MacroSyncRecord(
@@ -392,9 +396,9 @@ public final class SyncedMacroStoreCoordinator: @unchecked Sendable {
         }
         let data = try MacroSyncCodec.makeEncoder(prettyPrinted: true).encode(sanitizedEnvelope)
         let digest = MacroSyncCodec.sha256Hex(of: data)
+        try MacroStorePersistence.writeAtomicallyProtected(data, to: url)
         lock.withLock {
             lastWrittenDigest = digest
         }
-        try data.write(to: url, options: [.atomic])
     }
 }

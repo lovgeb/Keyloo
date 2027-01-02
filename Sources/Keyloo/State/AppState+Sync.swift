@@ -1,6 +1,13 @@
 import AppKit
+import Combine
 import Foundation
 import KeylooCore
+
+internal struct SyncRuntimeState {
+    var coordinator: SyncedMacroStoreCoordinator?
+    var syncTask: Task<Void, Never>?
+    var isApplyingRemoteSync: Bool = false
+}
 
 @MainActor
 extension AppState {
@@ -9,6 +16,29 @@ extension AppState {
     /// Active library file URL: the synced file when folder sync is configured, or the local Application Support file.
     public var activeLibraryFileURL: URL {
         syncStore.activeSyncFileURL ?? persistence.fileURL
+    }
+
+    internal func initializeSyncAndBackups() {
+        Publishers.CombineLatest3(
+            runner.$isRunning,
+            recorder.$isRecording,
+            recorder.$isPickingElement
+        )
+        .sink { [weak self] isRunning, isRecording, isPickingElement in
+            guard !isRunning && !isRecording && !isPickingElement else { return }
+            Task { @MainActor [weak self] in
+                self?.flushDeferredRemoteSyncIfReady()
+            }
+        }
+        .store(in: &cancellables)
+
+        refreshRollingBackups()
+        configureSyncFromPreferences()
+    }
+
+    internal func handleImmediatePersistenceCompleted() {
+        refreshRollingBackups()
+        scheduleCoordinatedSyncIfActive()
     }
 
     public func refreshRollingBackups() {
@@ -30,6 +60,15 @@ extension AppState {
             NSWorkspace.shared.activateFileViewerSelecting([dir])
         } else {
             NSWorkspace.shared.activateFileViewerSelecting([persistence.fileURL.deletingLastPathComponent()])
+        }
+    }
+
+    public func revealCorruptedSyncStateBackupInFinder() {
+        guard let backupURL = syncStore.corruptedSyncStateBackupURL else { return }
+        if FileManager.default.fileExists(atPath: backupURL.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([backupURL])
+        } else {
+            NSWorkspace.shared.activateFileViewerSelecting([backupURL.deletingLastPathComponent()])
         }
     }
 
@@ -96,6 +135,7 @@ extension AppState {
         syncStore.status = .disabled
         syncStore.activeSyncFileURL = nil
         syncStore.lastErrorMessage = nil
+        syncStore.corruptedSyncStateBackupURL = nil
         syncStore.hasPendingDeferredReload = false
         if !isPersistenceBlocked {
             persistMacrosImmediately(syncMacroHotkeys: false)
@@ -108,7 +148,7 @@ extension AppState {
             showToast("Resolve local store recovery before syncing")
             return
         }
-        guard let coordinator = syncCoordinator else {
+        guard let coordinator = syncRuntime.coordinator else {
             if let folderPath = preferences.syncFolderPath, !folderPath.isEmpty, !preferences.isSyncPaused {
                 let folderURL = URL(fileURLWithPath: folderPath, isDirectory: true)
                 startSyncCoordinator(for: folderURL, performInitialSync: true)
@@ -136,18 +176,19 @@ extension AppState {
     }
 
     internal func scheduleCoordinatedSyncIfActive() {
-        guard !isPersistenceBlocked,
+        guard !syncRuntime.isApplyingRemoteSync,
+            !isPersistenceBlocked,
             !preferences.isSyncPaused,
-            let coordinator = syncCoordinator
+            let coordinator = syncRuntime.coordinator
         else {
             return
         }
         syncStore.status = .syncing
-        coordinator.scheduleSync(localMacros: macros)
+        coordinator.scheduleSync(localMacros: macros, revision: libraryStore.mutationRevision)
     }
 
     internal func flushPendingSync() {
-        guard let coordinator = syncCoordinator else { return }
+        guard let coordinator = syncRuntime.coordinator else { return }
         if !isPersistenceBlocked && !preferences.isSyncPaused {
             _ = coordinator.flush()
         }
@@ -155,10 +196,10 @@ extension AppState {
     }
 
     internal func stopSyncCoordinator() {
-        syncTask?.cancel()
-        syncTask = nil
-        syncCoordinator?.stopObserving()
-        syncCoordinator = nil
+        syncRuntime.syncTask?.cancel()
+        syncRuntime.syncTask = nil
+        syncRuntime.coordinator?.stopObserving()
+        syncRuntime.coordinator = nil
     }
 
     internal func flushDeferredRemoteSyncIfReady() {
@@ -170,7 +211,7 @@ extension AppState {
             return
         }
         syncStore.hasPendingDeferredReload = false
-        guard let coordinator = syncCoordinator, !preferences.isSyncPaused, !isPersistenceBlocked else {
+        guard let coordinator = syncRuntime.coordinator, !preferences.isSyncPaused, !isPersistenceBlocked else {
             return
         }
         runCoordinatedSyncTask(using: coordinator, isRemoteTriggered: true)
@@ -191,15 +232,21 @@ extension AppState {
                 self?.handleRemoteSyncChangeNotification()
             }
         }
-        coordinator.setOnSyncCompleted { [weak self] result in
+        coordinator.setOnSyncCompleted { [weak self] result, snapshot, revision in
             Task { @MainActor [weak self] in
-                self?.handleCoordinatedSyncResult(result, isRemoteTriggered: false)
+                self?.handleCoordinatedSyncResult(
+                    result,
+                    snapshot: snapshot,
+                    isRemoteTriggered: false,
+                    expectedMutationRevision: revision
+                )
             }
         }
 
-        syncCoordinator = coordinator
+        syncRuntime.coordinator = coordinator
         syncStore.activeSyncFileURL = coordinator.syncFileURL
         syncStore.lastErrorMessage = nil
+        syncStore.corruptedSyncStateBackupURL = nil
         coordinator.startObserving()
 
         if performInitialSync && !isPersistenceBlocked {
@@ -210,7 +257,7 @@ extension AppState {
     }
 
     private func handleRemoteSyncChangeNotification() {
-        guard !preferences.isSyncPaused, !isPersistenceBlocked, let coordinator = syncCoordinator else {
+        guard !preferences.isSyncPaused, !isPersistenceBlocked, let coordinator = syncRuntime.coordinator else {
             return
         }
         if recorder.isRecording || runner.isRunning || recorder.isPickingElement {
@@ -224,11 +271,12 @@ extension AppState {
         using coordinator: SyncedMacroStoreCoordinator,
         isRemoteTriggered: Bool
     ) {
-        syncTask?.cancel()
+        syncRuntime.syncTask?.cancel()
         syncStore.status = .syncing
         let snapshot = macros
+        let startRevision = libraryStore.mutationRevision
 
-        syncTask = Task { [weak self] in
+        syncRuntime.syncTask = Task { [weak self] in
             let outcome: Result<MacroSyncMergeResult, Error> = await Task.detached(priority: .utility) {
                 do {
                     let merged =
@@ -242,26 +290,59 @@ extension AppState {
             }.value
 
             guard let self, !Task.isCancelled else { return }
-            self.handleCoordinatedSyncResult(outcome, isRemoteTriggered: isRemoteTriggered)
+            self.handleCoordinatedSyncResult(
+                outcome,
+                snapshot: snapshot,
+                isRemoteTriggered: isRemoteTriggered,
+                expectedMutationRevision: startRevision
+            )
         }
     }
 
     private func handleCoordinatedSyncResult(
         _ result: Result<MacroSyncMergeResult, Error>,
-        isRemoteTriggered: Bool
+        snapshot: [Macro],
+        isRemoteTriggered: Bool,
+        expectedMutationRevision: UInt64
     ) {
         switch result {
         case .success(let merged):
             syncStore.lastSyncedAt = Date()
             syncStore.lastErrorMessage = nil
+            syncStore.corruptedSyncStateBackupURL = nil
             syncStore.status = preferences.isSyncPaused ? .paused : .idle
+
+            if libraryStore.mutationRevision != expectedMutationRevision {
+                let reconciled = MacroSyncMerger.reconcileInFlightLocalEdits(
+                    snapshot: snapshot,
+                    currentLocalMacros: macros,
+                    mergedMacros: merged.mergedMacros
+                )
+                if reconciled != macros {
+                    if recorder.isRecording || runner.isRunning || recorder.isPickingElement {
+                        syncStore.hasPendingDeferredReload = true
+                        return
+                    }
+                    applyMergedSyncMacros(
+                        reconciled,
+                        conflictCopies: merged.conflictCopies,
+                        isRemoteTriggered: isRemoteTriggered
+                    )
+                }
+                scheduleCoordinatedSyncIfActive()
+                return
+            }
 
             if merged.didChangeLocalMacros {
                 if recorder.isRecording || runner.isRunning || recorder.isPickingElement {
                     syncStore.hasPendingDeferredReload = true
                     return
                 }
-                applyMergedSyncResult(merged, isRemoteTriggered: isRemoteTriggered)
+                applyMergedSyncMacros(
+                    merged.mergedMacros,
+                    conflictCopies: merged.conflictCopies,
+                    isRemoteTriggered: isRemoteTriggered
+                )
             } else if !merged.conflictCopies.isEmpty {
                 showToast("Synced with \(merged.conflictCopies.count) conflict copy(s) preserved")
             }
@@ -270,17 +351,24 @@ extension AppState {
             let message = error.localizedDescription
             syncStore.lastErrorMessage = message
             syncStore.status = .error(message)
-            if !isRemoteTriggered {
+            if case MacroSyncError.corruptedLocalSyncState(_, let backupURL) = error {
+                syncStore.corruptedSyncStateBackupURL = backupURL
+                showToast("Sync failed: \(message)")
+            } else if !isRemoteTriggered {
                 showToast("Sync failed: \(message)")
             }
         }
     }
 
-    private func applyMergedSyncResult(_ result: MacroSyncMergeResult, isRemoteTriggered: Bool) {
-        isApplyingRemoteSync = true
-        defer { isApplyingRemoteSync = false }
+    private func applyMergedSyncMacros(
+        _ mergedMacros: [Macro],
+        conflictCopies: [Macro],
+        isRemoteTriggered: Bool
+    ) {
+        syncRuntime.isApplyingRemoteSync = true
+        defer { syncRuntime.isApplyingRemoteSync = false }
 
-        macros = result.mergedMacros
+        macros = mergedMacros
         libraryStore.incrementShortcutRevision()
         if let selectedID = selectedMacroID,
             !macros.contains(where: { $0.id == selectedID })
@@ -297,8 +385,8 @@ extension AppState {
             persistenceWriter.scheduleSave(macros)
         }
 
-        if !result.conflictCopies.isEmpty {
-            showToast("Synced macro library (\(result.conflictCopies.count) conflict copy(s) preserved)")
+        if !conflictCopies.isEmpty {
+            showToast("Synced macro library (\(conflictCopies.count) conflict copy(s) preserved)")
         } else if isRemoteTriggered {
             showToast("Updated macro library from sync folder")
         }

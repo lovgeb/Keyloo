@@ -475,7 +475,79 @@ public struct MacroStorePersistence: Sendable {
         return data
     }
 
-    private static func ensureStoreDirectory(at directory: URL) throws {
+    internal static func writeAtomicallyProtected(_ data: Data, to url: URL) throws {
+        let directory = url.deletingLastPathComponent()
+        let stagedURL = directory.appendingPathComponent(".\(url.lastPathComponent).tmp-\(UUID().uuidString)")
+        var stagedMoved = false
+        defer {
+            if !stagedMoved {
+                try? FileManager.default.removeItem(at: stagedURL)
+            }
+        }
+        try writeStagedProtectedData(data, to: stagedURL)
+        try posixRename(from: stagedURL, to: url)
+        stagedMoved = true
+    }
+
+    internal static func isSymbolicLink(at url: URL) -> Bool {
+        var fileStat = stat()
+        let rc: Int32 = url.withUnsafeFileSystemRepresentation { pathPtr in
+            guard let pathPtr else { return -1 }
+            return lstat(pathPtr, &fileStat)
+        }
+        guard rc == 0 else { return false }
+        return (fileStat.st_mode & S_IFMT) == S_IFLNK
+    }
+
+    internal static func readRegularFileData(at url: URL) throws -> Data? {
+        guard url.isFileURL else {
+            throw MacroSyncError.unsupportedSyncFileType(url.absoluteString)
+        }
+
+        var openErrno: Int32 = 0
+        let fd: Int32 = url.withUnsafeFileSystemRepresentation { pathPtr in
+            guard let pathPtr else {
+                openErrno = EINVAL
+                return -1
+            }
+            let descriptor = open(pathPtr, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+            if descriptor < 0 {
+                openErrno = errno
+            }
+            return descriptor
+        }
+        if fd < 0 {
+            switch openErrno {
+            case ENOENT:
+                return nil
+            case ELOOP, EISDIR, ENXIO, EOPNOTSUPP:
+                throw MacroSyncError.unsupportedSyncFileType(url.path)
+            default:
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(openErrno))
+            }
+        }
+        defer { close(fd) }
+
+        var fileStat = stat()
+        guard fstat(fd, &fileStat) == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        guard (fileStat.st_mode & S_IFMT) == S_IFREG else {
+            throw MacroSyncError.unsupportedSyncFileType(url.path)
+        }
+
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+        var data = Data()
+        if fileStat.st_size > 0 && fileStat.st_size <= Int64(Int.max) {
+            data.reserveCapacity(Int(fileStat.st_size))
+        }
+        while let chunk = try handle.read(upToCount: bundleReadChunkSize), !chunk.isEmpty {
+            data.append(chunk)
+        }
+        return data
+    }
+
+    internal static func ensureStoreDirectory(at directory: URL) throws {
         try FileManager.default.createDirectory(
             at: directory,
             withIntermediateDirectories: true,
