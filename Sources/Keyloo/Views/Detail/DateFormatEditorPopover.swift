@@ -31,6 +31,7 @@ public struct DateFormatEditorPopover: View {
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: metrics.sectionSpacing) {
+                let formattedPreview = spec.format(Date())
                 ViewThatFits(in: .horizontal) {
                     HStack {
                         SectionHeading(
@@ -40,7 +41,7 @@ public struct DateFormatEditorPopover: View {
                         )
                         Spacer()
                         StatusBadge(
-                            spec.format(Date()),
+                            formattedPreview,
                             tone: .accent,
                             font: KeylooTypography.calloutMonospacedSemibold,
                             horizontalPadding: 8,
@@ -54,7 +55,7 @@ public struct DateFormatEditorPopover: View {
                             level: .h1
                         )
                         StatusBadge(
-                            spec.format(Date()),
+                            formattedPreview,
                             tone: .accent,
                             font: KeylooTypography.calloutMonospacedSemibold,
                             horizontalPadding: 8,

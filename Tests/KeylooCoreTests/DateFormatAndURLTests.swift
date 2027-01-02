@@ -1,7 +1,8 @@
 import CoreGraphics
-import KeylooCore
 import KeylooEngine
 import XCTest
+
+@testable import KeylooCore
 
 final class DateFormatAndURLTests: XCTestCase {
     func testDateFormatSpecPresetsAndCustomTokens() throws {
@@ -45,6 +46,158 @@ final class DateFormatAndURLTests: XCTestCase {
 
         let emptySpec = DateFormatSpec(parts: [])
         XCTAssertTrue(presets.allSatisfy { $0.spec != emptySpec })
+    }
+
+    func testDateFormatSpecCustomLiteralsAndEscaping() throws {
+        var comps = DateComponents()
+        comps.year = 2026
+        comps.month = 12
+        comps.day = 30
+        comps.hour = 14
+        comps.minute = 5
+        comps.second = 9
+        comps.timeZone = TimeZone(secondsFromGMT: 0)
+        let date = try XCTUnwrap(Calendar(identifier: .gregorian).date(from: comps))
+        let utc = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+
+        let literalSpec = DateFormatSpec(parts: [
+            .yearFull,
+            .literal(" 'at' "),
+            .hour24,
+            .literal(":"),
+            .minute,
+            .literal(":"),
+            .second
+        ])
+        XCTAssertEqual(literalSpec.format(date, timeZone: utc), "2026 'at' 14:05:09")
+
+        let emptySpec = DateFormatSpec(parts: [])
+        XCTAssertEqual(emptySpec.format(date, timeZone: utc), "")
+    }
+
+    func testDateFormatSpecDistinctLocalesAndTimeZones() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        let utc = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        calendar.timeZone = utc
+
+        let winterDate = try XCTUnwrap(
+            calendar.date(from: DateComponents(year: 2026, month: 1, day: 15, hour: 15, minute: 30))
+        )
+        let summerDate = try XCTUnwrap(
+            calendar.date(from: DateComponents(year: 2026, month: 7, day: 15, hour: 15, minute: 30))
+        )
+
+        let monthSpec = DateFormatSpec(parts: [.monthFull, .literal(" "), .dayNumeric, .literal(", "), .yearFull])
+        let enLocale = Locale(identifier: "en_US_POSIX")
+        let frLocale = Locale(identifier: "fr_FR")
+
+        let enOutput = monthSpec.format(winterDate, locale: enLocale, timeZone: utc)
+        let frOutput = monthSpec.format(winterDate, locale: frLocale, timeZone: utc)
+        XCTAssertEqual(enOutput, "January 15, 2026")
+        XCTAssertNotEqual(enOutput, frOutput)
+        XCTAssertEqual(frOutput.lowercased(), "janvier 15, 2026")
+        XCTAssertEqual(monthSpec.format(winterDate, locale: enLocale, timeZone: utc), "January 15, 2026")
+
+        let newYork = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
+        let plusTwo = try XCTUnwrap(TimeZone(secondsFromGMT: 7_200))
+
+        XCTAssertEqual(DateFormatSpec.timestamp.format(winterDate, timeZone: utc), "2026-01-15 15:30")
+        XCTAssertEqual(DateFormatSpec.timestamp.format(winterDate, timeZone: plusTwo), "2026-01-15 17:30")
+        XCTAssertEqual(DateFormatSpec.timestamp.format(winterDate, timeZone: newYork), "2026-01-15 10:30")
+        XCTAssertEqual(DateFormatSpec.timestamp.format(summerDate, timeZone: newYork), "2026-07-15 11:30")
+    }
+
+    func testDateFormatSpecBoundedCacheEviction() throws {
+        DateFormatSpec.clearFormatterCache()
+        XCTAssertEqual(DateFormatSpec.cachedFormatterCount, 0)
+
+        var comps = DateComponents()
+        comps.year = 2026
+        comps.month = 12
+        comps.day = 30
+        comps.timeZone = TimeZone(secondsFromGMT: 0)
+        let date = try XCTUnwrap(Calendar(identifier: .gregorian).date(from: comps))
+        let utc = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+
+        let limit = DateFormatSpec.maxCachedFormatters
+        let totalPatterns = limit + 20
+
+        for index in 0..<totalPatterns {
+            let spec = DateFormatSpec(parts: [.yearFull, .literal("-sep\(index)-"), .monthPadded])
+            XCTAssertEqual(spec.format(date, timeZone: utc), "2026-sep\(index)-12")
+            XCTAssertLessThanOrEqual(DateFormatSpec.cachedFormatterCount, limit)
+        }
+        XCTAssertEqual(DateFormatSpec.cachedFormatterCount, limit)
+
+        // Repeated call with an already-cached entry does not grow the cache.
+        let recentSpec = DateFormatSpec(parts: [.yearFull, .literal("-sep\(totalPatterns - 1)-"), .monthPadded])
+        XCTAssertEqual(recentSpec.format(date, timeZone: utc), "2026-sep\(totalPatterns - 1)-12")
+        XCTAssertEqual(DateFormatSpec.cachedFormatterCount, limit)
+
+        // Evicted entry still formats accurately when requested again.
+        let firstSpec = DateFormatSpec(parts: [.yearFull, .literal("-sep0-"), .monthPadded])
+        XCTAssertEqual(firstSpec.format(date, timeZone: utc), "2026-sep0-12")
+        XCTAssertEqual(DateFormatSpec.cachedFormatterCount, limit)
+    }
+
+    func testDateFormatSpecConcurrentFormatting() throws {
+        DateFormatSpec.clearFormatterCache()
+
+        var comps = DateComponents()
+        comps.year = 2026
+        comps.month = 12
+        comps.day = 30
+        comps.hour = 14
+        comps.minute = 5
+        comps.second = 9
+        comps.timeZone = TimeZone(secondsFromGMT: 0)
+        let date = try XCTUnwrap(Calendar(identifier: .gregorian).date(from: comps))
+        let utc = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let plusOne = try XCTUnwrap(TimeZone(secondsFromGMT: 3_600))
+
+        let cases: [(spec: DateFormatSpec, timeZone: TimeZone, expected: String)] = [
+            (.isoDate, utc, "2026-12-30"),
+            (.usDate, utc, "12/30/2026"),
+            (.longDate, utc, "Dec 30, 2026"),
+            (.timestamp, utc, "2026-12-30 14:05"),
+            (.timestamp, plusOne, "2026-12-30 15:05")
+        ]
+
+        let lock = NSLock()
+        var mismatches: [String] = []
+
+        DispatchQueue.concurrentPerform(iterations: 200) { index in
+            let testCase = cases[index % cases.count]
+            let actual = testCase.spec.format(date, timeZone: testCase.timeZone)
+            if actual != testCase.expected {
+                lock.withLock {
+                    mismatches.append("Expected \(testCase.expected), got \(actual)")
+                }
+            }
+        }
+
+        XCTAssertTrue(mismatches.isEmpty, mismatches.joined(separator: "; "))
+        XCTAssertLessThanOrEqual(DateFormatSpec.cachedFormatterCount, DateFormatSpec.maxCachedFormatters)
+    }
+
+    func testDateFormatSpecFormatPerformance1000Calls() throws {
+        var comps = DateComponents()
+        comps.year = 2026
+        comps.month = 12
+        comps.day = 30
+        comps.hour = 14
+        comps.minute = 5
+        comps.timeZone = TimeZone(secondsFromGMT: 0)
+        let date = try XCTUnwrap(Calendar(identifier: .gregorian).date(from: comps))
+        let utc = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+
+        measure {
+            var last = ""
+            for _ in 0..<1_000 {
+                last = DateFormatSpec.timestamp.format(date, timeZone: utc)
+            }
+            XCTAssertEqual(last, "2026-12-30 14:05")
+        }
     }
 
     func testDateFormatPartDisplayLabels() {

@@ -110,11 +110,17 @@ public struct DateFormatSpec: Codable, Hashable, Sendable {
     public func format(_ date: Date, locale: Locale = Locale(identifier: "en_US_POSIX"), timeZone: TimeZone = .current)
         -> String
     {
-        let formatter = DateFormatter()
-        formatter.locale = locale
-        formatter.timeZone = timeZone
-        formatter.dateFormat = patternString
-        return formatter.string(from: date)
+        DateFormatterCache.shared.format(date, pattern: patternString, locale: locale, timeZone: timeZone)
+    }
+
+    static let maxCachedFormatters = DateFormatterCache.maxEntries
+
+    static var cachedFormatterCount: Int {
+        DateFormatterCache.shared.count
+    }
+
+    static func clearFormatterCache() {
+        DateFormatterCache.shared.removeAll()
     }
 
     public static let isoDate = DateFormatSpec(parts: [
@@ -140,4 +146,55 @@ public struct DateFormatSpec: Codable, Hashable, Sendable {
         ("Long (Dec 30, 2026)", .longDate),
         ("Timestamp (YYYY-MM-DD HH:mm)", .timestamp)
     ]
+}
+
+private final class DateFormatterCache: @unchecked Sendable {
+    private struct Key: Hashable {
+        let pattern: String
+        let locale: Locale
+        let timeZone: TimeZone
+    }
+
+    static let shared = DateFormatterCache()
+    static let maxEntries = 64
+
+    private let lock = NSLock()
+    private var formatters: [Key: DateFormatter] = [:]
+    private var insertionOrder: [Key] = []
+
+    func format(_ date: Date, pattern: String, locale: Locale, timeZone: TimeZone) -> String {
+        let key = Key(pattern: pattern, locale: locale, timeZone: timeZone)
+        return lock.withLock {
+            let formatter: DateFormatter
+            if let cached = formatters[key] {
+                formatter = cached
+            } else {
+                while formatters.count >= Self.maxEntries, !insertionOrder.isEmpty {
+                    let evictedKey = insertionOrder.removeFirst()
+                    formatters.removeValue(forKey: evictedKey)
+                }
+                let created = DateFormatter()
+                created.locale = locale
+                created.timeZone = timeZone
+                created.dateFormat = pattern
+                formatters[key] = created
+                insertionOrder.append(key)
+                formatter = created
+            }
+            return formatter.string(from: date)
+        }
+    }
+
+    var count: Int {
+        lock.withLock {
+            formatters.count
+        }
+    }
+
+    func removeAll() {
+        lock.withLock {
+            formatters.removeAll()
+            insertionOrder.removeAll()
+        }
+    }
 }
