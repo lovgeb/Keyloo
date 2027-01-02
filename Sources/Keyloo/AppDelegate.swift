@@ -11,6 +11,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private var statusMenu: NSMenu?
     private var runMacrosSubmenu: NSMenu?
     private var continueCyborgMenuItem: NSMenuItem?
+    private var focusHUDMenuItem: NSMenuItem?
     private var mainWindow: NSWindow?
     private var preferencesWindow: NSWindow?
     private var hudPanel: FloatingHUDPanel?
@@ -104,6 +105,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         appState.onHideRepeatPanel = { [weak self] in self?.repeatMacroPanel?.hidePanel() }
         appState.onShowHUD = { [weak self] in self?.showHUDPanel() }
         appState.onHideHUD = { [weak self] in self?.hudPanel?.hidePanel() }
+        appState.onFocusHUD = { [weak self] in self?.focusHUDIfActionable() }
         appState.onPresentAlert = { [weak self] presentation in
             self?.presentAlert(presentation)
         }
@@ -189,6 +191,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             hudPanel = FloatingHUDPanel(appState: appState)
         }
         hudPanel?.showPanel()
+    }
+
+    public func focusHUDIfActionable() {
+        guard appState.hasActionableHUDNotice else { return }
+        if hudPanel == nil {
+            hudPanel = FloatingHUDPanel(appState: appState)
+        }
+        _ = hudPanel?.focusHUDIfActionable()
     }
 
     private func showQuickLauncherPanel() {
@@ -342,6 +352,45 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         abortItem.target = self
         macroMenu.addItem(abortItem)
         macroMenu.addItem(.separator())
+        let focusHUDKey = appState.preferences.focusHUDHotkey.map { menuKeyEquivalent(for: $0) }
+        let focusHUDItem = NSMenuItem(
+            title: "Focus Active HUD Notice",
+            action: #selector(menuFocusHUDNotice),
+            keyEquivalent: focusHUDKey?.key ?? ""
+        )
+        focusHUDItem.keyEquivalentModifierMask = focusHUDKey?.modifiers ?? []
+        focusHUDItem.target = self
+        macroMenu.addItem(focusHUDItem)
+        self.focusHUDMenuItem = focusHUDItem
+        let hudPrimaryItem = NSMenuItem(
+            title: "Retry / Open Settings",
+            action: #selector(menuHUDPrimaryRecovery),
+            keyEquivalent: ""
+        )
+        hudPrimaryItem.target = self
+        macroMenu.addItem(hudPrimaryItem)
+        let hudOpenMacroItem = NSMenuItem(
+            title: "Open Failed Macro",
+            action: #selector(menuOpenFailedMacro),
+            keyEquivalent: ""
+        )
+        hudOpenMacroItem.target = self
+        macroMenu.addItem(hudOpenMacroItem)
+        let hudPinItem = NSMenuItem(
+            title: "Keep HUD Notice Open",
+            action: #selector(menuTogglePinHUDNotice),
+            keyEquivalent: ""
+        )
+        hudPinItem.target = self
+        macroMenu.addItem(hudPinItem)
+        let hudDismissItem = NSMenuItem(
+            title: "Dismiss HUD Notice",
+            action: #selector(menuDismissHUDNotice),
+            keyEquivalent: ""
+        )
+        hudDismissItem.target = self
+        macroMenu.addItem(hudDismissItem)
+        macroMenu.addItem(.separator())
         let moveUpItem = NSMenuItem(
             title: "Move Up",
             action: #selector(menuMoveUp),
@@ -386,6 +435,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     private func syncStatusBarItem() {
         updateContinueCyborgMenuItem()
+        updateFocusHUDMenuItem()
         if appState.preferences.showMenuBarIcon {
             if statusItem == nil {
                 let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -411,6 +461,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         let equiv = menuKeyEquivalent(for: appState.preferences.cyborgContinueHotkey)
         item.keyEquivalent = equiv.key
         item.keyEquivalentModifierMask = equiv.modifiers
+    }
+
+    private func updateFocusHUDMenuItem() {
+        guard let item = focusHUDMenuItem else { return }
+        if let hotkey = appState.preferences.focusHUDHotkey {
+            let equiv = menuKeyEquivalent(for: hotkey)
+            item.keyEquivalent = equiv.key
+            item.keyEquivalentModifierMask = equiv.modifiers
+        } else {
+            item.keyEquivalent = ""
+            item.keyEquivalentModifierMask = []
+        }
     }
 
     private func menuKeyEquivalent(for keystroke: Keystroke) -> (key: String, modifiers: NSEvent.ModifierFlags) {
@@ -448,6 +510,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             return appState.runner.isWaitingForCyborg
         case #selector(menuAbortMacro):
             return appState.runner.isRunning || appState.runner.isWaitingForCyborg
+        case #selector(menuFocusHUDNotice):
+            return appState.hasActionableHUDNotice
+        case #selector(menuHUDPrimaryRecovery):
+            menuItem.title = appState.hudPrimaryRecoveryTitle
+            return appState.canTriggerHUDPrimaryRecovery
+        case #selector(menuOpenFailedMacro):
+            return appState.canInspectActiveHUDFailure
+        case #selector(menuTogglePinHUDNotice):
+            menuItem.state = appState.isActionableHUDPinned ? .on : .off
+            return appState.hasActionableHUDNotice
+        case #selector(menuDismissHUDNotice):
+            return appState.hasActionableHUDNotice
         case #selector(menuRunLast), #selector(menuRepeatLast):
             return appState.lastRecordedMacroID != nil
         case #selector(menuMoveUp):
@@ -530,6 +604,57 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             menu.addItem(abortItem)
         }
 
+        if appState.hasActionableHUDNotice {
+            menu.addItem(.separator())
+            let focusHUDKey = appState.preferences.focusHUDHotkey.map { menuKeyEquivalent(for: $0) }
+            let focusItem = NSMenuItem(
+                title: "Focus Active HUD Notice",
+                action: #selector(menuFocusHUDNotice),
+                keyEquivalent: focusHUDKey?.key ?? ""
+            )
+            focusItem.keyEquivalentModifierMask = focusHUDKey?.modifiers ?? []
+            focusItem.target = self
+            menu.addItem(focusItem)
+
+            if appState.canTriggerHUDPrimaryRecovery {
+                let primaryItem = NSMenuItem(
+                    title: appState.hudPrimaryRecoveryTitle,
+                    action: #selector(menuHUDPrimaryRecovery),
+                    keyEquivalent: ""
+                )
+                primaryItem.target = self
+                menu.addItem(primaryItem)
+            }
+
+            if appState.canInspectActiveHUDFailure {
+                let openMacroItem = NSMenuItem(
+                    title: "Open Failed Macro",
+                    action: #selector(menuOpenFailedMacro),
+                    keyEquivalent: ""
+                )
+                openMacroItem.target = self
+                menu.addItem(openMacroItem)
+            }
+
+            let pinItem = NSMenuItem(
+                title: "Keep HUD Notice Open",
+                action: #selector(menuTogglePinHUDNotice),
+                keyEquivalent: ""
+            )
+            pinItem.state = appState.isActionableHUDPinned ? .on : .off
+            pinItem.target = self
+            menu.addItem(pinItem)
+
+            let dismissItem = NSMenuItem(
+                title: "Dismiss HUD Notice",
+                action: #selector(menuDismissHUDNotice),
+                keyEquivalent: ""
+            )
+            dismissItem.target = self
+            menu.addItem(dismissItem)
+            menu.addItem(.separator())
+        }
+
         let runLast = NSMenuItem(title: "Run Last Recorded Macro", action: #selector(menuRunLast), keyEquivalent: "")
         runLast.target = self
         runLast.isEnabled = appState.lastRecordedMacroID != nil
@@ -582,6 +707,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     @objc private func menuToggleRecord() { appState.toggleQuickRecord() }
     @objc private func menuContinueCyborgWait() { appState.runner.resumeCyborgWait() }
     @objc private func menuAbortMacro() { appState.runner.abort() }
+    @objc private func menuFocusHUDNotice() { appState.focusHUDIfActionable() }
+    @objc private func menuHUDPrimaryRecovery() { appState.triggerHUDPrimaryRecovery() }
+    @objc private func menuOpenFailedMacro() { appState.inspectActiveHUDFailure() }
+    @objc private func menuTogglePinHUDNotice() { appState.toggleActionableHUDPinned() }
+    @objc private func menuDismissHUDNotice() { appState.dismissActiveActionableHUD(restorePreviousApp: true) }
     @objc private func menuRunLast() { appState.runLastRecordedMacro() }
     @objc private func menuRepeatLast() { appState.promptRepeatLastRecordedMacro() }
     @objc private func menuOpenPreferences() { showPreferencesWindow() }

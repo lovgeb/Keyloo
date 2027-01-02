@@ -120,6 +120,42 @@ public struct PreferencesView: View {
                 }
             }
 
+            Section("Floating HUD") {
+                Toggle(
+                    "Auto-dismiss failure and permission notices",
+                    isOn: $preferencesStore.preferences.autoDismissActionableHUD
+                )
+                if preferencesStore.preferences.autoDismissActionableHUD {
+                    let dismissRange =
+                        KeylooPreferences
+                        .minActionableHUDAutoDismissSeconds...KeylooPreferences
+                        .maxActionableHUDAutoDismissSeconds
+                    LabeledContent("Auto-dismiss after") {
+                        HStack(spacing: metrics.controlSpacing) {
+                            AccessibleLabeledSlider(
+                                label: "Auto-dismiss after",
+                                value: $preferencesStore.preferences.actionableHUDAutoDismissSeconds,
+                                in: dismissRange,
+                                step: 1.0
+                            ) { seconds in
+                                "\(Int(round(seconds))) seconds"
+                            }
+                            Text(
+                                "\(Int(round(preferencesStore.preferences.actionableHUDAutoDismissSeconds)))s"
+                            )
+                            .frame(minWidth: metrics.trailingValueWidth, alignment: .trailing)
+                            .monospacedDigit()
+                            .accessibilityHidden(true)
+                        }
+                    }
+                } else {
+                    Text("Failure and permission notices remain open until you dismiss them.")
+                        .font(KeylooTypography.caption)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
             Section("URL Triggers") {
                 Toggle("Allow external keyloo:// URL triggers", isOn: $preferencesStore.preferences.enableURLTriggers)
                 if preferencesStore.preferences.enableURLTriggers {
@@ -217,6 +253,14 @@ public struct PreferencesView: View {
                     actionName: "Repeat Last Recorded",
                     keystroke: $preferencesStore.preferences.repeatLastRecordedHotkey,
                     currentKeystroke: preferencesStore.preferences.repeatLastRecordedHotkey,
+                    macros: macros,
+                    globalActions: allGlobalActions
+                )
+                hotkeyRow(
+                    "Focus Active HUD Notice",
+                    actionName: "Focus Active HUD Notice",
+                    keystroke: $preferencesStore.preferences.focusHUDHotkey,
+                    currentKeystroke: preferencesStore.preferences.focusHUDHotkey,
                     macros: macros,
                     globalActions: allGlobalActions
                 )

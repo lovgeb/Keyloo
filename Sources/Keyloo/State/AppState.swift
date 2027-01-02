@@ -167,9 +167,11 @@ public final class AppState {
     public var onHideRepeatPanel: (() -> Void)?
     public var onShowHUD: (() -> Void)?
     public var onHideHUD: (() -> Void)?
+    public var onFocusHUD: (() -> Void)?
     public var onPresentAlert: ((AlertPresentation) -> Void)?
     public var onStatusIconStateChanged: (() -> Void)?
     public var isMainWindowKey: (() -> Bool)?
+    public var isVoiceOverEnabledProvider: () -> Bool = { NSWorkspace.shared.isVoiceOverEnabled }
 
     public private(set) var activeAppWhenRepeatOpened: AppReference?
 
@@ -193,9 +195,9 @@ public final class AppState {
     private let launchServicesIndex: LaunchServicesAppIndex
     private let runningAppsStore: RunningAppsStore
     internal var cancellables = Set<AnyCancellable>()
-    private var errorHUDDismissTask: Task<Void, Never>?
+    internal var errorHUDDismissTask: Task<Void, Never>?
     internal var browserScopeNoticeDismissTask: Task<Void, Never>?
-    private var isHoveringErrorHUD: Bool = false
+    internal var activeAppWhenHUDFocused: AppReference?
     private var importTask: Task<Void, Never>?
     private var wasRecording: Bool = false
     private var wasRunning: Bool = false
@@ -457,28 +459,7 @@ public final class AppState {
         }
         .store(in: &cancellables)
 
-        // React to execution failures for persistent error HUD, VoiceOver announcements, and auto-dismiss
-        runner.$lastFailure
-            .removeDuplicates()
-            .receive(on: RunLoop.main)
-            .sink { [weak self] failure in
-                guard let self = self else { return }
-                if let failure {
-                    self.updateHUDVisibility()
-                    let stepLabel = failure.failedStepIndex.map { " at step \($0)" } ?? ""
-                    AccessibilityAnnouncer.shared.announce(
-                        "Macro \(failure.macroName) failed\(stepLabel): \(failure.message)",
-                        priority: .high
-                    )
-                    self.scheduleErrorHUDAutoDismiss(for: failure.id)
-                } else {
-                    self.errorHUDDismissTask?.cancel()
-                    self.errorHUDDismissTask = nil
-                    self.isHoveringErrorHUD = false
-                    self.updateHUDVisibility()
-                }
-            }
-            .store(in: &cancellables)
+        setupActionableHUDObservers()
 
         hotkeyCaptureCoordinator.$activeRecorderID
             .map { $0 != nil }
@@ -508,6 +489,7 @@ public final class AppState {
                 if self.preferencesStore.globalHotkeyRevision != self.lastSyncedGlobalHotkeyRevision {
                     self.syncGlobalActionHotkeys(using: prefs)
                 }
+                self.resyncActionableHUDAutoDismiss()
                 self.onStatusIconStateChanged?()
             }
             .store(in: &cancellables)
@@ -553,6 +535,12 @@ public final class AppState {
                     "Repeat Last Recorded",
                     currentPreferences.repeatLastRecordedHotkey,
                     { $0.promptRepeatLastRecordedMacro() }
+                ),
+                (
+                    "focus-hud",
+                    "Focus Active HUD Notice",
+                    currentPreferences.focusHUDHotkey,
+                    { $0.focusHUDIfActionable() }
                 )
             ]
         shortcutRecognizer.globalActions = entries.compactMap { entry in
@@ -1432,7 +1420,7 @@ public final class AppState {
     }
 
     @discardableResult
-    private func reactivateApp(_ appRef: AppReference?) -> Bool {
+    internal func reactivateApp(_ appRef: AppReference?) -> Bool {
         guard let bundleID = appRef?.bundleID,
             let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
                 .first(where: { !$0.isTerminated })
@@ -1715,67 +1703,6 @@ extension AppState {
         permissions.refresh()
         onShowMainWindow?()
         showAccessibilityPermissionAlert()
-    }
-
-    public func dismissRunFailure() {
-        errorHUDDismissTask?.cancel()
-        errorHUDDismissTask = nil
-        isHoveringErrorHUD = false
-        runner.clearLastFailure()
-        updateHUDVisibility()
-    }
-
-    public func setErrorHUDHovering(_ hovering: Bool) {
-        isHoveringErrorHUD = hovering
-        if hovering {
-            errorHUDDismissTask?.cancel()
-            errorHUDDismissTask = nil
-        } else if let failureID = runner.lastFailure?.id {
-            scheduleErrorHUDAutoDismiss(for: failureID)
-        }
-    }
-
-    private func scheduleErrorHUDAutoDismiss(for failureID: UUID) {
-        errorHUDDismissTask?.cancel()
-        guard runner.lastFailure?.id == failureID, !isHoveringErrorHUD else { return }
-        let delayNanoseconds = UInt64(Self.errorHUDAutoDismissSeconds * 1_000_000_000)
-        errorHUDDismissTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: delayNanoseconds)
-            guard let self,
-                !Task.isCancelled,
-                !self.isHoveringErrorHUD,
-                self.runner.lastFailure?.id == failureID
-            else {
-                return
-            }
-            self.dismissRunFailure()
-        }
-    }
-
-    public func inspectFailure(_ failure: MacroRunFailure) {
-        selectedMacroID = failure.macroID
-        if let actionID = failure.failedActionID {
-            selectionStore.highlightAction(actionID)
-        }
-        onShowMainWindow?()
-    }
-
-    public func highlightAction(id actionID: UUID, in macroID: UUID) {
-        if selectedMacroID != macroID {
-            selectedMacroID = macroID
-        }
-        selectionStore.highlightAction(actionID)
-    }
-
-    public func retryFailedMacro(_ failure: MacroRunFailure) {
-        guard let macro = macros.first(where: { $0.id == failure.macroID }) else {
-            dismissRunFailure()
-            showToast("That macro no longer exists")
-            return
-        }
-        errorHUDDismissTask?.cancel()
-        errorHUDDismissTask = nil
-        runMacro(macro)
     }
 }
 

@@ -29,6 +29,32 @@ public final class FloatingHUDPanel: FloatingHostingPanel {
         hidesOnDeactivate = false
     }
 
+    public override var canBecomeKey: Bool { appState.hasActionableHUDNotice }
+    public override var canBecomeMain: Bool { false }
+
+    public override func becomeKey() {
+        super.becomeKey()
+        appState.setActionableHUDFocused(true)
+    }
+
+    public override func resignKey() {
+        super.resignKey()
+        appState.setActionableHUDFocused(false)
+    }
+
+    public override func cancelOperation(_ sender: Any?) {
+        appState.dismissActiveActionableHUD(restorePreviousApp: true)
+    }
+
+    @discardableResult
+    public func focusHUDIfActionable() -> Bool {
+        guard appState.hasActionableHUDNotice else { return false }
+        showPanel()
+        makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        return true
+    }
+
     public func showPanel() {
         let appState = self.appState
         mountContentIfNeeded {
@@ -42,13 +68,14 @@ public final class FloatingHUDPanel: FloatingHostingPanel {
                         appState?.stopRecording()
                     },
                     onOpenAccessibility: { [weak appState] in
+                        appState?.activeAppWhenHUDFocused = nil
                         appState?.permissions.openAccessibilitySettings()
                     },
                     onOpenAutomationSettings: { [weak appState] in
                         appState?.openAutomationSettingsFromNotice()
                     },
                     onDismissBrowserScopeNotice: { [weak appState] in
-                        appState?.dismissBrowserScopeNotice()
+                        appState?.dismissBrowserScopeNotice(restorePreviousApp: true)
                     },
                     onRetryFailure: { [weak appState] failure in
                         appState?.retryFailedMacro(failure)
@@ -57,10 +84,16 @@ public final class FloatingHUDPanel: FloatingHostingPanel {
                         appState?.inspectFailure(failure)
                     },
                     onDismissFailure: { [weak appState] in
-                        appState?.dismissRunFailure()
+                        appState?.dismissRunFailure(restorePreviousApp: true)
                     },
-                    onErrorHUDHoverChanged: { [weak appState] hovering in
-                        appState?.setErrorHUDHovering(hovering)
+                    onActionableHUDHoverChanged: { [weak appState] hovering in
+                        appState?.setActionableHUDHovering(hovering)
+                    },
+                    onTogglePinActionableHUD: { [weak appState] in
+                        appState?.toggleActionableHUDPinned()
+                    },
+                    isVoiceOverEnabled: { [weak appState] in
+                        appState?.isVoiceOverEnabledProvider() ?? NSWorkspace.shared.isVoiceOverEnabled
                     },
                     onContentSizeChanged: { [weak self] size in
                         self?.handleContentSizeChanged(size)
@@ -90,6 +123,9 @@ public final class FloatingHUDPanel: FloatingHostingPanel {
             positionNearTopCenter()
         } else if fittingSize.width > 0 && fittingSize.height > 0 {
             resizeKeepingTopAnchored(to: fittingSize)
+        }
+        if !appState.hasActionableHUDNotice && isKeyWindow {
+            resignKey()
         }
         orderFrontRegardless()
     }
@@ -232,10 +268,11 @@ private struct FloatingHUDView: View {
     let onRetryFailure: @MainActor (MacroRunFailure) -> Void
     let onInspectFailure: @MainActor (MacroRunFailure) -> Void
     let onDismissFailure: @MainActor () -> Void
-    let onErrorHUDHoverChanged: @MainActor (Bool) -> Void
+    let onActionableHUDHoverChanged: @MainActor (Bool) -> Void
+    let onTogglePinActionableHUD: @MainActor () -> Void
+    let isVoiceOverEnabled: @MainActor () -> Bool
     let onContentSizeChanged: @MainActor (CGSize) -> Void
     let maxPanelHeight: @MainActor () -> CGFloat
-    @State private var isHoveringErrorHUD: Bool = false
     var metrics = KeylooScaledMetrics()
 
     private var isShowingFailure: Bool {
@@ -305,8 +342,71 @@ private struct FloatingHUDView: View {
         }
     }
 
+    private var actionableHUDStatusText: String {
+        let prefs = preferencesStore.preferences
+        if !prefs.autoDismissActionableHUD {
+            return "Stays open until dismissed"
+        }
+        if feedbackStore.isActionableHUDPinned {
+            return "Pinned open"
+        }
+        if isVoiceOverEnabled() {
+            return "Kept open for VoiceOver"
+        }
+        if feedbackStore.isActionableHUDFocused {
+            return "Paused while focused"
+        }
+        if feedbackStore.isActionableHUDHovering {
+            return "Paused while hovering"
+        }
+        let seconds = Int(
+            round(KeylooPreferences.clampedActionableHUDAutoDismissSeconds(prefs.actionableHUDAutoDismissSeconds))
+        )
+        return "Auto-dismisses in \(seconds)s"
+    }
+
+    private var actionableHUDStatusLabel: some View {
+        Text(actionableHUDStatusText)
+            .font(KeylooTypography.caption)
+            .foregroundColor(.secondary)
+            .lineLimit(1)
+    }
+
+    private var keepOpenButton: some View {
+        let isPinned = feedbackStore.isActionableHUDPinned
+        return Button(isPinned ? "Pinned" : "Keep Open") {
+            onTogglePinActionableHUD()
+        }
+        .buttonStyle(.bordered)
+        .tint(isPinned ? KeylooTheme.accentFill : nil)
+        .controlSize(.small)
+        .accessibilityLabel("Keep notice open")
+        .accessibilityValue(isPinned ? "On" : "Off")
+        .accessibilityAddTraits(isPinned ? [.isSelected] : [])
+    }
+
     private func browserScopeNoticeContent(_ notice: BrowserScopeNotice) -> some View {
-        VStack(alignment: .leading, spacing: metrics.controlSpacing) {
+        let actionButtons = HStack(spacing: metrics.compactSpacing) {
+            keepOpenButton
+            if notice.showsOpenSettingsButton {
+                Button("Open Settings") {
+                    onOpenAutomationSettings()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(KeylooTheme.accentFill)
+                .controlSize(.small)
+                .accessibilityLabel("Open macOS Automation Settings")
+            }
+            Button("Dismiss") {
+                onDismissBrowserScopeNotice()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .keyboardShortcut(.cancelAction)
+            .accessibilityLabel("Dismiss browser scope notice")
+        }
+
+        return VStack(alignment: .leading, spacing: metrics.controlSpacing) {
             HStack(alignment: .top, spacing: metrics.sectionSpacing) {
                 Image(
                     systemName: notice.showsOpenSettingsButton
@@ -335,40 +435,42 @@ private struct FloatingHUDView: View {
                 Spacer(minLength: 0)
             }
 
-            HStack(spacing: metrics.compactSpacing) {
-                Spacer(minLength: 0)
-                if notice.showsOpenSettingsButton {
-                    Button("Open Settings") {
-                        onOpenAutomationSettings()
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: metrics.controlSpacing) {
+                    actionableHUDStatusLabel
+                    Spacer(minLength: metrics.compactSpacing)
+                    actionButtons
+                }
+                VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+                    actionableHUDStatusLabel
+                    HStack {
+                        Spacer(minLength: 0)
+                        actionButtons
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(KeylooTheme.accentFill)
-                    .controlSize(.small)
-                    .accessibilityLabel("Open macOS Automation Settings")
                 }
-                Button("Dismiss") {
-                    onDismissBrowserScopeNotice()
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .accessibilityLabel("Dismiss browser scope notice")
             }
+            .padding(.top, 2)
+        }
+        .onHover { hovering in
+            onActionableHUDHoverChanged(hovering)
+        }
+        .onDisappear {
+            onActionableHUDHoverChanged(false)
         }
     }
 
     private func errorContent(_ failure: MacroRunFailure) -> some View {
         let stepSubtitle = FloatingHUDPanel.failureStepSubtitle(for: failure)
-        let hoverHint = Text(isHoveringErrorHUD ? "Kept open while hovering" : "Hover to keep open")
-            .font(KeylooTypography.caption)
-            .foregroundColor(.secondary)
-            .lineLimit(1)
 
         let actionButtons = HStack(spacing: metrics.compactSpacing) {
+            keepOpenButton
+
             Button("Dismiss") {
                 onDismissFailure()
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
+            .keyboardShortcut(.cancelAction)
             .accessibilityLabel("Dismiss macro error")
 
             if failure.errorKind == .accessibilityPermissionMissing {
@@ -437,12 +539,12 @@ private struct FloatingHUDView: View {
 
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: metrics.controlSpacing) {
-                    hoverHint
+                    actionableHUDStatusLabel
                     Spacer(minLength: metrics.compactSpacing)
                     actionButtons
                 }
                 VStack(alignment: .leading, spacing: metrics.compactSpacing) {
-                    hoverHint
+                    actionableHUDStatusLabel
                     HStack {
                         Spacer(minLength: 0)
                         actionButtons
@@ -452,11 +554,10 @@ private struct FloatingHUDView: View {
             .padding(.top, 2)
         }
         .onHover { hovering in
-            isHoveringErrorHUD = hovering
-            onErrorHUDHoverChanged(hovering)
+            onActionableHUDHoverChanged(hovering)
         }
         .onDisappear {
-            isHoveringErrorHUD = false
+            onActionableHUDHoverChanged(false)
         }
     }
 
@@ -475,6 +576,13 @@ private struct FloatingHUDView: View {
     }
 
     private var recordingContent: some View {
+        let stopShortcutHint: String
+        if let recordShortcut = preferencesStore.preferences.quickRecordHotkey?.displayString {
+            stopShortcutHint = "Press \(recordShortcut) or Esc × 2 to stop"
+        } else {
+            stopShortcutHint = "Press Esc × 2 to stop"
+        }
+
         let header = HStack(spacing: metrics.sectionSpacing) {
             Circle()
                 .fill(KeylooTheme.recordFill)
@@ -497,19 +605,27 @@ private struct FloatingHUDView: View {
         .buttonStyle(.borderedProminent)
         .tint(KeylooTheme.recordFill)
         .controlSize(.small)
-        .accessibilityLabel("Stop recording macro")
+        .accessibilityLabel("Stop recording macro (\(stopShortcutHint))")
 
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: metrics.sectionSpacing) {
-                header
-                Spacer(minLength: metrics.controlSpacing)
-                stopButton
-            }
-            VStack(alignment: .leading, spacing: metrics.controlSpacing) {
-                header
-                HStack {
-                    Spacer()
+        return VStack(alignment: .leading, spacing: metrics.controlSpacing) {
+            header
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: metrics.controlSpacing) {
+                    Text(stopShortcutHint)
+                        .font(KeylooTypography.caption)
+                        .foregroundColor(.secondary)
+                    Spacer(minLength: metrics.controlSpacing)
                     stopButton
+                }
+                VStack(alignment: .leading, spacing: metrics.controlSpacing) {
+                    Text(stopShortcutHint)
+                        .font(KeylooTypography.caption)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Spacer()
+                        stopButton
+                    }
                 }
             }
         }
@@ -520,6 +636,7 @@ private struct FloatingHUDView: View {
             runner.totalIterations > 1
             ? " · Run \(runner.currentIteration)/\(runner.totalIterations)"
             : ""
+        let abortShortcutHint = "Press Esc × 2 to abort"
 
         let header = HStack(spacing: metrics.sectionSpacing) {
             ProgressView()
@@ -541,19 +658,27 @@ private struct FloatingHUDView: View {
         }
         .buttonStyle(.bordered)
         .controlSize(.small)
-        .accessibilityLabel("Abort running macro")
+        .accessibilityLabel("Abort running macro (\(abortShortcutHint))")
 
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: metrics.sectionSpacing) {
-                header
-                Spacer(minLength: metrics.controlSpacing)
-                abortButton
-            }
-            VStack(alignment: .leading, spacing: metrics.controlSpacing) {
-                header
-                HStack {
-                    Spacer()
+        return VStack(alignment: .leading, spacing: metrics.controlSpacing) {
+            header
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: metrics.controlSpacing) {
+                    Text(abortShortcutHint)
+                        .font(KeylooTypography.caption)
+                        .foregroundColor(.secondary)
+                    Spacer(minLength: metrics.controlSpacing)
                     abortButton
+                }
+                VStack(alignment: .leading, spacing: metrics.controlSpacing) {
+                    Text(abortShortcutHint)
+                        .font(KeylooTypography.caption)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Spacer()
+                        abortButton
+                    }
                 }
             }
         }

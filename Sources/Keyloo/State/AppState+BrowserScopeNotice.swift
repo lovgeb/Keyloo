@@ -41,7 +41,6 @@ extension AppState {
 
     public func handleWebsiteScopeBlocked(_ reason: WebsiteScopeBlockedReason) {
         let notice: BrowserScopeNotice
-        let dismissDelay: TimeInterval
 
         switch reason {
         case .automationDenied(let bundleID):
@@ -54,7 +53,6 @@ extension AppState {
                     + "to run website hotkeys.",
                 showsOpenSettingsButton: true
             )
-            dismissDelay = Self.browserScopeNoticeAutoDismissSeconds
 
         case .unsupportedBrowser(let bundleID):
             let browserName = Self.displayNameForBrowser(bundleID: bundleID)
@@ -66,41 +64,62 @@ extension AppState {
                     + "Use Safari, Chrome, Arc, Brave, Edge, Firefox, Zen, Vivaldi, or Orion.",
                 showsOpenSettingsButton: false
             )
-            dismissDelay = Self.unsupportedBrowserNoticeAutoDismissSeconds
         }
 
+        resetActionableHUDInteractionStateForNewNotice()
         feedbackStore.browserScopeNotice = notice
         updateHUDVisibility()
         AccessibilityAnnouncer.shared.announce("\(notice.title). \(notice.message)", priority: .high)
-        scheduleBrowserScopeNoticeAutoDismiss(for: notice.id, delaySeconds: dismissDelay)
+        autoFocusHUDIfVoiceOverEnabled()
+        scheduleBrowserScopeNoticeAutoDismiss(for: notice.id)
     }
 
     public func openAutomationSettingsFromNotice() {
+        activeAppWhenHUDFocused = nil
         permissions.openAutomationSettings()
-        dismissBrowserScopeNotice()
+        dismissBrowserScopeNotice(restorePreviousApp: false)
     }
 
-    public func dismissBrowserScopeNotice() {
+    public func dismissBrowserScopeNotice(restorePreviousApp: Bool = false) {
+        let previousApp = activeAppWhenHUDFocused
+        let shouldRestore = restorePreviousApp && previousApp != nil
         browserScopeNoticeDismissTask?.cancel()
         browserScopeNoticeDismissTask = nil
+        feedbackStore.isActionableHUDHovering = false
+        feedbackStore.isActionableHUDPinned = false
+        if shouldRestore {
+            activeAppWhenHUDFocused = nil
+        }
         if feedbackStore.browserScopeNotice != nil {
             feedbackStore.browserScopeNotice = nil
             updateHUDVisibility()
         }
+        if shouldRestore {
+            reactivateApp(previousApp)
+        }
     }
 
-    private func scheduleBrowserScopeNoticeAutoDismiss(for noticeID: UUID, delaySeconds: TimeInterval) {
+    internal func scheduleBrowserScopeNoticeAutoDismiss(for noticeID: UUID) {
         browserScopeNoticeDismissTask?.cancel()
+        browserScopeNoticeDismissTask = nil
+        guard feedbackStore.browserScopeNotice?.id == noticeID,
+            !isActionableHUDAutoDismissPaused,
+            let delaySeconds = effectiveActionableHUDAutoDismissSeconds
+        else {
+            return
+        }
         let delayNanoseconds = UInt64(max(0.1, delaySeconds) * 1_000_000_000)
         browserScopeNoticeDismissTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: delayNanoseconds)
             guard let self = self,
                 !Task.isCancelled,
+                !self.isActionableHUDAutoDismissPaused,
+                self.effectiveActionableHUDAutoDismissSeconds != nil,
                 self.feedbackStore.browserScopeNotice?.id == noticeID
             else {
                 return
             }
-            self.dismissBrowserScopeNotice()
+            self.dismissBrowserScopeNotice(restorePreviousApp: false)
         }
     }
 

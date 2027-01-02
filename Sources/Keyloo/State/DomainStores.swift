@@ -79,17 +79,31 @@ public struct KeylooPreferences: Codable, Equatable {
     public var enableURLTriggers: Bool = false
     public var confirmURLTriggers: Bool = true
 
+    public static let defaultActionableHUDAutoDismissSeconds: TimeInterval = 8.0
+    public static let minActionableHUDAutoDismissSeconds: TimeInterval = 8.0
+    public static let maxActionableHUDAutoDismissSeconds: TimeInterval = 80.0
+
+    public var autoDismissActionableHUD: Bool = true
+    public var actionableHUDAutoDismissSeconds: Double = KeylooPreferences.defaultActionableHUDAutoDismissSeconds
+
     public static let defaultQuickLauncherHotkey = Keystroke(key: .space, modifiers: [.option, .command])
     public static let defaultQuickRecordHotkey = Keystroke(key: .r, modifiers: [.control, .option, .command])
     public static let defaultRunLastRecordedHotkey = Keystroke(key: .l, modifiers: [.control, .option, .command])
     public static let defaultRepeatLastRecordedHotkey = Keystroke(key: .p, modifiers: [.control, .option, .command])
+    public static let defaultFocusHUDHotkey = Keystroke(key: .h, modifiers: [.control, .option, .command])
     public static let defaultCyborgContinueHotkey = Keystroke(key: .return, modifiers: [.control, .option])
 
     public var quickLauncherHotkey: Keystroke? = KeylooPreferences.defaultQuickLauncherHotkey
     public var quickRecordHotkey: Keystroke? = KeylooPreferences.defaultQuickRecordHotkey
     public var runLastRecordedHotkey: Keystroke? = KeylooPreferences.defaultRunLastRecordedHotkey
     public var repeatLastRecordedHotkey: Keystroke? = KeylooPreferences.defaultRepeatLastRecordedHotkey
+    public var focusHUDHotkey: Keystroke? = KeylooPreferences.defaultFocusHUDHotkey
     public var cyborgContinueHotkey: Keystroke = KeylooPreferences.defaultCyborgContinueHotkey
+
+    public static func clampedActionableHUDAutoDismissSeconds(_ value: Double) -> Double {
+        guard value.isFinite else { return defaultActionableHUDAutoDismissSeconds }
+        return min(max(value, minActionableHUDAutoDismissSeconds), maxActionableHUDAutoDismissSeconds)
+    }
 
     public init() {}
 
@@ -102,10 +116,13 @@ public struct KeylooPreferences: Codable, Equatable {
         case insertWaitThresholdSeconds
         case enableURLTriggers
         case confirmURLTriggers
+        case autoDismissActionableHUD
+        case actionableHUDAutoDismissSeconds
         case quickLauncherHotkey
         case quickRecordHotkey
         case runLastRecordedHotkey
         case repeatLastRecordedHotkey
+        case focusHUDHotkey
         case cyborgContinueHotkey
     }
 
@@ -121,6 +138,12 @@ public struct KeylooPreferences: Codable, Equatable {
             try container.decodeIfPresent(Double.self, forKey: .insertWaitThresholdSeconds) ?? 2.0
         self.enableURLTriggers = try container.decodeIfPresent(Bool.self, forKey: .enableURLTriggers) ?? false
         self.confirmURLTriggers = try container.decodeIfPresent(Bool.self, forKey: .confirmURLTriggers) ?? true
+        self.autoDismissActionableHUD =
+            try container.decodeIfPresent(Bool.self, forKey: .autoDismissActionableHUD) ?? true
+        let decodedHUDDismissSeconds =
+            try container.decodeIfPresent(Double.self, forKey: .actionableHUDAutoDismissSeconds)
+            ?? Self.defaultActionableHUDAutoDismissSeconds
+        self.actionableHUDAutoDismissSeconds = Self.clampedActionableHUDAutoDismissSeconds(decodedHUDDismissSeconds)
         self.quickLauncherHotkey =
             container.contains(.quickLauncherHotkey)
             ? try container.decodeIfPresent(Keystroke.self, forKey: .quickLauncherHotkey)
@@ -137,6 +160,10 @@ public struct KeylooPreferences: Codable, Equatable {
             container.contains(.repeatLastRecordedHotkey)
             ? try container.decodeIfPresent(Keystroke.self, forKey: .repeatLastRecordedHotkey)
             : Self.defaultRepeatLastRecordedHotkey
+        self.focusHUDHotkey =
+            container.contains(.focusHUDHotkey)
+            ? try container.decodeIfPresent(Keystroke.self, forKey: .focusHUDHotkey)
+            : Self.defaultFocusHUDHotkey
         self.cyborgContinueHotkey =
             try container.decodeIfPresent(Keystroke.self, forKey: .cyborgContinueHotkey)
             ?? Self.defaultCyborgContinueHotkey
@@ -152,10 +179,16 @@ public struct KeylooPreferences: Codable, Equatable {
         try container.encode(insertWaitThresholdSeconds, forKey: .insertWaitThresholdSeconds)
         try container.encode(enableURLTriggers, forKey: .enableURLTriggers)
         try container.encode(confirmURLTriggers, forKey: .confirmURLTriggers)
+        try container.encode(autoDismissActionableHUD, forKey: .autoDismissActionableHUD)
+        try container.encode(
+            Self.clampedActionableHUDAutoDismissSeconds(actionableHUDAutoDismissSeconds),
+            forKey: .actionableHUDAutoDismissSeconds
+        )
         try container.encode(quickLauncherHotkey, forKey: .quickLauncherHotkey)
         try container.encode(quickRecordHotkey, forKey: .quickRecordHotkey)
         try container.encode(runLastRecordedHotkey, forKey: .runLastRecordedHotkey)
         try container.encode(repeatLastRecordedHotkey, forKey: .repeatLastRecordedHotkey)
+        try container.encode(focusHUDHotkey, forKey: .focusHUDHotkey)
         try container.encode(cyborgContinueHotkey, forKey: .cyborgContinueHotkey)
     }
 
@@ -164,6 +197,7 @@ public struct KeylooPreferences: Codable, Equatable {
             || quickRecordHotkey != other.quickRecordHotkey
             || runLastRecordedHotkey != other.runLastRecordedHotkey
             || repeatLastRecordedHotkey != other.repeatLastRecordedHotkey
+            || focusHUDHotkey != other.focusHUDHotkey
             || cyborgContinueHotkey != other.cyborgContinueHotkey
     }
 }
@@ -198,6 +232,9 @@ public final class PreferencesStore: ObservableObject {
         }
         if let repeatLastRecordedHotkey = preferences.repeatLastRecordedHotkey {
             definitions.append(("Repeat Last Recorded", repeatLastRecordedHotkey))
+        }
+        if let focusHUDHotkey = preferences.focusHUDHotkey {
+            definitions.append(("Focus Active HUD Notice", focusHUDHotkey))
         }
         definitions.append(("Continue Cyborg Wait", preferences.cyborgContinueHotkey))
         return definitions
@@ -273,6 +310,9 @@ public final class FeedbackStore: ObservableObject {
     @Published public var statusActionTitle: String?
     public var statusAction: (@MainActor () -> Void)?
     @Published public var browserScopeNotice: BrowserScopeNotice?
+    @Published public var isActionableHUDHovering: Bool = false
+    @Published public var isActionableHUDFocused: Bool = false
+    @Published public var isActionableHUDPinned: Bool = false
 
     private var toastTask: Task<Void, Never>?
 
