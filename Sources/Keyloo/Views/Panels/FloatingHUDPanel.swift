@@ -50,9 +50,6 @@ public final class FloatingHUDPanel: FloatingHostingPanel {
                     onDismissBrowserScopeNotice: { [weak appState] in
                         appState?.dismissBrowserScopeNotice()
                     },
-                    onRepickElement: { [weak appState] failure in
-                        appState?.repickFailedElement(failure)
-                    },
                     onRetryFailure: { [weak appState] failure in
                         appState?.retryFailedMacro(failure)
                     },
@@ -204,10 +201,6 @@ public final class FloatingHUDPanel: FloatingHostingPanel {
         !hasPositioned || !isFrameVisible(frame, on: visibleFrames)
     }
 
-    public func isVisibleOnAnyScreen(screens: [NSScreen] = NSScreen.screens) -> Bool {
-        Self.isFrameVisible(frame, on: screens.map(\.visibleFrame))
-    }
-
     public func positionNearTopCenter() {
         guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
         let visible = screen.visibleFrame
@@ -236,7 +229,6 @@ private struct FloatingHUDView: View {
     let onOpenAccessibility: @MainActor () -> Void
     let onOpenAutomationSettings: @MainActor () -> Void
     let onDismissBrowserScopeNotice: @MainActor () -> Void
-    let onRepickElement: @MainActor (MacroRunFailure) -> Void
     let onRetryFailure: @MainActor (MacroRunFailure) -> Void
     let onInspectFailure: @MainActor (MacroRunFailure) -> Void
     let onDismissFailure: @MainActor () -> Void
