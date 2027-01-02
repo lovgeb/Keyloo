@@ -13,6 +13,7 @@ public struct MacroDetailView: View {
     @ObservedObject private var recordingStore: RecordingStore
     public let macroID: UUID
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showScopePicker = false
     @State private var showRunHistory = false
     @FocusState private var focusedActionID: UUID?
@@ -432,7 +433,7 @@ public struct MacroDetailView: View {
                         else {
                             return
                         }
-                        withAnimation(.easeInOut(duration: 0.2)) {
+                        KeylooMotion.withScrollAnimation(reduceMotion: reduceMotion) {
                             scrollProxy.scrollTo(targetID, anchor: .center)
                         }
                         focusedActionID = targetID

@@ -16,19 +16,6 @@ public enum InteractiveRowProminence: Sendable {
     case filled
 }
 
-enum InteractiveMotion {
-    static func transition(reduceMotion: Bool) -> Animation? {
-        reduceMotion ? nil : .easeOut(duration: 0.12)
-    }
-
-    static func pressedScale(_ isPressed: Bool, reduceMotion: Bool) -> CGFloat {
-        guard isPressed && !reduceMotion else {
-            return 1.0
-        }
-        return 0.985
-    }
-}
-
 struct InteractiveButtonInteractionState: Equatable, Sendable {
     let isFocused: Bool
     let activeHover: Bool
@@ -207,8 +194,8 @@ private struct InteractiveButtonStateContainer<Content: View>: View {
             .onHover { hovering in
                 isHovered = hovering
             }
-            .animation(InteractiveMotion.transition(reduceMotion: reduceMotion), value: state.activeHover)
-            .animation(InteractiveMotion.transition(reduceMotion: reduceMotion), value: state.activePress)
+            .animation(KeylooMotion.interaction(reduceMotion: reduceMotion), value: state.activeHover)
+            .animation(KeylooMotion.interaction(reduceMotion: reduceMotion), value: state.activePress)
     }
 }
 
@@ -241,17 +228,11 @@ private struct InteractiveBorderedSurfaceButtonBody: View {
                 pressedOpacity: pressedBorderOpacity,
                 hoverOpacity: hoverBorderOpacity
             )
-            let scale = InteractiveMotion.pressedScale(
-                state.activePress,
-                reduceMotion: state.reduceMotion
-            )
-
             configuration.label
                 .frame(minHeight: minHeight)
                 .overlay(shape.fill(fillOverlay).allowsHitTesting(false))
                 .overlay(shape.strokeBorder(borderColor, lineWidth: 1).allowsHitTesting(false))
                 .contentShape(shape)
-                .scaleEffect(scale)
         }
     }
 }
@@ -336,14 +317,11 @@ public struct InteractiveSubtleButtonStyle: ButtonStyle {
                 isHovered: state.activeHover,
                 isPressed: state.activePress
             )
-            let pressOverlay: Color = state.activePress ? KeylooTheme.interactivePressedFill : .clear
 
             configuration.label
                 .frame(minWidth: minWidth, minHeight: minHeight)
                 .background(shape.fill(bgFill))
-                .overlay(shape.fill(pressOverlay).allowsHitTesting(false))
                 .contentShape(Rectangle())
-                .opacity(state.activePress ? 0.85 : 1.0)
         }
     }
 }
@@ -391,7 +369,6 @@ public struct InteractiveIconButtonStyle: ButtonStyle {
                 .frame(minWidth: minWidth, minHeight: minHeight)
                 .background(shape.fill(bgFill))
                 .contentShape(Rectangle())
-                .opacity(state.activePress ? 0.78 : 1.0)
         }
     }
 }
