@@ -243,3 +243,289 @@ struct DockItemPickerView: View {
         }
     }
 }
+
+/// Inline editor for `.executeShellScript` actions with interpreter selection,
+/// timeout bounds, output routing, trailing newline trimming, and non-executing syntax checks.
+@MainActor
+public struct ShellScriptActionEditor: View {
+    private let script: String
+    private let shell: ShellInterpreter
+    private let timeoutSeconds: Double
+    private let outputMode: ShellOutputMode
+    private let trimTrailingNewline: Bool
+    private let onUpdate: @MainActor (MacroActionKind, String?) -> Void
+
+    @State private var syntaxResult: ShellScriptSyntaxResult?
+    @State private var isCheckingSyntax = false
+    @State private var syntaxTask: Task<Void, Never>?
+    @State private var activeCheckKey: String?
+    private var metrics = KeylooScaledMetrics()
+
+    public init(
+        script: String,
+        shell: ShellInterpreter,
+        timeoutSeconds: Double,
+        outputMode: ShellOutputMode,
+        trimTrailingNewline: Bool,
+        onUpdate: @escaping @MainActor (MacroActionKind, String?) -> Void
+    ) {
+        self.script = script
+        self.shell = shell
+        self.timeoutSeconds = timeoutSeconds
+        self.outputMode = outputMode
+        self.trimTrailingNewline = trimTrailingNewline
+        self.onUpdate = onUpdate
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: metrics.controlSpacing) {
+                    interpreterPicker
+                    outputModePicker
+                    timeoutControl
+                }
+                VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+                    HStack(spacing: metrics.controlSpacing) {
+                        interpreterPicker
+                        outputModePicker
+                    }
+                    timeoutControl
+                }
+            }
+
+            AccessibleTextEditor(
+                label: "Shell script code",
+                text: Binding(
+                    get: { script },
+                    set: {
+                        cancelSyntaxCheck()
+                        syntaxResult = nil
+                        emitUpdate(script: $0, coalescingField: "shellScript")
+                    }
+                ),
+                placeholder: shell.placeholderScript,
+                font: KeylooTypography.calloutMonospaced,
+                minHeight: metrics.scriptEditorMinHeight,
+                maxHeight: metrics.scriptEditorMaxHeight
+            )
+
+            if outputMode != .ignore {
+                Toggle(
+                    "Trim trailing newline",
+                    isOn: Binding(
+                        get: { trimTrailingNewline },
+                        set: { emitUpdate(trimTrailingNewline: $0) }
+                    )
+                )
+                .font(KeylooTypography.footnote)
+            }
+
+            HStack(alignment: .top, spacing: metrics.controlSpacing) {
+                Button("Check Syntax") {
+                    startSyntaxCheck(script: script, shell: shell)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(isCheckingSyntax)
+
+                if isCheckingSyntax {
+                    HStack(spacing: 4) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Checking…")
+                            .font(KeylooTypography.footnote)
+                            .foregroundColor(.secondary)
+                    }
+                } else if let res = syntaxResult {
+                    HStack(alignment: .top, spacing: 4) {
+                        Image(systemName: res.succeeded ? "checkmark.circle.fill" : "xmark.circle.fill")
+                            .foregroundColor(res.succeeded ? KeylooTheme.statusSuccess : KeylooTheme.recordIcon)
+                            .font(KeylooTypography.smallIcon)
+                        Text(res.succeeded ? "Syntax OK" : (res.errorMessage ?? "Syntax error"))
+                            .font(KeylooTypography.footnote)
+                            .foregroundColor(res.succeeded ? KeylooTheme.successText : KeylooTheme.recordText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+        .onChange(of: script) { _ in
+            cancelSyntaxCheck()
+            syntaxResult = nil
+        }
+        .onChange(of: shell) { _ in
+            cancelSyntaxCheck()
+            syntaxResult = nil
+        }
+        .onDisappear {
+            cancelSyntaxCheck()
+        }
+    }
+
+    private var interpreterPicker: some View {
+        LabeledFieldRow(
+            "Shell:",
+            labelFont: KeylooTypography.footnote,
+            labelColor: .secondary,
+            spacing: metrics.compactSpacing
+        ) {
+            Picker(
+                "Shell interpreter",
+                selection: Binding(
+                    get: { shell },
+                    set: {
+                        cancelSyntaxCheck()
+                        syntaxResult = nil
+                        emitUpdate(shell: $0)
+                    }
+                )
+            ) {
+                ForEach(ShellInterpreter.allCases, id: \.self) { interpreter in
+                    Text(interpreter.displayName).tag(interpreter)
+                }
+            }
+            .labelsHidden()
+            .font(KeylooTypography.callout)
+            .frame(minWidth: metrics.compactPickerWidth, maxWidth: metrics.compactPickerWidth * 1.4)
+            .accessibilityLabel("Shell interpreter")
+        }
+    }
+
+    private var outputModePicker: some View {
+        LabeledFieldRow(
+            "Output:",
+            labelFont: KeylooTypography.footnote,
+            labelColor: .secondary,
+            spacing: metrics.compactSpacing
+        ) {
+            Picker(
+                "Output mode",
+                selection: Binding(
+                    get: { outputMode },
+                    set: { emitUpdate(outputMode: $0) }
+                )
+            ) {
+                ForEach(ShellOutputMode.allCases, id: \.self) { mode in
+                    Text(mode.displayName).tag(mode)
+                }
+            }
+            .labelsHidden()
+            .font(KeylooTypography.callout)
+            .frame(minWidth: metrics.mediumPickerWidth * 0.85, maxWidth: metrics.mediumPickerWidth * 1.3)
+            .accessibilityLabel("Shell output mode")
+        }
+    }
+
+    private var timeoutControl: some View {
+        let timeoutBinding = Binding<Double>(
+            get: { timeoutSeconds },
+            set: {
+                emitUpdate(
+                    timeoutSeconds: MacroLimits.clampShellTimeoutSeconds($0),
+                    coalescingField: "shellTimeoutSeconds"
+                )
+            }
+        )
+        return LabeledFieldRow(
+            "Timeout:",
+            labelFont: KeylooTypography.footnote,
+            labelColor: .secondary,
+            spacing: metrics.compactSpacing
+        ) {
+            HStack(spacing: metrics.compactSpacing) {
+                TextField(
+                    "30",
+                    value: timeoutBinding,
+                    format: .number.precision(.fractionLength(0...1))
+                )
+                .textFieldStyle(.roundedBorder)
+                .font(KeylooTypography.callout)
+                .frame(
+                    minWidth: metrics.numericFieldWidth * 0.85,
+                    idealWidth: metrics.numericFieldWidth,
+                    maxWidth: metrics.numericFieldWidth * 1.3
+                )
+                .accessibilityLabel("Shell script timeout (seconds)")
+                .accessibilityValue(
+                    "\(timeoutSeconds.formatted(.number.precision(.fractionLength(0...1)))) seconds"
+                )
+
+                AccessibleLabeledStepper(
+                    label: "Shell script timeout (seconds)",
+                    value: Binding(
+                        get: { timeoutSeconds },
+                        set: { emitUpdate(timeoutSeconds: MacroLimits.clampShellTimeoutSeconds($0.rounded())) }
+                    ),
+                    in: MacroLimits.minShellTimeoutSeconds...MacroLimits.maxShellTimeoutSeconds,
+                    step: 5
+                ) { current in
+                    "\(Int(current.rounded())) seconds"
+                }
+
+                Text("s")
+                    .font(KeylooTypography.footnote)
+                    .foregroundColor(.secondary)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    private func emitUpdate(
+        script: String? = nil,
+        shell: ShellInterpreter? = nil,
+        timeoutSeconds: Double? = nil,
+        outputMode: ShellOutputMode? = nil,
+        trimTrailingNewline: Bool? = nil,
+        coalescingField: String? = nil
+    ) {
+        onUpdate(
+            .executeShellScript(
+                script: script ?? self.script,
+                shell: shell ?? self.shell,
+                timeoutSeconds: timeoutSeconds ?? self.timeoutSeconds,
+                outputMode: outputMode ?? self.outputMode,
+                trimTrailingNewline: trimTrailingNewline ?? self.trimTrailingNewline
+            ),
+            coalescingField
+        )
+    }
+
+    private func cancelSyntaxCheck() {
+        syntaxTask?.cancel()
+        syntaxTask = nil
+        activeCheckKey = nil
+        isCheckingSyntax = false
+    }
+
+    private func startSyntaxCheck(script: String, shell: ShellInterpreter) {
+        syntaxTask?.cancel()
+        let key = "\(shell.rawValue)|\(script)"
+        isCheckingSyntax = true
+        syntaxResult = nil
+        activeCheckKey = key
+
+        syntaxTask = Task {
+            let result = await ShellScriptService.checkSyntax(script: script, shell: shell)
+            guard !Task.isCancelled, activeCheckKey == key else {
+                return
+            }
+            isCheckingSyntax = false
+            syntaxTask = nil
+            activeCheckKey = nil
+            syntaxResult = result
+            if result.succeeded {
+                AccessibilityAnnouncer.shared.announce(
+                    "\(shell.displayName) syntax check passed",
+                    priority: .medium
+                )
+            } else {
+                let message = result.errorMessage ?? "Syntax error"
+                AccessibilityAnnouncer.shared.announce(
+                    "\(shell.displayName) syntax error: \(message)",
+                    priority: .high
+                )
+            }
+        }
+    }
+}

@@ -128,6 +128,9 @@ public struct MacroRunLog: Identifiable, Codable, Hashable, Sendable {
 public enum MacroLimits {
     public static let maxRepeatCount: Int = 1_000
     public static let maxWaitSeconds: Double = 3_600.0
+    public static let minShellTimeoutSeconds: Double = 1.0
+    public static let maxShellTimeoutSeconds: Double = 300.0
+    public static let defaultShellTimeoutSeconds: Double = 30.0
     public static let maxBundleFileSizeBytes: Int = 10 * 1024 * 1024  // 10 MiB
     public static let maxMacrosPerBundle: Int = 500
     public static let maxNestingDepth: Int = 16
@@ -140,6 +143,11 @@ public enum MacroLimits {
     public static func clampWaitSeconds(_ value: Double) -> Double {
         guard value.isFinite, value > 0 else { return 0 }
         return min(value, maxWaitSeconds)
+    }
+
+    public static func clampShellTimeoutSeconds(_ value: Double) -> Double {
+        guard value.isFinite else { return defaultShellTimeoutSeconds }
+        return max(minShellTimeoutSeconds, min(value, maxShellTimeoutSeconds))
     }
 }
 
@@ -272,6 +280,7 @@ public struct MacroImportSecurityWarning: Equatable, Hashable, Sendable, Identif
     public enum Kind: String, Codable, Equatable, Hashable, Sendable {
         case appleScript
         case appleShortcut
+        case shellScript
         case openURL
         case invalidURL
         case unverifiedBrowser
@@ -450,7 +459,7 @@ public struct MacroImportPlan: Equatable, Sendable {
     public var hasHighRiskActions: Bool {
         securityWarnings.contains { warning in
             switch warning.kind {
-            case .appleScript, .appleShortcut, .invalidURL, .unverifiedBrowser:
+            case .appleScript, .appleShortcut, .shellScript, .invalidURL, .unverifiedBrowser:
                 return true
             case .openURL:
                 return false
@@ -500,8 +509,9 @@ public enum MacroImporter {
     private struct PrivilegeFlags {
         var appleScript = false
         var appleShortcut = false
+        var shellScript = false
 
-        var isPrivileged: Bool { appleScript || appleShortcut }
+        var isPrivileged: Bool { appleScript || appleShortcut || shellScript }
     }
 
     private static func buildHotkeyConflictLookup(
@@ -633,6 +643,15 @@ public enum MacroImporter {
                             macroName: copy.name,
                             kind: .appleShortcut,
                             detail: shortcutName
+                        )
+                    )
+                case .executeShellScript(let script, let shell, _, _, _):
+                    directFlags.shellScript = true
+                    securityWarnings.append(
+                        MacroImportSecurityWarning(
+                            macroName: copy.name,
+                            kind: .shellScript,
+                            detail: sanitizedShellScriptWarningDetail(script: script, shell: shell)
                         )
                     )
                 case .openURL(let urlString, let browserBundleID):
@@ -788,6 +807,8 @@ public enum MacroImporter {
                     flags.appleScript = true
                 case .executeAppleShortcut:
                     flags.appleShortcut = true
+                case .executeShellScript:
+                    flags.shellScript = true
                 case .executeMacro(let targetID):
                     edges.append(targetID)
                 default:
@@ -858,6 +879,7 @@ public enum MacroImporter {
             var reachesUnknownExternalMacro = false
             var externalAppleScriptTargetName: String?
             var externalAppleShortcutTargetName: String?
+            var externalShellScriptTargetName: String?
 
             while queueIndex < queue.count {
                 let currentID = queue[queueIndex]
@@ -874,6 +896,12 @@ public enum MacroImporter {
                         reachablePrivileges.appleShortcut = true
                         if externalAppleShortcutTargetName == nil, let existing = existingByID[currentID] {
                             externalAppleShortcutTargetName = existing.name
+                        }
+                    }
+                    if flags.shellScript {
+                        reachablePrivileges.shellScript = true
+                        if externalShellScriptTargetName == nil, let existing = existingByID[currentID] {
+                            externalShellScriptTargetName = existing.name
                         }
                     }
                 }
@@ -906,6 +934,15 @@ public enum MacroImporter {
                         macroName: copy.name,
                         kind: .appleShortcut,
                         detail: "Calls existing macro \"\(targetName)\" which runs Apple Shortcuts."
+                    )
+                )
+            }
+            if let targetName = externalShellScriptTargetName {
+                securityWarnings.append(
+                    MacroImportSecurityWarning(
+                        macroName: copy.name,
+                        kind: .shellScript,
+                        detail: "Calls existing macro \"\(targetName)\" which runs a shell script."
                     )
                 )
             }
@@ -953,8 +990,10 @@ public enum MacroImporter {
                 } else if reachablePrivileges.isPrivileged {
                     let reason =
                         directFlags.isPrivileged
-                        ? "Disabled automatically because this macro runs AppleScript or Apple Shortcuts."
-                        : "Disabled automatically because this macro transitively runs AppleScript or Apple Shortcuts."
+                        ? "Disabled automatically because this macro runs AppleScript, "
+                            + "Apple Shortcuts, or shell scripts."
+                        : "Disabled automatically because this macro transitively runs AppleScript, "
+                            + "Apple Shortcuts, or shell scripts."
                     strippedHotkeys.append(
                         StrippedImportHotkey(
                             macroName: copy.name,
@@ -1103,6 +1142,51 @@ public enum MacroImporter {
         }
 
         return nil
+    }
+
+    private static let maxShellWarningDetailLength = 160
+    private static let sensitiveLineKeywords = [
+        "password",
+        "passwd",
+        "secret",
+        "token",
+        "api_key",
+        "apikey",
+        "private_key",
+        "authorization",
+        "bearer",
+        "credential",
+        "aws_secret"
+    ]
+
+    private static func sanitizedShellScriptWarningDetail(
+        script: String,
+        shell: ShellInterpreter
+    ) -> String {
+        let sanitizedLines: [String] =
+            script
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .map { line in
+                let lowered = line.lowercased()
+                let looksSensitive = sensitiveLineKeywords.contains { keyword in
+                    lowered.contains(keyword)
+                }
+                if looksSensitive && (line.contains("=") || line.contains(":")) {
+                    return "[redacted sensitive line]"
+                }
+                return line
+            }
+
+        let joined = sanitizedLines.joined(separator: "; ")
+        let preview: String
+        if joined.count > maxShellWarningDetailLength {
+            preview = String(joined.prefix(maxShellWarningDetailLength)) + "…"
+        } else {
+            preview = joined
+        }
+        return "[\(shell.displayName)] \(preview)"
     }
 
     private static func nextFreshUUID(avoiding usedIDs: Set<UUID>) -> UUID {

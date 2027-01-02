@@ -82,6 +82,17 @@ public struct StepCreationMenuItems: View {
             }
         }
         Section("Scripts & Sub-Macros") {
+            Button("Run Shell Script") {
+                onSelectKind(
+                    .executeShellScript(
+                        script: "echo \"Hello from Keyloo\"",
+                        shell: .zsh,
+                        timeoutSeconds: MacroLimits.defaultShellTimeoutSeconds,
+                        outputMode: .ignore,
+                        trimTrailingNewline: true
+                    )
+                )
+            }
             Button("Run AppleScript") {
                 onSelectKind(
                     .executeAppleScript(script: "display notification \"Hello!\" with title \"Keyloo\"")
