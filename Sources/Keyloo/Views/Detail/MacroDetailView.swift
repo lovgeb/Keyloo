@@ -180,9 +180,11 @@ public struct MacroDetailView: View {
                     labelColor: .secondary,
                     spacing: 6
                 ) {
+                    let hotkeyContext = macro.name.trimmingCharacters(in: .whitespacesAndNewlines)
                     HotkeyRecorderView(
                         keystroke: binding.keyboardShortcut,
-                        coordinator: appState.hotkeyCaptureCoordinator
+                        coordinator: appState.hotkeyCaptureCoordinator,
+                        accessibilityContext: hotkeyContext.isEmpty ? "Macro" : hotkeyContext
                     )
                 }
 
@@ -582,6 +584,11 @@ public struct MacroDetailView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(logs) { log in
                         let isFailure = !log.succeeded && !log.aborted
+                        let statusTitle = log.succeeded ? "Succeeded" : (log.aborted ? "Aborted" : "Failed")
+                        let statusColor =
+                            log.succeeded
+                            ? KeylooTheme.successText
+                            : (log.aborted ? KeylooTheme.warningText : KeylooTheme.recordText)
                         let matchingFailedActionID: UUID? = {
                             guard isFailure,
                                 let failedID = log.failedActionID,
@@ -609,6 +616,9 @@ public struct MacroDetailView: View {
                             .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack(spacing: 6) {
+                                    Text(statusTitle)
+                                        .font(KeylooTypography.captionSemibold)
+                                        .foregroundColor(statusColor)
                                     Text(log.startedAt, style: .time)
                                         .font(KeylooTypography.footnoteMedium)
                                     if isFailure, let stepIndex = log.failedStepIndex {
@@ -650,7 +660,8 @@ public struct MacroDetailView: View {
                                 .buttonStyle(.interactiveRow(cornerRadius: 6))
                                 .help("Highlight failing step")
                                 .accessibilityLabel(
-                                    log.failedStepIndex.map { "Inspect failed step \($0)" } ?? "Inspect failed step"
+                                    log.failedStepIndex.map { "Failed at step \($0), inspect step" }
+                                        ?? "Failed, inspect step"
                                 )
                             } else {
                                 logSummary

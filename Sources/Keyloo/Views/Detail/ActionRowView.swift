@@ -461,6 +461,7 @@ public struct ActionRowView: View, Equatable {
                         set: { updateKind(.systemKeystroke($0)) }
                     ),
                     coordinator: hotkeyCaptureCoordinator,
+                    accessibilityContext: "Step \(index + 1)",
                     onRecordingStateChanged: onHotkeyRecordingChanged
                 )
             }

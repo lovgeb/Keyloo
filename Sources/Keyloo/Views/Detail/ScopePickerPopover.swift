@@ -161,6 +161,7 @@ public struct ScopePickerPopover: View {
                     Image(systemName: "checkmark")
                         .font(KeylooTypography.smallIconSemibold)
                         .foregroundColor(KeylooTheme.accentText)
+                        .accessibilityHidden(true)
                 } else {
                     Text("Use")
                         .font(KeylooTypography.captionMedium)
@@ -227,6 +228,7 @@ public struct ScopePickerPopover: View {
                 .font(KeylooTypography.controlIcon)
                 .frame(width: metrics.appIconMedium)
                 .foregroundColor(KeylooTheme.accentText)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(KeylooTypography.calloutMedium)
@@ -241,6 +243,7 @@ public struct ScopePickerPopover: View {
                 Image(systemName: "checkmark")
                     .font(KeylooTypography.smallIconSemibold)
                     .foregroundColor(KeylooTheme.accentText)
+                    .accessibilityHidden(true)
             }
         }
         .padding(.horizontal, 6)

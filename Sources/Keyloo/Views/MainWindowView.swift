@@ -353,6 +353,7 @@ private struct ImportConfirmationSheet: View {
 
     @State private var keepSafeHotkeys: Bool
     @State private var userResolutions: [Int: MacroDuplicateResolution] = [:]
+    private var metrics = KeylooScaledMetrics()
 
     init(appState: AppState, plan: MacroImportPlan, sourceName: String) {
         self.appState = appState
@@ -586,7 +587,7 @@ private struct ImportConfirmationSheet: View {
                                                     .fixedSize(horizontal: false, vertical: true)
                                                 Spacer()
                                                 Picker(
-                                                    "Duplicate Resolution",
+                                                    "Duplicate resolution for \(item.macro.name)",
                                                     selection: resolutionBinding(for: item)
                                                 ) {
                                                     ForEach(MacroDuplicateResolution.allCases, id: \.self) { option in
@@ -596,7 +597,10 @@ private struct ImportConfirmationSheet: View {
                                                 .labelsHidden()
                                                 .pickerStyle(.menu)
                                                 .controlSize(.small)
-                                                .frame(maxWidth: 150)
+                                                .frame(
+                                                    minWidth: metrics.mediumPickerWidth,
+                                                    maxWidth: metrics.browserPickerMaxWidth
+                                                )
                                             }
                                         }
                                     }

@@ -309,4 +309,30 @@ final class HotkeyCaptureCoordinatorTests: XCTestCase {
         XCTAssertEqual(required.mode, .requiredKeystroke)
         XCTAssertFalse(required.allowsClear)
     }
+
+    func testHotkeyRecorderViewAccessibilityContextLabels() {
+        let optionalBinding: Binding<Keystroke?> = .constant(Keystroke(key: .k, modifiers: [.command]))
+        let defaultRecorder = HotkeyRecorderView(keystroke: optionalBinding)
+        XCTAssertEqual(defaultRecorder.recorderAccessibilityLabel, "Hotkey recorder")
+        XCTAssertEqual(defaultRecorder.clearAccessibilityLabel, "Clear hotkey")
+
+        let contextualRecorder = HotkeyRecorderView(
+            keystroke: optionalBinding,
+            accessibilityContext: "Quick Launcher"
+        )
+        XCTAssertEqual(contextualRecorder.recorderAccessibilityLabel, "Quick Launcher hotkey")
+        XCTAssertEqual(contextualRecorder.clearAccessibilityLabel, "Clear Quick Launcher hotkey")
+
+        let blankRecorder = HotkeyRecorderView(keystroke: optionalBinding, accessibilityContext: "   ")
+        XCTAssertEqual(blankRecorder.recorderAccessibilityLabel, "Hotkey recorder")
+        XCTAssertEqual(blankRecorder.clearAccessibilityLabel, "Clear hotkey")
+
+        let requiredBinding: Binding<Keystroke> = .constant(Keystroke(key: .escape, modifiers: []))
+        let requiredRecorder = HotkeyRecorderView(
+            requiredKeystroke: requiredBinding,
+            accessibilityContext: "Continue Cyborg Wait"
+        )
+        XCTAssertEqual(requiredRecorder.recorderAccessibilityLabel, "Continue Cyborg Wait hotkey")
+        XCTAssertEqual(requiredRecorder.clearAccessibilityLabel, "Clear Continue Cyborg Wait hotkey")
+    }
 }

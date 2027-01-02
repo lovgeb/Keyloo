@@ -480,6 +480,7 @@ public struct InteractiveRowButtonStyle: ButtonStyle {
                 .overlay(shape.fill(filledOverlay).allowsHitTesting(false))
                 .contentShape(Rectangle())
         }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 

@@ -82,6 +82,41 @@ final class DateFormatAndURLTests: XCTestCase {
         XCTAssertEqual(DateFormatPart.literal("T").accessibleTokenName, "T")
     }
 
+    func testDateFormatPartAccessibilityLabels() {
+        let allTokens: [DateFormatPart] = [
+            .weekdayShort,
+            .weekdayFull,
+            .monthNumeric,
+            .monthPadded,
+            .monthShort,
+            .monthFull,
+            .dayNumeric,
+            .dayPadded,
+            .yearTwoDigit,
+            .yearFull,
+            .hour24,
+            .hour12,
+            .minute,
+            .second,
+            .amPm
+        ]
+
+        let labels = allTokens.map(\.accessibilityLabel)
+        XCTAssertEqual(labels.count, 15)
+        XCTAssertTrue(labels.allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+        XCTAssertEqual(Set(labels).count, allTokens.count)
+        XCTAssertEqual(Set(labels.map { $0.lowercased() }).count, allTokens.count)
+
+        XCTAssertEqual(DateFormatPart.monthPadded.accessibilityLabel, "Two-digit month (MM)")
+        XCTAssertEqual(DateFormatPart.minute.accessibilityLabel, "Two-digit minute (mm)")
+        XCTAssertNotEqual(
+            DateFormatPart.monthPadded.accessibilityLabel.lowercased(),
+            DateFormatPart.minute.accessibilityLabel.lowercased()
+        )
+        XCTAssertEqual(DateFormatPart.literal("-").accessibilityLabel, "hyphen")
+        XCTAssertEqual(DateFormatPart.literal(" ").accessibilityLabel, "space")
+    }
+
     func testMacroURLParserValidAndInvalidURLs() throws {
         let id = UUID()
         let token = MacroURLParser.generateSecretToken()
