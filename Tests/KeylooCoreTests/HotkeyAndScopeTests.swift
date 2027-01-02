@@ -1000,4 +1000,83 @@ final class HotkeyAndScopeTests: XCTestCase {
         blockedLock.unlock()
         XCTAssertEqual(finalBlockedCount, 0)
     }
+
+    @MainActor
+    func testAppStateDoubleEscapeConsumesOnlyWhenAbortableModeIsActive() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("keyloo-double-esc-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let suiteName = "app.keyloo.test.double-esc.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        let persistence = MacroStorePersistence(fileURL: tempDir.appendingPathComponent("macros.json"))
+
+        let appState = AppState(
+            persistence: persistence,
+            persistenceDebounceInterval: 0.01,
+            userDefaults: defaults,
+            urlTriggerSecretStore: HotkeyTestSecretStore(),
+            runner: MacroRunner(executor: NoOpMacroExecutor())
+        )
+        let writer = appState.persistenceWriter
+        addTeardownBlock {
+            writer.cancelPendingSave()
+            defaults.removePersistentDomain(forName: suiteName)
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        let escape = Keystroke(key: .escape)
+        XCTAssertNotNil(appState.shortcutRecognizer.shouldConsumeDoubleEscapeAbort)
+
+        // Idle: second Escape passes through
+        XCTAssertFalse(appState.shortcutRecognizer.handleKeystroke(escape, now: 10.0))
+        XCTAssertFalse(appState.shortcutRecognizer.handleKeystroke(escape, now: 10.1))
+
+        // Active playback (paused in Cyborg Wait): second Escape is consumed
+        let waitMacro = Macro(
+            name: "Wait",
+            actions: [MacroAction(kind: .cyborgWait(prompt: "Hold", continueOnEnter: true))]
+        )
+        let runTask = Task { @MainActor in
+            await appState.runner.run(macro: waitMacro, allMacros: [waitMacro])
+        }
+        for _ in 0..<50 where !appState.runner.isRunning {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(appState.runner.isRunning)
+        XCTAssertFalse(appState.shortcutRecognizer.handleKeystroke(escape, now: 20.0))
+        XCTAssertTrue(appState.shortcutRecognizer.handleKeystroke(escape, now: 20.1))
+        _ = await runTask.value
+        XCTAssertFalse(appState.runner.isRunning)
+
+        // Active recording: second Escape is consumed
+        appState.recorder.startRecording()
+        XCTAssertTrue(appState.recorder.isRecording)
+        XCTAssertFalse(appState.shortcutRecognizer.handleKeystroke(escape, now: 30.0))
+        XCTAssertTrue(appState.shortcutRecognizer.handleKeystroke(escape, now: 30.1))
+        _ = appState.recorder.stopRecording()
+
+        // Active element picking: second Escape is consumed
+        appState.recorder.startElementPicking { _ in }
+        XCTAssertTrue(appState.recorder.isPickingElement)
+        XCTAssertFalse(appState.shortcutRecognizer.handleKeystroke(escape, now: 40.0))
+        XCTAssertTrue(appState.shortcutRecognizer.handleKeystroke(escape, now: 40.1))
+        appState.recorder.stopElementPicking()
+
+        // Idle again: second Escape passes through
+        XCTAssertFalse(appState.shortcutRecognizer.handleKeystroke(escape, now: 50.0))
+        XCTAssertFalse(appState.shortcutRecognizer.handleKeystroke(escape, now: 50.1))
+    }
+}
+
+private struct NoOpMacroExecutor: MacroActionExecutor {
+    func execute(action: MacroAction, in macro: Macro, isAborted: @Sendable () -> Bool) async throws {
+        if isAborted() { throw MacroRunnerError.aborted }
+    }
+}
+
+private final class HotkeyTestSecretStore: URLTriggerSecretStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var secret: String?
+    func loadSecret() throws -> String? { lock.withLock { secret } }
+    func saveSecret(_ secret: String) throws { lock.withLock { self.secret = secret } }
 }

@@ -13,14 +13,25 @@ RESOURCES_DIR="$CONTENTS_DIR/Resources"
 ICON_PATH="$BUILD_DIR/AppIcon.icns"
 ENTITLEMENTS_PATH="Resources/Keyloo.entitlements"
 CODESIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
+BUILD_UNIVERSAL="${BUILD_UNIVERSAL:-0}"
+
+if [[ "$BUILD_UNIVERSAL" != "0" && "$BUILD_UNIVERSAL" != "1" ]]; then
+  echo "Error: BUILD_UNIVERSAL must be 0 or 1 (got: $BUILD_UNIVERSAL)" >&2
+  exit 1
+fi
 
 echo "==> Generating AppIcon.icns"
 swift scripts/generate-icon.swift "$ICON_PATH"
 
-echo "==> Building Release binary"
-swift build -c release -j 4
-
-BIN_PATH="$(swift build -c release --show-bin-path)/$APP_NAME"
+if [[ "$BUILD_UNIVERSAL" == "1" ]]; then
+  echo "==> Building universal Release binary (arm64 + x86_64)"
+  swift build -c release --arch arm64 --arch x86_64 -j 4
+  BIN_PATH="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/$APP_NAME"
+else
+  echo "==> Building Release binary"
+  swift build -c release -j 4
+  BIN_PATH="$(swift build -c release --show-bin-path)/$APP_NAME"
+fi
 if [[ ! -x "$BIN_PATH" ]]; then
   echo "Error: executable not found at $BIN_PATH" >&2
   exit 1
@@ -65,6 +76,10 @@ fi
 codesign "${codesign_args[@]}" "$APP_DIR"
 
 echo "==> Verifying signature, Hardened Runtime, and entitlements"
-bash scripts/validate.sh bundle "$APP_DIR"
+if [[ "$BUILD_UNIVERSAL" == "1" ]]; then
+  bash scripts/validate.sh bundle --universal "$APP_DIR"
+else
+  bash scripts/validate.sh bundle "$APP_DIR"
+fi
 
 echo "==> Packaged successfully: $ROOT_DIR/$APP_DIR"

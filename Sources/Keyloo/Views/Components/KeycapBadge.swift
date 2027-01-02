@@ -73,7 +73,7 @@ public enum KeycapBadgeStyle {
     var backgroundColor: Color {
         switch self {
         case .standard, .placeholder:
-            return Color(NSColor.controlBackgroundColor)
+            return Color(nsColor: NSColor.controlBackgroundColor)
         case .onAccent:
             return KeylooTheme.selectedRowPillFill
         case .recording:
@@ -170,7 +170,7 @@ public struct KeycapBadge<Content: View>: View {
             if colorSchemeContrast == .increased || size == .interactive {
                 return KeylooTheme.controlBorder
             }
-            return Color(NSColor.separatorColor)
+            return Color(nsColor: NSColor.separatorColor)
         }
     }
 

@@ -155,22 +155,32 @@ public struct MacroStorePersistence: Sendable {
         let directory = fileURL.deletingLastPathComponent()
         try Self.ensureStoreDirectory(at: directory)
 
-        if FileManager.default.fileExists(atPath: fileURL.path),
-            let existingData = try? Data(contentsOf: fileURL)
-        {
-            try? Self.writeProtectedData(existingData, to: rollingBackupURL)
+        let sanitized = Self.sanitizeForPersistence(macros)
+        let encoder = Self.makeEncoder(outputFormatting: [])
+        let data = try encoder.encode(sanitized)
+
+        let stagedURL = directory.appendingPathComponent(".\(fileURL.lastPathComponent).tmp-\(UUID().uuidString)")
+        var stagedMoved = false
+        defer {
+            if !stagedMoved {
+                try? FileManager.default.removeItem(at: stagedURL)
+            }
         }
 
-        let sanitized = Self.sanitizeForPersistence(macros)
-        let encoder = Self.makeEncoder()
-        let data = try encoder.encode(sanitized)
-        try Self.writeProtectedData(data, to: fileURL)
+        try Self.writeStagedProtectedData(data, to: stagedURL)
+
+        if FileManager.default.fileExists(atPath: fileURL.path) {
+            Self.rotateRollingBackup(from: fileURL, to: rollingBackupURL)
+        }
+
+        try Self.posixRename(from: stagedURL, to: fileURL)
+        stagedMoved = true
     }
 
     public func exportBundle(_ bundle: MacroExportBundle, to url: URL) throws {
         var sanitizedBundle = bundle
         sanitizedBundle.macros = Self.sanitizeForPersistence(bundle.macros)
-        let encoder = Self.makeEncoder()
+        let encoder = Self.makeEncoder(outputFormatting: [.prettyPrinted, .sortedKeys])
         let data = try encoder.encode(sanitizedBundle)
         try data.write(to: url, options: [.atomic])
     }
@@ -235,42 +245,73 @@ public struct MacroStorePersistence: Sendable {
     /// Scrubs hidden clipboard text from `.currentClipboard` paste actions and `AXElementTarget.valuePreview`
     /// from `.systemClick` actions before writing to disk or exporting.
     public static func sanitizeForPersistence(_ macros: [Macro]) -> [Macro] {
-        macros.map { macro in
-            var copy = macro
-            copy.actions = macro.actions.map { action in
-                var actionCopy = action
-                switch actionCopy.kind {
-                case .pasteText(_, .currentClipboard):
-                    actionCopy.kind = .pasteText(text: "", strategy: .currentClipboard)
-                case .systemClick(
-                    let button,
-                    let clickCount,
-                    let modifiers,
-                    let strategy,
-                    let elementTarget,
-                    let windowRelative,
-                    let screenPoint,
-                    let originalWindowSize
-                ):
-                    var sanitizedTarget = elementTarget
-                    sanitizedTarget?.valuePreview = nil
-                    actionCopy.kind = .systemClick(
-                        button: button,
-                        clickCount: clickCount,
-                        modifiers: modifiers,
-                        strategy: strategy,
-                        elementTarget: sanitizedTarget,
-                        windowRelative: windowRelative,
-                        screenPoint: screenPoint,
-                        originalWindowSize: originalWindowSize
-                    )
-                default:
-                    break
-                }
-                return actionCopy
-            }
-            return copy
+        guard macros.contains(where: macroNeedsSanitization) else {
+            return macros
         }
+
+        var sanitizedMacros = macros
+        for macroIndex in sanitizedMacros.indices {
+            guard macroNeedsSanitization(sanitizedMacros[macroIndex]) else {
+                continue
+            }
+            var actions = sanitizedMacros[macroIndex].actions
+            for actionIndex in actions.indices {
+                guard actionNeedsSanitization(actions[actionIndex]) else {
+                    continue
+                }
+                actions[actionIndex] = sanitizeAction(actions[actionIndex])
+            }
+            sanitizedMacros[macroIndex].actions = actions
+        }
+        return sanitizedMacros
+    }
+
+    private static func macroNeedsSanitization(_ macro: Macro) -> Bool {
+        macro.actions.contains(where: actionNeedsSanitization)
+    }
+
+    private static func actionNeedsSanitization(_ action: MacroAction) -> Bool {
+        switch action.kind {
+        case .pasteText(let text, .currentClipboard):
+            return !text.isEmpty
+        case .systemClick(_, _, _, _, let elementTarget, _, _, _):
+            return elementTarget?.valuePreview != nil
+        default:
+            return false
+        }
+    }
+
+    private static func sanitizeAction(_ action: MacroAction) -> MacroAction {
+        var actionCopy = action
+        switch actionCopy.kind {
+        case .pasteText(_, .currentClipboard):
+            actionCopy.kind = .pasteText(text: "", strategy: .currentClipboard)
+        case .systemClick(
+            let button,
+            let clickCount,
+            let modifiers,
+            let strategy,
+            let elementTarget,
+            let windowRelative,
+            let screenPoint,
+            let originalWindowSize
+        ):
+            var sanitizedTarget = elementTarget
+            sanitizedTarget?.valuePreview = nil
+            actionCopy.kind = .systemClick(
+                button: button,
+                clickCount: clickCount,
+                modifiers: modifiers,
+                strategy: strategy,
+                elementTarget: sanitizedTarget,
+                windowRelative: windowRelative,
+                screenPoint: screenPoint,
+                originalWindowSize: originalWindowSize
+            )
+        default:
+            break
+        }
+        return actionCopy
     }
 
     /// Ensures every macro in the array has a distinct UUID.
@@ -296,9 +337,11 @@ public struct MacroStorePersistence: Sendable {
         return decoder
     }
 
-    private static func makeEncoder() -> JSONEncoder {
+    private static func makeEncoder(
+        outputFormatting: JSONEncoder.OutputFormatting = [.prettyPrinted, .sortedKeys]
+    ) -> JSONEncoder {
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.outputFormatting = outputFormatting
         encoder.dateEncodingStrategy = .iso8601
         return encoder
     }
@@ -386,6 +429,105 @@ public struct MacroStorePersistence: Sendable {
             [.posixPermissions: storeFilePermissionsMode],
             ofItemAtPath: url.path
         )
+    }
+
+    private static func writeStagedProtectedData(_ data: Data, to url: URL) throws {
+        var openErrno: Int32 = 0
+        let fd: Int32 = url.withUnsafeFileSystemRepresentation { pathPtr in
+            guard let pathPtr else {
+                openErrno = EINVAL
+                return -1
+            }
+            let descriptor = open(pathPtr, O_WRONLY | O_CREAT | O_EXCL, mode_t(storeFilePermissionsMode))
+            if descriptor < 0 {
+                openErrno = errno
+            }
+            return descriptor
+        }
+        guard fd >= 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(openErrno))
+        }
+        defer { close(fd) }
+
+        if fchmod(fd, mode_t(storeFilePermissionsMode)) != 0 {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+
+        if !data.isEmpty {
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+            try handle.write(contentsOf: data)
+        }
+    }
+
+    private static func posixRename(from sourceURL: URL, to destinationURL: URL) throws {
+        var renameErrno: Int32 = 0
+        let result: Int32 = sourceURL.withUnsafeFileSystemRepresentation { srcPtr in
+            guard let srcPtr else {
+                renameErrno = EINVAL
+                return -1
+            }
+            return destinationURL.withUnsafeFileSystemRepresentation { dstPtr in
+                guard let dstPtr else {
+                    renameErrno = EINVAL
+                    return -1
+                }
+                let rc = rename(srcPtr, dstPtr)
+                if rc != 0 {
+                    renameErrno = errno
+                }
+                return rc
+            }
+        }
+        guard result == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(renameErrno))
+        }
+    }
+
+    private static func rotateRollingBackup(from sourceURL: URL, to backupURL: URL) {
+        let directory = backupURL.deletingLastPathComponent()
+        let tempBackupURL = directory.appendingPathComponent(
+            ".\(backupURL.lastPathComponent).tmp-\(UUID().uuidString)"
+        )
+        var tempBackupMoved = false
+        defer {
+            if !tempBackupMoved {
+                try? FileManager.default.removeItem(at: tempBackupURL)
+            }
+        }
+
+        let linkResult: Int32 = sourceURL.withUnsafeFileSystemRepresentation { srcPtr in
+            guard let srcPtr else { return -1 }
+            return tempBackupURL.withUnsafeFileSystemRepresentation { dstPtr in
+                guard let dstPtr else { return -1 }
+                return link(srcPtr, dstPtr)
+            }
+        }
+
+        if linkResult == 0 {
+            do {
+                try posixRename(from: tempBackupURL, to: backupURL)
+                tempBackupMoved = true
+                try? FileManager.default.setAttributes(
+                    [.posixPermissions: storeFilePermissionsMode],
+                    ofItemAtPath: backupURL.path
+                )
+                return
+            } catch {
+                try? FileManager.default.removeItem(at: tempBackupURL)
+            }
+        }
+
+        do {
+            try FileManager.default.copyItem(at: sourceURL, to: tempBackupURL)
+            try FileManager.default.setAttributes(
+                [.posixPermissions: storeFilePermissionsMode],
+                ofItemAtPath: tempBackupURL.path
+            )
+            try posixRename(from: tempBackupURL, to: backupURL)
+            tempBackupMoved = true
+        } catch {
+            // Best-effort rolling backup rotation; primary save still proceeds atomically.
+        }
     }
 
     private func createQuarantineBackup(from data: Data?) -> URL? {

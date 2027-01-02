@@ -845,6 +845,90 @@ final class MacroRecorderTests: XCTestCase {
             "Checkpointed out-of-order replay should complete quickly (took \(elapsedSeconds)s)"
         )
     }
+
+    func testSecureTextFieldGuardUsesSingleBatchedAttributeCallForNonSecureFields() {
+        let regularField = MockSecureFieldElement(attributes: [kAXRoleAttribute: "AXTextField" as NSString])
+        let secureField = MockSecureFieldElement(
+            attributes: [kAXSubroleAttribute: kAXSecureTextFieldSubrole as NSString]
+        )
+        let systemWideRegular = MockSecureFieldElement(focused: regularField)
+        let systemWideSecure = MockSecureFieldElement(focused: secureField)
+
+        let batchedProvider = CountingSecureFieldProvider(supportsBatching: true)
+        XCTAssertFalse(
+            SecureTextFieldGuard.isFocusedElementSecureTextField(
+                systemWide: systemWideRegular,
+                provider: batchedProvider,
+                isSecureEventInputEnabled: { false }
+            )
+        )
+        XCTAssertEqual(batchedProvider.multiAttributeCalls, 1)
+        XCTAssertEqual(batchedProvider.singleAttributeCalls, 0)
+
+        let fallbackProvider = CountingSecureFieldProvider(supportsBatching: false)
+        XCTAssertFalse(
+            SecureTextFieldGuard.isFocusedElementSecureTextField(
+                systemWide: systemWideRegular,
+                provider: fallbackProvider,
+                isSecureEventInputEnabled: { false }
+            )
+        )
+        XCTAssertEqual(fallbackProvider.singleAttributeCalls, 2)
+
+        XCTAssertTrue(
+            SecureTextFieldGuard.isFocusedElementSecureTextField(
+                systemWide: systemWideSecure,
+                provider: batchedProvider,
+                isSecureEventInputEnabled: { false }
+            )
+        )
+        XCTAssertTrue(
+            SecureTextFieldGuard.isFocusedElementSecureTextField(
+                systemWide: systemWideSecure,
+                provider: fallbackProvider,
+                isSecureEventInputEnabled: { false }
+            )
+        )
+    }
+}
+
+private final class CountingSecureFieldProvider: AXAttributeProvider {
+    typealias Element = MockSecureFieldElement
+
+    let supportsBatching: Bool
+    private(set) var singleAttributeCalls = 0
+    private(set) var multiAttributeCalls = 0
+
+    init(supportsBatching: Bool) {
+        self.supportsBatching = supportsBatching
+    }
+
+    func isSameElement(_ lhs: MockSecureFieldElement, _ rhs: MockSecureFieldElement) -> Bool { lhs === rhs }
+
+    func copyAttribute(_ element: MockSecureFieldElement, _ attribute: String) -> AnyObject? {
+        singleAttributeCalls += 1
+        return element.attributes[attribute]
+    }
+
+    func copyMultipleAttributes(_ element: MockSecureFieldElement, _ attributes: [String]) -> [String: AnyObject]? {
+        multiAttributeCalls += 1
+        guard supportsBatching else { return nil }
+        var result: [String: AnyObject] = [:]
+        for attribute in attributes {
+            if let value = element.attributes[attribute] {
+                result[attribute] = value
+            }
+        }
+        return result
+    }
+
+    func copyElement(_ element: MockSecureFieldElement, _ attribute: String) -> MockSecureFieldElement? {
+        attribute == kAXFocusedUIElementAttribute ? element.focused : nil
+    }
+
+    func copyElementArray(_ element: MockSecureFieldElement, _ attribute: String) -> [MockSecureFieldElement]? {
+        nil
+    }
 }
 
 private final class MockSecureFieldElement {

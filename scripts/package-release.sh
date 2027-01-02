@@ -8,8 +8,9 @@ APP_NAME="Keyloo"
 BUILD_DIR=".build"
 APP_DIR="$BUILD_DIR/$APP_NAME.app"
 RELEASE_DIR="$BUILD_DIR/release"
+BUILD_UNIVERSAL="${BUILD_UNIVERSAL:-1}"
 
-bash scripts/package-app.sh
+BUILD_UNIVERSAL="$BUILD_UNIVERSAL" bash scripts/package-app.sh
 
 if [[ -n "${RELEASE_VERSION:-}" ]]; then
   RAW_VERSION="$RELEASE_VERSION"
@@ -19,7 +20,11 @@ fi
 
 VERSION="$(bash scripts/validate.sh semver "$RAW_VERSION")"
 
-ARCH="$(uname -m)"
+if [[ "$BUILD_UNIVERSAL" == "1" ]]; then
+  ARCH="universal"
+else
+  ARCH="$(uname -m)"
+fi
 ARCHIVE_NAME="${APP_NAME}-${VERSION}-macos-${ARCH}.zip"
 ARCHIVE_PATH="$RELEASE_DIR/$ARCHIVE_NAME"
 CHECKSUM_PATH="$RELEASE_DIR/SHA256SUMS.txt"

@@ -55,7 +55,7 @@ public struct MacroDetailView: View {
                 Divider()
                 footerBar(macro: macro)
             }
-            .background(Color(NSColor.windowBackgroundColor))
+            .background(Color(nsColor: NSColor.windowBackgroundColor))
             .onChange(of: conflicts) { newConflicts in
                 guard !newConflicts.isEmpty else { return }
                 let hasSevere = newConflicts.contains(where: \.isSevere)
@@ -256,7 +256,7 @@ public struct MacroDetailView: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 16)
-        .background(Color(NSColor.controlBackgroundColor).opacity(0.45))
+        .background(Color(nsColor: NSColor.controlBackgroundColor).opacity(0.45))
     }
 
     private func actionsListView(macro: Macro) -> some View {
@@ -513,7 +513,7 @@ public struct MacroDetailView: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 10)
-        .background(Color(NSColor.controlBackgroundColor).opacity(0.45))
+        .background(Color(nsColor: NSColor.controlBackgroundColor).opacity(0.45))
     }
 
     private func addStepMenu(macroID: UUID) -> some View {
@@ -671,7 +671,7 @@ public struct MacroDetailView: View {
                         .padding(6)
                         .background(
                             RoundedRectangle(cornerRadius: KeylooTheme.CornerRadius.control, style: .continuous)
-                                .fill(Color(NSColor.controlBackgroundColor))
+                                .fill(Color(nsColor: NSColor.controlBackgroundColor))
                         )
                     }
                 }

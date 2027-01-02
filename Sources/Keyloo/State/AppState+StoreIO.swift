@@ -10,10 +10,16 @@ extension AppState {
         macroLoadGeneration &+= 1
         let loadGeneration = macroLoadGeneration
         let loadHandler = self.macroLoadHandler
+        let persistenceWriter = self.persistenceWriter
+        let shouldFlushPendingWrites = hasCompletedInitialMacroLoad && !isPersistenceBlocked
 
         macroLoadTask = Task { @MainActor [weak self] in
             let worker = Task.detached(priority: .userInitiated) { () -> MacroStoreLoadResult? in
                 guard !Task.isCancelled else { return nil }
+                if shouldFlushPendingWrites {
+                    _ = persistenceWriter.flush()
+                    guard !Task.isCancelled else { return nil }
+                }
                 return loadHandler()
             }
 
@@ -38,9 +44,29 @@ extension AppState {
     private func applyMacroLoadResult(_ result: MacroStoreLoadResult, showSuccessToast: Bool) {
         let wasInitialLoad = !hasCompletedInitialMacroLoad
         hasCompletedInitialMacroLoad = true
-        macros = result.macros
+
+        var mergedMacros = result.macros
+        var hasStartupCreatedMacros = false
+        if wasInitialLoad && !pendingStartupCreatedMacros.isEmpty {
+            let startupCreated = pendingStartupCreatedMacros
+            pendingStartupCreatedMacros.removeAll()
+            let loadedIDs = Set(result.macros.map(\.id))
+            let missingCreated = startupCreated.filter { !loadedIDs.contains($0.id) }
+            if !missingCreated.isEmpty {
+                mergedMacros = missingCreated + result.macros
+                hasStartupCreatedMacros = true
+            }
+        }
+
+        macros = mergedMacros
         libraryStore.incrementShortcutRevision()
-        selectedMacroID = macros.first?.id
+        if let currentSelectedID = selectedMacroID,
+            macros.contains(where: { $0.id == currentSelectedID })
+        {
+            selectedMacroID = currentSelectedID
+        } else {
+            selectedMacroID = macros.first?.id
+        }
         if result.hadCorruption {
             persistenceWriter.cancelPendingSave()
             libraryStore.isPersistenceBlocked = true
@@ -48,6 +74,9 @@ extension AppState {
             storeSkippedEntryCount = result.skippedEntryCount
         } else {
             clearStoreCorruptionState()
+            if hasStartupCreatedMacros {
+                persistMacros(syncMacroHotkeys: false)
+            }
         }
         syncMacroHotkeys()
         onStatusIconStateChanged?()
@@ -145,5 +174,88 @@ extension AppState {
         if let task = exportTask {
             await task.value
         }
+    }
+
+    public func updatePendingImportOptions(
+        mode: MacroImportMode,
+        duplicateResolutions: [Int: MacroDuplicateResolution],
+        restoreURLTriggerFlags: Bool
+    ) {
+        guard let context = pendingImportContext else { return }
+        let effectiveMode: MacroImportMode = (context.loadedBundle.sourceFormat == .keyloo) ? mode : .importAsCopies
+        let effectiveRestoreURL =
+            (effectiveMode == .restoreBackup && context.loadedBundle.sourceFormat == .keyloo)
+            ? restoreURLTriggerFlags
+            : false
+        let updatedPlan = MacroImporter.prepareImport(
+            bundle: context.loadedBundle.bundle,
+            existingMacros: macros,
+            installedBundleIDs: context.installedBundleIDs,
+            globalActions: globalActionDefinitions,
+            allowedBrowserBundleIDs: context.allowedBrowserBundleIDs,
+            mode: effectiveMode,
+            sourceFormat: context.loadedBundle.sourceFormat,
+            duplicateResolutions: duplicateResolutions,
+            restoreURLTriggerFlags: effectiveRestoreURL,
+            unsupportedActionWarnings: context.loadedBundle.unsupportedActionWarnings
+        )
+        pendingImportPlan = updatedPlan
+    }
+
+    public func confirmPendingImport(keepSafeHotkeys: Bool = true) {
+        guard hasCompletedInitialMacroLoad else {
+            showToast("Macro library is still loading; please try again")
+            return
+        }
+        guard let plan = pendingImportPlan else { return }
+        pendingImportPlan = nil
+        pendingImportSourceName = nil
+        pendingImportContext = nil
+
+        let previous = macros
+        let next = MacroImporter.applyImportPlan(plan, to: previous, keepSafeHotkeys: keepSafeHotkeys)
+        let activeCount = plan.activeImportCount
+        let replacedCount = plan.replaceCount
+        let skippedCount = plan.skipCount
+
+        if next != previous {
+            let shortcutsChanged =
+                plan.importedMacros.contains { $0.keyboardShortcut != nil }
+                || replacedCount > 0
+            undoRedo.recordUnchecked(previousState: previous)
+            macros = next
+            if shortcutsChanged {
+                libraryStore.incrementShortcutRevision()
+            }
+            persistMacros(syncMacroHotkeys: shortcutsChanged)
+        }
+
+        if let firstActiveID = plan.items.first(where: { $0.resolution != .skip })?.macro.id
+            ?? plan.importedMacros.first?.id
+        {
+            selectedMacroID = firstActiveID
+        }
+
+        if activeCount == 0 {
+            showToast("Skipped all \(skippedCount) macro(s)")
+        } else if replacedCount > 0 || skippedCount > 0 {
+            let addedCount = max(0, activeCount - replacedCount)
+            var parts: [String] = []
+            if addedCount > 0 { parts.append("imported \(addedCount)") }
+            if replacedCount > 0 { parts.append("replaced \(replacedCount)") }
+            if skippedCount > 0 { parts.append("skipped \(skippedCount)") }
+            let summary = parts.joined(separator: ", ")
+            showToast(summary.prefix(1).uppercased() + summary.dropFirst())
+        } else {
+            showToast("Imported \(activeCount) macro(s)")
+        }
+    }
+
+    public func cancelPendingImport() {
+        importTask?.cancel()
+        pendingImportPlan = nil
+        pendingImportSourceName = nil
+        pendingImportContext = nil
+        showToast("Import cancelled")
     }
 }

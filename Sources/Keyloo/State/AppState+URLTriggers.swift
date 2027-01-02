@@ -5,34 +5,29 @@ import KeylooCore
 @MainActor
 extension AppState {
     func migrateLegacyURLTriggerSecretIfNeeded(_ trimmedSecret: String) {
-        let secretStore = self.urlTriggerSecretStore
-        let startGeneration = self.urlTriggerSecretGeneration
+        let coordinator = self.urlTriggerSecretCoordinator
+        let startGeneration = coordinator.currentGeneration
 
         legacySecretMigrationTask?.cancel()
         legacySecretMigrationTask = Task { @MainActor [weak self] in
-            let worker = Task.detached(priority: .userInitiated) { () -> Result<String, Error> in
-                do {
-                    let existingSecret = try secretStore.loadSecret()
-                    if let existingSecret, !existingSecret.isEmpty {
-                        return .success(existingSecret)
-                    }
-                    try secretStore.saveSecret(trimmedSecret)
-                    return .success(trimmedSecret)
-                } catch {
-                    return .failure(error)
-                }
+            let outcome = await coordinator.migrateLegacySecret(
+                trimmedSecret,
+                expectedGeneration: startGeneration
+            )
+            guard let self else { return }
+            if coordinator.currentGeneration == startGeneration {
+                self.legacySecretMigrationTask = nil
             }
-
-            let outcome = await worker.value
-            guard let self, !Task.isCancelled else { return }
-            self.legacySecretMigrationTask = nil
+            guard !Task.isCancelled, coordinator.currentGeneration == startGeneration else {
+                return
+            }
 
             switch outcome {
             case .success(let effectiveSecret):
-                if self.urlTriggerSecretGeneration == startGeneration {
-                    self.cachedURLTriggerSecret = effectiveSecret
-                }
+                self.cachedURLTriggerSecret = effectiveSecret
                 self.savePreferences(self.preferences)
+            case .superseded:
+                return
             case .failure(let error):
                 self.showToast(
                     "Failed to migrate URL trigger secret to Keychain: \(error.localizedDescription)"
@@ -43,36 +38,85 @@ extension AppState {
 
     @discardableResult
     public func regenerateURLTriggerSecret() async -> Bool {
-        urlTriggerSecretGeneration &+= 1
-        let targetGeneration = urlTriggerSecretGeneration
+        let coordinator = self.urlTriggerSecretCoordinator
+        let targetGeneration = coordinator.advanceGeneration()
+        cachedURLTriggerSecret = nil
+
+        let previousMigration = legacySecretMigrationTask
+        legacySecretMigrationTask?.cancel()
+        legacySecretMigrationTask = nil
+
+        let previousPrefsEnsure = preferencesEnsureSecretTask
+        preferencesEnsureSecretTask?.cancel()
+        preferencesEnsureSecretTask = nil
+
+        let previousEnsure = inFlightEnsureSecretTask
         inFlightEnsureSecretTask?.cancel()
         inFlightEnsureSecretTask = nil
+
+        let previousLoad = inFlightLoadSecretTask
         inFlightLoadSecretTask?.cancel()
         inFlightLoadSecretTask = nil
 
+        let previousRegenerate = inFlightRegenerateSecretTask
+        inFlightRegenerateSecretTask?.cancel()
+        inFlightRegenerateSecretTask = nil
+
+        let hadPendingMigration = previousMigration != nil
         let newSecret = MacroURLParser.generateSecretToken()
-        let secretStore = self.urlTriggerSecretStore
 
-        let outcome = await Task.detached(priority: .userInitiated) { () -> Result<Void, Error> in
-            do {
-                try secretStore.saveSecret(newSecret)
-                return .success(())
-            } catch {
-                return .failure(error)
+        let task = Task<Bool, Never> { @MainActor [weak self] in
+            if let previousMigration {
+                await previousMigration.value
             }
-        }.value
+            if let previousPrefsEnsure {
+                await previousPrefsEnsure.value
+            }
+            if let previousEnsure {
+                _ = await previousEnsure.value
+            }
+            if let previousLoad {
+                _ = await previousLoad.value
+            }
+            if let previousRegenerate {
+                _ = await previousRegenerate.value
+            }
 
-        switch outcome {
-        case .success:
-            if urlTriggerSecretGeneration == targetGeneration {
-                cachedURLTriggerSecret = newSecret
+            guard let self else { return false }
+            guard !Task.isCancelled, coordinator.currentGeneration == targetGeneration else {
+                return false
             }
-            showToast("Regenerated URL trigger secret; existing links must be re-copied")
-            return true
-        case .failure(let error):
-            showToast("Failed to save URL trigger secret to Keychain: \(error.localizedDescription)")
-            return false
+
+            let outcome = await coordinator.saveRegeneratedSecret(
+                newSecret,
+                expectedGeneration: targetGeneration
+            )
+
+            if coordinator.currentGeneration == targetGeneration {
+                self.inFlightRegenerateSecretTask = nil
+            }
+
+            guard !Task.isCancelled, coordinator.currentGeneration == targetGeneration else {
+                return false
+            }
+
+            switch outcome {
+            case .success(let savedSecret):
+                self.cachedURLTriggerSecret = savedSecret
+                if hadPendingMigration {
+                    self.savePreferences(self.preferences)
+                }
+                self.showToast("Regenerated URL trigger secret; existing links must be re-copied")
+                return true
+            case .superseded:
+                return false
+            case .failure(let error):
+                self.showToast("Failed to save URL trigger secret to Keychain: \(error.localizedDescription)")
+                return false
+            }
         }
+        inFlightRegenerateSecretTask = task
+        return await task.value
     }
 
     @discardableResult
@@ -89,34 +133,26 @@ extension AppState {
             return await inFlight.value
         }
 
-        let startGeneration = urlTriggerSecretGeneration
-        let secretStore = self.urlTriggerSecretStore
+        let coordinator = self.urlTriggerSecretCoordinator
+        let startGeneration = coordinator.currentGeneration
 
         let task = Task<String?, Never> { @MainActor [weak self] in
-            let outcome = await Task.detached(priority: .userInitiated) { () -> Result<String, Error> in
-                do {
-                    if let existing = try secretStore.loadSecret(), !existing.isEmpty {
-                        return .success(existing)
-                    }
-                    let generated = MacroURLParser.generateSecretToken()
-                    try secretStore.saveSecret(generated)
-                    return .success(generated)
-                } catch {
-                    return .failure(error)
-                }
-            }.value
+            let outcome = await coordinator.ensureSecret(expectedGeneration: startGeneration)
 
             guard let self else { return nil }
-            self.inFlightEnsureSecretTask = nil
-            guard !Task.isCancelled else { return self.cachedURLTriggerSecret }
+            if coordinator.currentGeneration == startGeneration {
+                self.inFlightEnsureSecretTask = nil
+            }
+            guard !Task.isCancelled, coordinator.currentGeneration == startGeneration else {
+                return nil
+            }
 
             switch outcome {
             case .success(let secret):
-                if self.urlTriggerSecretGeneration == startGeneration {
-                    self.cachedURLTriggerSecret = secret
-                    return secret
-                }
-                return self.cachedURLTriggerSecret ?? secret
+                self.cachedURLTriggerSecret = secret
+                return secret
+            case .superseded:
+                return nil
             case .failure(let error):
                 self.showToast("Failed to access URL trigger secret in Keychain: \(error.localizedDescription)")
                 return nil
@@ -139,30 +175,31 @@ extension AppState {
             return await inFlight.value
         }
 
-        let startGeneration = urlTriggerSecretGeneration
-        let secretStore = self.urlTriggerSecretStore
+        let coordinator = self.urlTriggerSecretCoordinator
+        let startGeneration = coordinator.currentGeneration
 
         let task = Task<Result<String?, Error>, Never> { @MainActor [weak self] in
-            let outcome = await Task.detached(priority: .userInitiated) { () -> Result<String?, Error> in
-                do {
-                    let stored = try secretStore.loadSecret()
-                    return .success(stored)
-                } catch {
-                    return .failure(error)
-                }
-            }.value
+            let outcome = await coordinator.loadSecret(expectedGeneration: startGeneration)
 
-            guard let self else { return outcome }
-            self.inFlightLoadSecretTask = nil
-
-            if case .success(let stored) = outcome,
-                let stored,
-                !stored.isEmpty,
-                self.urlTriggerSecretGeneration == startGeneration
-            {
-                self.cachedURLTriggerSecret = stored
+            guard let self else { return .success(nil) }
+            if coordinator.currentGeneration == startGeneration {
+                self.inFlightLoadSecretTask = nil
             }
-            return outcome
+            guard !Task.isCancelled, coordinator.currentGeneration == startGeneration else {
+                return .success(nil)
+            }
+
+            switch outcome {
+            case .success(let stored):
+                if let stored, !stored.isEmpty {
+                    self.cachedURLTriggerSecret = stored
+                }
+                return .success(stored)
+            case .superseded:
+                return .success(nil)
+            case .failure(let error):
+                return .failure(error)
+            }
         }
         inFlightLoadSecretTask = task
         return await task.value
@@ -302,6 +339,9 @@ extension AppState {
         }
         if let prefsTask = preferencesEnsureSecretTask {
             await prefsTask.value
+        }
+        if let regenerateTask = inFlightRegenerateSecretTask {
+            _ = await regenerateTask.value
         }
         if let ensureTask = inFlightEnsureSecretTask {
             _ = await ensureTask.value
