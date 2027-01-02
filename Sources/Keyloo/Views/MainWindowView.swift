@@ -23,7 +23,8 @@ public struct MainWindowView: View {
                     DetailContentContainer(
                         appState: appState,
                         selectionStore: appState.selectionStore,
-                        libraryStore: appState.libraryStore
+                        libraryStore: appState.libraryStore,
+                        searchStore: appState.searchStore
                     )
                 }
             }
@@ -229,56 +230,111 @@ private struct DetailContentContainer: View {
     let appState: AppState
     @ObservedObject var selectionStore: MacroSelectionStore
     @ObservedObject var libraryStore: MacroLibraryStore
+    @ObservedObject var searchStore: MacroSearchStore
 
     var body: some View {
-        if let selectedID = selectionStore.selectedMacroID,
-            libraryStore.macros.contains(where: { $0.id == selectedID })
-        {
-            MacroDetailView(appState: appState, macroID: selectedID)
-        } else {
-            VStack(spacing: 16) {
-                Image(systemName: "command.square.fill")
-                    .font(KeylooTypography.emptyStateIcon)
-                    .foregroundColor(KeylooTheme.accentFill)
-                SectionHeading(
-                    "Create or record a macro",
-                    font: KeylooTypography.emptyStateTitle,
-                    level: .h1
-                )
-                Text(
-                    "Turn repetitive clicks, keystrokes, text snippets, menus, "
-                        + "and scripts into instant global shortcuts."
-                )
-                .font(KeylooTypography.body)
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 420)
-                HStack(spacing: 12) {
-                    Button {
-                        appState.createMacro()
-                    } label: {
-                        Label("New Macro", systemImage: "plus")
-                    }
-                    .buttonStyle(.borderedProminent)
+        let filteredMacros = searchStore.filteredMacros(from: libraryStore.macros)
+        let filteredMacroIDs = filteredMacros.map(\.id)
 
-                    Button {
-                        appState.toggleQuickRecord()
-                    } label: {
-                        Label("Record Macro", systemImage: "record.circle")
-                    }
-                    .buttonStyle(.bordered)
-
-                    Button {
-                        appState.promptImportBundle()
-                    } label: {
-                        Label("Import Macros", systemImage: "square.and.arrow.down")
-                    }
-                    .buttonStyle(.bordered)
+        Group {
+            if let selectedID = selectionStore.selectedMacroID,
+                filteredMacros.contains(where: { $0.id == selectedID })
+            {
+                MacroDetailView(appState: appState, macroID: selectedID)
+            } else if searchStore.isSearchActive {
+                if let firstVisible = filteredMacros.first {
+                    MacroDetailView(appState: appState, macroID: firstVisible.id)
+                } else if !libraryStore.macros.isEmpty {
+                    emptySearchDetailState
+                } else {
+                    emptyLibraryDetailState
                 }
+            } else {
+                emptyLibraryDetailState
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(nsColor: NSColor.windowBackgroundColor))
         }
+        .onChange(of: searchStore.searchQuery) { _ in
+            appState.syncSelectionToFilteredMacros()
+        }
+        .onChange(of: filteredMacroIDs) { _ in
+            appState.syncSelectionToFilteredMacros()
+        }
+    }
+
+    private var emptySearchDetailState: some View {
+        let totalCount = libraryStore.macros.count
+        let macroLabel = totalCount == 1 ? "macro" : "macros"
+
+        return VStack(spacing: 16) {
+            Image(systemName: "magnifyingglass")
+                .font(KeylooTypography.emptyStateIcon)
+                .foregroundColor(.secondary)
+                .accessibilityHidden(true)
+            SectionHeading(
+                "No matching macros",
+                font: KeylooTypography.emptyStateTitle,
+                level: .h1
+            )
+            Text(
+                "No macros match \"\(searchStore.trimmedQuery)\". "
+                    + "Clear your search to view all \(totalCount) \(macroLabel)."
+            )
+            .font(KeylooTypography.body)
+            .foregroundColor(.secondary)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: 420)
+            Button("Clear Search") {
+                searchStore.clearSearch()
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: NSColor.windowBackgroundColor))
+    }
+
+    private var emptyLibraryDetailState: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "command.square.fill")
+                .font(KeylooTypography.emptyStateIcon)
+                .foregroundColor(KeylooTheme.accentFill)
+            SectionHeading(
+                "Create or record a macro",
+                font: KeylooTypography.emptyStateTitle,
+                level: .h1
+            )
+            Text(
+                "Turn repetitive clicks, keystrokes, text snippets, menus, "
+                    + "and scripts into instant global shortcuts."
+            )
+            .font(KeylooTypography.body)
+            .foregroundColor(.secondary)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: 420)
+            HStack(spacing: 12) {
+                Button {
+                    appState.createMacro()
+                } label: {
+                    Label("New Macro", systemImage: "plus")
+                }
+                .buttonStyle(.borderedProminent)
+
+                Button {
+                    appState.toggleQuickRecord()
+                } label: {
+                    Label("Record Macro", systemImage: "record.circle")
+                }
+                .buttonStyle(.bordered)
+
+                Button {
+                    appState.promptImportBundle()
+                } label: {
+                    Label("Import Macros", systemImage: "square.and.arrow.down")
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: NSColor.windowBackgroundColor))
     }
 }
 

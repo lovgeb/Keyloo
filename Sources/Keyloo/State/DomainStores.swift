@@ -49,21 +49,43 @@ public final class MacroSelectionStore: ObservableObject {
     }
 }
 
-/// Domain store for the sidebar search query so typing only invalidates the sidebar.
+/// Domain store for the sidebar search query so typing only invalidates search-aware views.
 @MainActor
 public final class MacroSearchStore: ObservableObject {
     @Published public var searchQuery: String = ""
+    @Published public private(set) var focusRequestToken: UInt64 = 0
 
     public init() {}
 
-    public func filteredMacros(from macros: [Macro]) -> [Macro] {
-        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        if q.isEmpty { return macros }
-        return macros.filter { macro in
-            macro.name.localizedCaseInsensitiveContains(q)
-                || (macro.keyboardShortcut?.displayString.localizedCaseInsensitiveContains(q) ?? false)
-                || macro.keyboardShortcutScope.displayName.localizedCaseInsensitiveContains(q)
+    public var trimmedQuery: String {
+        searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public var isSearchActive: Bool {
+        !trimmedQuery.isEmpty
+    }
+
+    public func clearSearch() {
+        if !searchQuery.isEmpty {
+            searchQuery = ""
         }
+    }
+
+    public func requestSearchFocus() {
+        focusRequestToken &+= 1
+    }
+
+    public func matches(_ macro: Macro) -> Bool {
+        let query = trimmedQuery
+        if query.isEmpty { return true }
+        return macro.name.localizedCaseInsensitiveContains(query)
+            || (macro.keyboardShortcut?.displayString.localizedCaseInsensitiveContains(query) ?? false)
+            || macro.keyboardShortcutScope.displayName.localizedCaseInsensitiveContains(query)
+    }
+
+    public func filteredMacros(from macros: [Macro]) -> [Macro] {
+        guard isSearchActive else { return macros }
+        return macros.filter { matches($0) }
     }
 }
 

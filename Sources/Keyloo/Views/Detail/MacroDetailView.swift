@@ -9,7 +9,6 @@ public struct MacroDetailView: View {
     @ObservedObject private var libraryStore: MacroLibraryStore
     @ObservedObject private var selectionStore: MacroSelectionStore
     @ObservedObject private var preferencesStore: PreferencesStore
-    @ObservedObject private var searchStore: MacroSearchStore
     @ObservedObject private var recordingStore: RecordingStore
     public let macroID: UUID
 
@@ -23,7 +22,6 @@ public struct MacroDetailView: View {
         self._libraryStore = ObservedObject(wrappedValue: appState.libraryStore)
         self._selectionStore = ObservedObject(wrappedValue: appState.selectionStore)
         self._preferencesStore = ObservedObject(wrappedValue: appState.preferencesStore)
-        self._searchStore = ObservedObject(wrappedValue: appState.searchStore)
         self._recordingStore = ObservedObject(wrappedValue: appState.recordingStore)
         self.macroID = macroID
     }

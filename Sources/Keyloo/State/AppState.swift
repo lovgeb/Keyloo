@@ -854,7 +854,7 @@ public final class AppState {
         undoRedo.recordUnchecked(previousState: previous)
         macros = next
         persistMacros(syncMacroHotkeys: false)
-        selectedMacroID = macro.id
+        selectMacroEnsuringVisibility(macro.id)
         return macro
     }
 
@@ -879,7 +879,7 @@ public final class AppState {
         undoRedo.recordUnchecked(previousState: previous)
         macros = next
         persistMacros(syncMacroHotkeys: false)
-        selectedMacroID = copy.id
+        selectMacroEnsuringVisibility(copy.id)
     }
 
     public func deleteMacro(_ macro: Macro) {
@@ -925,7 +925,7 @@ public final class AppState {
 
     public func canMoveMacro(id macroID: UUID, offset: Int) -> Bool {
         guard offset != 0,
-            searchStore.searchQuery.isEmpty,
+            !searchStore.isSearchActive,
             let currentIndex = macros.firstIndex(where: { $0.id == macroID })
         else {
             return false
@@ -1045,7 +1045,7 @@ public final class AppState {
             }
             return moved
         }
-        guard searchStore.searchQuery.isEmpty else {
+        guard !searchStore.isSearchActive else {
             return false
         }
         let macroName = macros.first(where: { $0.id == macroID })?.name ?? "Macro"
@@ -1171,7 +1171,7 @@ public final class AppState {
                 macro.startedRecordingAt = result.startedAt
                 macro.stoppedRecordingAt = result.stoppedAt
             }
-            selectedMacroID = targetID
+            selectMacroEnsuringVisibility(targetID)
             lastRecordedMacroID = targetID
             showToast("Added \(result.actions.count) recorded step(s)")
         } else {
@@ -1195,7 +1195,7 @@ public final class AppState {
             undoRedo.recordUnchecked(previousState: previous)
             macros = next
             persistMacros(syncMacroHotkeys: false)
-            selectedMacroID = macro.id
+            selectMacroEnsuringVisibility(macro.id)
             lastRecordedMacroID = macro.id
             showToast("Saved \"\(macro.name)\" (\(macro.actions.count) step(s))")
             onShowMainWindow?()
@@ -1363,7 +1363,7 @@ public final class AppState {
 
     public func editMacroFromLauncher(_ macro: Macro) {
         hideQuickLauncher(restorePreviousApp: false)
-        selectedMacroID = macro.id
+        selectMacroEnsuringVisibility(macro.id)
         onShowMainWindow?()
     }
 
@@ -1753,7 +1753,7 @@ extension AppState {
     }
 
     public func inspectFailure(_ failure: MacroRunFailure) {
-        selectedMacroID = failure.macroID
+        selectMacroEnsuringVisibility(failure.macroID)
         if let actionID = failure.failedActionID {
             selectionStore.highlightAction(actionID)
         }
@@ -1761,9 +1761,7 @@ extension AppState {
     }
 
     public func highlightAction(id actionID: UUID, in macroID: UUID) {
-        if selectedMacroID != macroID {
-            selectedMacroID = macroID
-        }
+        selectMacroEnsuringVisibility(macroID)
         selectionStore.highlightAction(actionID)
     }
 
@@ -1834,7 +1832,7 @@ extension AppState {
         if let firstActiveID = plan.items.first(where: { $0.resolution != .skip })?.macro.id
             ?? plan.importedMacros.first?.id
         {
-            selectedMacroID = firstActiveID
+            selectMacroEnsuringVisibility(firstActiveID)
         }
 
         if activeCount == 0 {

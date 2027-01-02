@@ -309,6 +309,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenu.addItem(.separator())
+        let findItem = NSMenuItem(title: "Find Macro", action: #selector(menuFindMacro), keyEquivalent: "f")
+        findItem.target = self
+        editMenu.addItem(findItem)
         editMenuItem.submenu = editMenu
         mainMenu.addItem(editMenuItem)
 
@@ -625,6 +629,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     @objc private func menuRedo() {
         performRedo(firstResponder: NSApp.keyWindow?.firstResponder)
     }
+    @objc private func menuFindMacro() { appState.focusSidebarSearch() }
     @objc private func menuNewMacro() { appState.createMacro() }
     @objc private func menuMoveUp() { appState.moveSelectedItem(offset: -1) }
     @objc private func menuMoveDown() { appState.moveSelectedItem(offset: 1) }
