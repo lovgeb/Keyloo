@@ -7,6 +7,7 @@ public struct KeylooScaledMetrics: DynamicProperty {
     // MARK: - Icons & Badges
 
     @ScaledMetric(relativeTo: .body) public var stepBadgeSize: CGFloat = 22
+    @ScaledMetric(relativeTo: .callout) public var triggerKeyBadgeSize: CGFloat = 26
     @ScaledMetric(relativeTo: .footnote) public var appIconInline: CGFloat = 12
     @ScaledMetric(relativeTo: .footnote) public var appIconSmall: CGFloat = 14
     @ScaledMetric(relativeTo: .body) public var appIconMedium: CGFloat = 18

@@ -2,16 +2,23 @@ import AppKit
 import KeylooCore
 import SwiftUI
 
+public enum ConflictPaletteFocusTarget: Hashable, Sendable {
+    case row(UUID)
+    case dismissButton
+}
+
 public final class ConflictPalettePanel: FloatingHostingPanel {
     private let appState: AppState
 
     public init(appState: AppState) {
         self.appState = appState
         super.init(
+            title: "Conflict Palette",
             contentSize: NSSize(width: KeylooLayoutBounds.conflictPaletteIdealWidth, height: 220),
             styleMask: [.titled, .fullSizeContentView],
             sizingOptions: [.intrinsicContentSize],
             isInteractive: true,
+            hideTitleBarChrome: true,
             makePlaceholderContent: {
                 AnyView(
                     EmptyView().frame(
@@ -45,6 +52,14 @@ public final class ConflictPalettePanel: FloatingHostingPanel {
             appState.hideConflictPalette(restorePreviousApp: false)
         }
     }
+
+    /// Returns `true` when Return / Enter should run the selected macro row instead of
+    /// letting SwiftUI/AppKit activate a focused non-row control such as the dismiss button.
+    public nonisolated static func shouldHandleReturnKey(
+        focusedTarget: ConflictPaletteFocusTarget?
+    ) -> Bool {
+        focusedTarget != .dismissButton
+    }
 }
 
 @MainActor
@@ -52,6 +67,7 @@ private struct ConflictPaletteView: View {
     let appState: AppState
     @ObservedObject var store: ConflictPaletteStore
     @State private var selectedIndex: Int = 0
+    @FocusState private var focusedField: ConflictPaletteFocusTarget?
     var metrics = KeylooScaledMetrics()
 
     var body: some View {
@@ -80,7 +96,13 @@ private struct ConflictPaletteView: View {
                 } label: {
                     KeycapBadge("ESC", size: .compact)
                 }
-                .buttonStyle(.interactiveSubtle(cornerRadius: 5))
+                .buttonStyle(
+                    .interactiveSubtle(
+                        cornerRadius: 5,
+                        isFocused: focusedField == .dismissButton
+                    )
+                )
+                .focused($focusedField, equals: .dismissButton)
                 .accessibilityLabel("Dismiss Conflict Palette")
             }
             .padding(.horizontal, 16)
@@ -93,13 +115,22 @@ private struct ConflictPaletteView: View {
                     LazyVStack(spacing: 2) {
                         ForEach(Array(store.entries.enumerated()), id: \.element.id) { idx, entry in
                             let isSelected = idx == selectedIndex
+                            let isFocused = focusedField == .row(entry.id)
                             Button {
                                 selectedIndex = idx
                                 appState.runMacroFromConflictPalette(entry.macro)
                             } label: {
                                 paletteRow(entry: entry, isSelected: isSelected)
                             }
-                            .buttonStyle(.interactiveRow(isSelected: isSelected, cornerRadius: 9, prominence: .filled))
+                            .buttonStyle(
+                                .interactiveRow(
+                                    isSelected: isSelected,
+                                    cornerRadius: 9,
+                                    prominence: .filled,
+                                    isFocused: isFocused
+                                )
+                            )
+                            .focused($focusedField, equals: .row(entry.id))
                             .id(entry.id)
                             .accessibilityElement(children: .combine)
                             .accessibilityLabel(accessibilityRowLabel(for: entry, index: idx))
@@ -119,23 +150,24 @@ private struct ConflictPaletteView: View {
 
             Divider()
 
-            HStack(spacing: 8) {
-                if let app = store.activeAppWhenOpened {
-                    HStack(spacing: 4) {
-                        AppIconView(bundleID: app.bundleID, size: metrics.appIconSmall)
-                        Text(app.name)
-                            .font(KeylooTypography.footnote)
-                            .foregroundColor(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    footerLeading
+                    Spacer(minLength: 8)
+                    Text("Key · ↑↓ · ↩ Run · ⎋ Cancel")
+                        .font(KeylooTypography.footnote)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                        .layoutPriority(1)
                 }
-                Spacer(minLength: 8)
-                Text("Key · ↑↓ · ↩ Run · ⎋ Cancel")
-                    .font(KeylooTypography.footnote)
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
-                    .layoutPriority(1)
+                VStack(alignment: .leading, spacing: 4) {
+                    footerLeading
+                    Text("Key · ↑↓ · ↩ Run · ⎋ Cancel")
+                        .font(KeylooTypography.footnote)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
@@ -149,10 +181,30 @@ private struct ConflictPaletteView: View {
         .keylooFloatingPanelSurface(lineWidth: 0.8)
         .onAppear {
             selectedIndex = 0
+            if let firstID = store.entries.first?.id {
+                focusedField = .row(firstID)
+            } else {
+                focusedField = .dismissButton
+            }
             announceSelection(at: 0)
+        }
+        .onChange(of: focusedField) { newFocus in
+            if case .row(let id) = newFocus,
+                let idx = store.entries.firstIndex(where: { $0.id == id }),
+                idx != selectedIndex
+            {
+                selectedIndex = idx
+            }
         }
         .onChange(of: store.entries) { newEntries in
             selectedIndex = QuickLauncherMatcher.clampedSelectionIndex(selectedIndex, resultCount: newEntries.count)
+            if newEntries.isEmpty {
+                focusedField = .dismissButton
+            } else if case .row(let id) = focusedField,
+                !newEntries.contains(where: { $0.id == id })
+            {
+                focusedField = .row(newEntries[selectedIndex].id)
+            }
         }
         .background(
             KeyHandlingBridge(isActive: store.isVisible) { event in
@@ -161,12 +213,25 @@ private struct ConflictPaletteView: View {
         )
     }
 
+    @ViewBuilder
+    private var footerLeading: some View {
+        if let app = store.activeAppWhenOpened {
+            HStack(spacing: 4) {
+                AppIconView(bundleID: app.bundleID, size: metrics.appIconSmall)
+                Text(app.name)
+                    .font(KeylooTypography.footnote)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
     private func paletteRow(entry: ConflictPaletteEntry, isSelected: Bool) -> some View {
         HStack(spacing: 10) {
             ZStack {
                 RoundedRectangle(cornerRadius: KeylooTheme.CornerRadius.control, style: .continuous)
                     .fill(isSelected ? KeylooTheme.selectedRowPillFill : KeylooTheme.accentSubtleFill)
-                    .frame(width: 26, height: 26)
+                    .frame(width: metrics.triggerKeyBadgeSize, height: metrics.triggerKeyBadgeSize)
                 Text(entry.triggerKey ?? "•")
                     .font(KeylooTypography.calloutRoundedSemibold)
                     .foregroundColor(isSelected ? KeylooTheme.onAccentText : KeylooTheme.accentText)
@@ -176,15 +241,14 @@ private struct ConflictPaletteView: View {
                 highlightedNameText(for: entry, isSelected: isSelected)
                     .font(KeylooTypography.bodyMedium)
                     .foregroundColor(isSelected ? KeylooTheme.onAccentText : .primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 let stepCount = entry.macro.actions.count
                 let stepLabel = stepCount == 1 ? "step" : "steps"
                 Text("\(stepCount) \(stepLabel) · \(entry.macro.keyboardShortcutScope.displayName)")
                     .font(KeylooTypography.footnote)
                     .foregroundColor(isSelected ? KeylooTheme.selectedRowSubtitle : .secondary)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Spacer(minLength: 4)
@@ -223,25 +287,32 @@ private struct ConflictPaletteView: View {
         case KeyCode.downArrow.virtualKeyCode:
             guard !hasBlockedModifier else { return false }
             if !store.entries.isEmpty {
-                selectedIndex = QuickLauncherMatcher.nextSelectionIndex(
+                let nextIndex = QuickLauncherMatcher.nextSelectionIndex(
                     from: selectedIndex,
                     direction: .down,
                     resultCount: store.entries.count
                 )
+                selectedIndex = nextIndex
+                focusedField = .row(store.entries[nextIndex].id)
             }
             return true
         case KeyCode.upArrow.virtualKeyCode:
             guard !hasBlockedModifier else { return false }
             if !store.entries.isEmpty {
-                selectedIndex = QuickLauncherMatcher.nextSelectionIndex(
+                let nextIndex = QuickLauncherMatcher.nextSelectionIndex(
                     from: selectedIndex,
                     direction: .up,
                     resultCount: store.entries.count
                 )
+                selectedIndex = nextIndex
+                focusedField = .row(store.entries[nextIndex].id)
             }
             return true
         case KeyCode.return.virtualKeyCode, KeyCode.keypadEnter.virtualKeyCode:
             guard !hasBlockedModifier else { return false }
+            guard ConflictPalettePanel.shouldHandleReturnKey(focusedTarget: focusedField) else {
+                return false
+            }
             runSelected()
             return true
         default:

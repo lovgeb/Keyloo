@@ -194,6 +194,20 @@ public enum QuickLauncherMatcher {
         return "\(macro.name), \(position)"
     }
 
+    /// Formats a VoiceOver announcement summarizing the filtered search result count or empty state.
+    public static func searchResultsAnnouncement(
+        resultCount: Int,
+        totalMacroCount: Int
+    ) -> String {
+        if resultCount <= 0 {
+            return totalMacroCount == 0 ? "No macros yet" : "No matching macros"
+        }
+        if resultCount == 1 {
+            return "1 matching macro"
+        }
+        return "\(resultCount) matching macros"
+    }
+
     /// Simple prefix + substring + word-boundary + subsequence fuzzy scorer.
     private static func fuzzyScore(query: String, queryChars: [Character], target: String) -> Int {
         guard !queryChars.isEmpty, !target.isEmpty else { return 0 }
