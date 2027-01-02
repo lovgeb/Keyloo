@@ -16,26 +16,30 @@ public struct PreferencesView: View {
     }
 
     public var body: some View {
-        TabView {
+        TabView(selection: $preferencesStore.selectedPreferencesTab) {
             generalTab
                 .tabItem {
                     Label("General", systemImage: "gearshape")
                 }
+                .tag(PreferencesTab.general)
 
             hotkeysTab
                 .tabItem {
                     Label("Hotkeys", systemImage: "command")
                 }
+                .tag(PreferencesTab.hotkeys)
 
             PermissionsTabView(permissions: appState.permissions)
                 .tabItem {
                     Label("Permissions", systemImage: "lock.shield")
                 }
+                .tag(PreferencesTab.permissions)
 
             BackupTabView(appState: appState, libraryStore: appState.libraryStore)
                 .tabItem {
                     Label("Import / Export", systemImage: "arrow.up.arrow.down")
                 }
+                .tag(PreferencesTab.backup)
         }
         .padding(16)
         .frame(
@@ -311,58 +315,76 @@ public struct PreferencesView: View {
     }
 }
 
-@MainActor
-private struct PermissionsTabView: View {
-    private enum PermissionCardStatus {
-        case granted
-        case notGranted
-        case perApp
+public enum PermissionCardStatus: Equatable, Sendable {
+    case granted
+    case notGranted
+    case denied
+    case perApp
 
-        var iconName: String {
-            switch self {
-            case .granted:
-                return "checkmark.shield.fill"
-            case .notGranted:
-                return "exclamationmark.shield.fill"
-            case .perApp:
-                return "shield"
-            }
-        }
-
-        var iconColor: Color {
-            switch self {
-            case .granted:
-                return KeylooTheme.statusSuccess
-            case .notGranted:
-                return KeylooTheme.statusWarning
-            case .perApp:
-                return KeylooTheme.selectedAccent
-            }
-        }
-
-        var badgeTitle: String {
-            switch self {
-            case .granted:
-                return "Granted"
-            case .notGranted:
-                return "Not Granted"
-            case .perApp:
-                return "Per-App"
-            }
-        }
-
-        var badgeTone: StatusBadgeTone {
-            switch self {
-            case .granted:
-                return .success
-            case .notGranted:
-                return .warning
-            case .perApp:
-                return .accent
-            }
+    public static func forAutomationStatus(_ status: AutomationPermissionStatus) -> PermissionCardStatus {
+        switch status {
+        case .granted:
+            return .granted
+        case .denied:
+            return .denied
+        case .notDetermined, .unknown:
+            return .perApp
         }
     }
 
+    public var iconName: String {
+        switch self {
+        case .granted:
+            return "checkmark.shield.fill"
+        case .notGranted, .denied:
+            return "exclamationmark.shield.fill"
+        case .perApp:
+            return "shield"
+        }
+    }
+
+    public var iconColor: Color {
+        switch self {
+        case .granted:
+            return KeylooTheme.statusSuccess
+        case .notGranted:
+            return KeylooTheme.statusWarning
+        case .denied:
+            return KeylooTheme.recordIcon
+        case .perApp:
+            return KeylooTheme.selectedAccent
+        }
+    }
+
+    public var badgeTitle: String {
+        switch self {
+        case .granted:
+            return "Granted"
+        case .notGranted:
+            return "Not Granted"
+        case .denied:
+            return "Denied"
+        case .perApp:
+            return "Per-App"
+        }
+    }
+
+    public var badgeTone: StatusBadgeTone {
+        switch self {
+        case .granted:
+            return .success
+        case .notGranted:
+            return .warning
+        case .denied:
+            return .destructive
+        case .perApp:
+            return .accent
+        }
+    }
+}
+
+@MainActor
+private struct PermissionsTabView: View {
     @ObservedObject var permissions: PermissionsManager
 
     var body: some View {
@@ -376,9 +398,26 @@ private struct PermissionsTabView: View {
                     primaryTitle: "Grant Access",
                     prominentPrimary: true,
                     secondaryTitle: "Open Settings",
+                    tertiaryTitle: "Re-check",
                     onPrimary: { permissions.requestAccessibilityPrompt() },
-                    onSecondary: { permissions.openAccessibilitySettings() }
+                    onSecondary: { permissions.openAccessibilitySettings() },
+                    onTertiary: { permissions.refresh() }
                 )
+
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "info.circle")
+                        .font(KeylooTypography.smallIcon)
+                        .foregroundColor(.secondary)
+                        .accessibilityHidden(true)
+                    Text(
+                        "After updating Keyloo, macOS may invalidate the previous Accessibility entry. "
+                            + "If access still shows Not Granted, remove Keyloo (−) in System Settings → "
+                            + "Privacy & Security → Accessibility, then add it again and click Re-check."
+                    )
+                    .font(KeylooTypography.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             Section("Automation (AppleEvents)") {
@@ -387,18 +426,18 @@ private struct PermissionsTabView: View {
                     description:
                         "Needed when running AppleScript steps or matching website scopes "
                         + "in Safari, Chrome, Arc, Brave, or Edge. macOS prompts per app on first use.",
-                    status: .perApp,
+                    status: PermissionCardStatus.forAutomationStatus(permissions.automationStatus),
                     primaryTitle: "Open Settings",
                     prominentPrimary: false,
-                    secondaryTitle: nil,
+                    secondaryTitle: "Re-check",
                     onPrimary: { permissions.openAutomationSettings() },
-                    onSecondary: nil
+                    onSecondary: { permissions.refresh() }
                 )
             }
         }
         .formStyle(.grouped)
         .onAppear {
-            permissions.refreshAutomationStatus()
+            permissions.refresh()
         }
     }
 
@@ -422,8 +461,10 @@ private struct PermissionsTabView: View {
         primaryTitle: String,
         prominentPrimary: Bool,
         secondaryTitle: String?,
+        tertiaryTitle: String? = nil,
         onPrimary: @escaping () -> Void,
-        onSecondary: (() -> Void)?
+        onSecondary: (() -> Void)?,
+        onTertiary: (() -> Void)? = nil
     ) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: status.iconName)
@@ -463,11 +504,21 @@ private struct PermissionsTabView: View {
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
                         }
+                        if let tert = tertiaryTitle, let onTert = onTertiary {
+                            Button(tert, action: onTert)
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                        }
                     }
                     VStack(alignment: .leading, spacing: 6) {
                         primaryButton(title: primaryTitle, prominent: prominentPrimary, action: onPrimary)
                         if let sec = secondaryTitle, let onSec = onSecondary {
                             Button(sec, action: onSec)
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                        }
+                        if let tert = tertiaryTitle, let onTert = onTertiary {
+                            Button(tert, action: onTert)
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
                         }

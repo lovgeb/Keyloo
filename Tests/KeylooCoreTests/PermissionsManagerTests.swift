@@ -2,6 +2,8 @@ import AppKit
 import ApplicationServices
 import Combine
 import Foundation
+import Keyloo
+import KeylooCore
 import XCTest
 
 @testable import KeylooEngine
@@ -379,5 +381,126 @@ final class PermissionsManagerTests: XCTestCase {
         XCTAssertTrue(becameNotDetermined)
         XCTAssertNil(manager.isAutomationGranted)
         XCTAssertEqual(changeCount, 2)
+    }
+
+    func testAutomationPermissionStatusMapsToPermissionCardStatus() {
+        let granted = PermissionCardStatus.forAutomationStatus(.granted)
+        XCTAssertEqual(granted, .granted)
+        XCTAssertEqual(granted.iconName, "checkmark.shield.fill")
+        XCTAssertEqual(granted.badgeTitle, "Granted")
+        XCTAssertEqual(granted.badgeTone, .success)
+
+        let denied = PermissionCardStatus.forAutomationStatus(.denied)
+        XCTAssertEqual(denied, .denied)
+        XCTAssertEqual(denied.iconName, "exclamationmark.shield.fill")
+        XCTAssertEqual(denied.badgeTitle, "Denied")
+        XCTAssertEqual(denied.badgeTone, .destructive)
+
+        let notDetermined = PermissionCardStatus.forAutomationStatus(.notDetermined)
+        XCTAssertEqual(notDetermined, .perApp)
+        XCTAssertEqual(notDetermined.iconName, "shield")
+        XCTAssertEqual(notDetermined.badgeTitle, "Per-App")
+        XCTAssertEqual(notDetermined.badgeTone, .accent)
+
+        let unknown = PermissionCardStatus.forAutomationStatus(.unknown)
+        XCTAssertEqual(unknown, .perApp)
+        XCTAssertEqual(unknown.badgeTitle, "Per-App")
+        XCTAssertEqual(unknown.badgeTone, .accent)
+    }
+
+    func testStatusBarIconStatePrecedence() {
+        // Recording takes highest precedence, even when running or untrusted.
+        let recordingUntrusted = StatusBarIconState.resolve(
+            isRecording: true,
+            isRunning: true,
+            isAccessibilityTrusted: false
+        )
+        XCTAssertEqual(recordingUntrusted, .recording)
+        XCTAssertEqual(recordingUntrusted.symbolName, "record.circle.fill")
+        XCTAssertFalse(recordingUntrusted.isTemplate)
+
+        // Running takes precedence over untrusted warning.
+        let runningUntrusted = StatusBarIconState.resolve(
+            isRecording: false,
+            isRunning: true,
+            isAccessibilityTrusted: false
+        )
+        XCTAssertEqual(runningUntrusted, .running)
+        XCTAssertEqual(runningUntrusted.symbolName, "play.circle.fill")
+        XCTAssertTrue(runningUntrusted.isTemplate)
+
+        // Idle + untrusted shows Accessibility warning icon.
+        let idleUntrusted = StatusBarIconState.resolve(
+            isRecording: false,
+            isRunning: false,
+            isAccessibilityTrusted: false
+        )
+        XCTAssertEqual(idleUntrusted, .accessibilityWarning)
+        XCTAssertEqual(idleUntrusted.symbolName, "exclamationmark.triangle.fill")
+        XCTAssertFalse(idleUntrusted.isTemplate)
+
+        // Idle + trusted shows normal idle icon.
+        let idleTrusted = StatusBarIconState.resolve(
+            isRecording: false,
+            isRunning: false,
+            isAccessibilityTrusted: true
+        )
+        XCTAssertEqual(idleTrusted, .idle)
+        XCTAssertEqual(idleTrusted.symbolName, "command.square.fill")
+        XCTAssertTrue(idleTrusted.isTemplate)
+    }
+
+    @MainActor
+    func testAppStateEmitsStatusIconStateChangedOnAccessibilityTrustTransitions() throws {
+        var trusted = false
+        let manager = PermissionsManager(
+            trustProvider: { trusted },
+            notificationCenter: NotificationCenter()
+        )
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("keyloo-permissions-appstate-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let storeURL = tempDir.appendingPathComponent("macros.json")
+        let persistence = MacroStorePersistence(fileURL: storeURL)
+        try persistence.save([])
+
+        let appState = AppState(
+            persistence: persistence,
+            persistenceDebounceInterval: 60.0,
+            permissions: manager
+        )
+        defer {
+            manager.stopMonitoring()
+            appState.eventMonitor.stop()
+        }
+        let writer = appState.persistenceWriter
+        addTeardownBlock {
+            writer.cancelPendingSave()
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+
+        var statusIconUpdates = 0
+        appState.onStatusIconStateChanged = {
+            statusIconUpdates += 1
+        }
+
+        // Unchanged trust should not emit a status icon update.
+        manager.refresh()
+        XCTAssertEqual(statusIconUpdates, 0)
+
+        // Transitioning false -> true emits onStatusIconStateChanged.
+        trusted = true
+        manager.refresh()
+        XCTAssertEqual(statusIconUpdates, 1)
+
+        // Repeated refresh while still trusted does not emit duplicate updates.
+        manager.refresh()
+        XCTAssertEqual(statusIconUpdates, 1)
+
+        // Transitioning true -> false emits onStatusIconStateChanged.
+        trusted = false
+        manager.refresh()
+        XCTAssertEqual(statusIconUpdates, 2)
     }
 }
