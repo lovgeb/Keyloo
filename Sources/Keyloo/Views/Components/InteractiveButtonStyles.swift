@@ -16,7 +16,7 @@ public enum InteractiveRowProminence: Sendable {
     case filled
 }
 
-private enum InteractiveMotion {
+enum InteractiveMotion {
     static func transition(reduceMotion: Bool) -> Animation? {
         reduceMotion ? nil : .easeOut(duration: 0.12)
     }
@@ -26,6 +26,233 @@ private enum InteractiveMotion {
             return 1.0
         }
         return 0.985
+    }
+}
+
+struct InteractiveButtonInteractionState: Equatable, Sendable {
+    let isFocused: Bool
+    let activeHover: Bool
+    let activePress: Bool
+    let reduceMotion: Bool
+
+    init(
+        isEnabled: Bool,
+        isHovered: Bool,
+        isPressed: Bool,
+        isFocusedOverride: Bool?,
+        environmentIsFocused: Bool,
+        reduceMotion: Bool
+    ) {
+        self.isFocused = (isFocusedOverride ?? false) || environmentIsFocused
+        self.activeHover = isEnabled && isHovered
+        self.activePress = isEnabled && isPressed
+        self.reduceMotion = reduceMotion
+    }
+}
+
+enum InteractiveButtonVisuals {
+    static let pillPressedBorderOpacity = 0.55
+    static let pillHoverBorderOpacity = 0.35
+    static let chipPressedBorderOpacity = 0.6
+    static let chipHoverBorderOpacity = 0.4
+
+    static func standardBackgroundFill(
+        isSelected: Bool,
+        isHovered: Bool,
+        isPressed: Bool
+    ) -> Color {
+        if isSelected {
+            if isPressed {
+                return KeylooTheme.accentPressedFill
+            }
+            return isHovered ? KeylooTheme.accentHoverFill : KeylooTheme.accentSubtleFill
+        }
+        if isPressed {
+            return KeylooTheme.interactivePressedFill
+        }
+        return isHovered ? KeylooTheme.interactiveHoverFill : .clear
+    }
+
+    static func rowBackgroundFill(
+        prominence: InteractiveRowProminence,
+        isSelected: Bool,
+        isHovered: Bool,
+        isPressed: Bool
+    ) -> Color {
+        switch prominence {
+        case .standard:
+            return standardBackgroundFill(
+                isSelected: isSelected,
+                isHovered: isHovered,
+                isPressed: isPressed
+            )
+        case .tinted:
+            if isPressed {
+                return KeylooTheme.accentPressedFill
+            }
+            if isSelected {
+                return isHovered ? KeylooTheme.accentHoverFill : KeylooTheme.accentSubtleFill
+            }
+            return isHovered ? KeylooTheme.accentHoverFill : KeylooTheme.accentSubtleFill.opacity(0.6)
+        case .filled:
+            if isSelected {
+                return KeylooTheme.accentFill
+            }
+            return standardBackgroundFill(
+                isSelected: false,
+                isHovered: isHovered,
+                isPressed: isPressed
+            )
+        }
+    }
+
+    static func rowSelectedFilledOverlay(
+        prominence: InteractiveRowProminence,
+        isSelected: Bool,
+        isHovered: Bool,
+        isPressed: Bool
+    ) -> Color {
+        guard prominence == .filled && isSelected else {
+            return .clear
+        }
+        if isPressed {
+            return Color.black.opacity(0.16)
+        }
+        return isHovered ? Color.white.opacity(0.08) : .clear
+    }
+
+    static func rowFocusRingColor(
+        prominence: InteractiveRowProminence,
+        isSelected: Bool
+    ) -> Color {
+        prominence == .filled && isSelected ? KeylooTheme.onAccentText : KeylooTheme.focusRing
+    }
+
+    static func borderedOverlayFill(
+        tone: InteractiveControlTone,
+        isHighlighted: Bool,
+        isHovered: Bool,
+        isPressed: Bool
+    ) -> Color {
+        let usesAccent = tone == .accent || isHighlighted
+        if isPressed {
+            return usesAccent ? KeylooTheme.accentPressedFill : KeylooTheme.interactivePressedFill
+        }
+        if isHovered {
+            return usesAccent ? KeylooTheme.accentHoverFill : KeylooTheme.interactiveHoverFill
+        }
+        return .clear
+    }
+
+    static func hoverBorderColor(
+        isHovered: Bool,
+        isPressed: Bool,
+        pressedOpacity: Double,
+        hoverOpacity: Double
+    ) -> Color {
+        guard isHovered || isPressed else {
+            return .clear
+        }
+        return KeylooTheme.selectedAccent.opacity(isPressed ? pressedOpacity : hoverOpacity)
+    }
+}
+
+private struct InteractiveButtonStateContainer<Content: View>: View {
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.isFocused) private var environmentIsFocused
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
+
+    let isPressed: Bool
+    let cornerRadius: CGFloat
+    let isFocusedOverride: Bool?
+    let focusRingPadding: CGFloat
+    let focusRingColor: Color
+    let content: (InteractiveButtonInteractionState) -> Content
+
+    init(
+        isPressed: Bool,
+        cornerRadius: CGFloat,
+        isFocusedOverride: Bool?,
+        focusRingPadding: CGFloat = 0,
+        focusRingColor: Color = KeylooTheme.focusRing,
+        @ViewBuilder content: @escaping (InteractiveButtonInteractionState) -> Content
+    ) {
+        self.isPressed = isPressed
+        self.cornerRadius = cornerRadius
+        self.isFocusedOverride = isFocusedOverride
+        self.focusRingPadding = focusRingPadding
+        self.focusRingColor = focusRingColor
+        self.content = content
+    }
+
+    var body: some View {
+        let state = InteractiveButtonInteractionState(
+            isEnabled: isEnabled,
+            isHovered: isHovered,
+            isPressed: isPressed,
+            isFocusedOverride: isFocusedOverride,
+            environmentIsFocused: environmentIsFocused,
+            reduceMotion: reduceMotion
+        )
+
+        content(state)
+            .accessibleFocusRing(
+                isFocused: state.isFocused,
+                cornerRadius: cornerRadius,
+                lineWidth: 2,
+                padding: focusRingPadding,
+                color: focusRingColor
+            )
+            .onHover { hovering in
+                isHovered = hovering
+            }
+            .animation(InteractiveMotion.transition(reduceMotion: reduceMotion), value: state.activeHover)
+            .animation(InteractiveMotion.transition(reduceMotion: reduceMotion), value: state.activePress)
+    }
+}
+
+private struct InteractiveBorderedSurfaceButtonBody: View {
+    let configuration: ButtonStyle.Configuration
+    let cornerRadius: CGFloat
+    let tone: InteractiveControlTone
+    let isHighlighted: Bool
+    let minHeight: CGFloat
+    let isFocusedOverride: Bool?
+    let pressedBorderOpacity: Double
+    let hoverBorderOpacity: Double
+
+    var body: some View {
+        InteractiveButtonStateContainer(
+            isPressed: configuration.isPressed,
+            cornerRadius: cornerRadius,
+            isFocusedOverride: isFocusedOverride
+        ) { state in
+            let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            let fillOverlay = InteractiveButtonVisuals.borderedOverlayFill(
+                tone: tone,
+                isHighlighted: isHighlighted,
+                isHovered: state.activeHover,
+                isPressed: state.activePress
+            )
+            let borderColor = InteractiveButtonVisuals.hoverBorderColor(
+                isHovered: state.activeHover,
+                isPressed: state.activePress,
+                pressedOpacity: pressedBorderOpacity,
+                hoverOpacity: hoverBorderOpacity
+            )
+            let scale = InteractiveMotion.pressedScale(
+                state.activePress,
+                reduceMotion: state.reduceMotion
+            )
+
+            configuration.label
+                .frame(minHeight: minHeight)
+                .overlay(shape.fill(fillOverlay).allowsHitTesting(false))
+                .overlay(shape.strokeBorder(borderColor, lineWidth: 1).allowsHitTesting(false))
+                .contentShape(shape)
+                .scaleEffect(scale)
+        }
     }
 }
 
@@ -55,78 +282,16 @@ public struct InteractivePillButtonStyle: ButtonStyle {
     }
 
     public func makeBody(configuration: Configuration) -> some View {
-        InteractivePillButtonBody(
+        InteractiveBorderedSurfaceButtonBody(
             configuration: configuration,
             cornerRadius: cornerRadius,
             tone: tone,
             isHighlighted: isHighlighted,
             minHeight: minHeight,
-            isFocusedOverride: isFocusedOverride
+            isFocusedOverride: isFocusedOverride,
+            pressedBorderOpacity: InteractiveButtonVisuals.pillPressedBorderOpacity,
+            hoverBorderOpacity: InteractiveButtonVisuals.pillHoverBorderOpacity
         )
-    }
-}
-
-private struct InteractivePillButtonBody: View {
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.isFocused) private var environmentIsFocused
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isHovered = false
-
-    let configuration: ButtonStyle.Configuration
-    let cornerRadius: CGFloat
-    let tone: InteractiveControlTone
-    let isHighlighted: Bool
-    let minHeight: CGFloat
-    let isFocusedOverride: Bool?
-
-    var body: some View {
-        let isFocused = (isFocusedOverride ?? false) || environmentIsFocused
-        let activeHover = isEnabled && isHovered
-        let activePress = isEnabled && configuration.isPressed
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let fillOverlay = overlayFill(isHovered: activeHover, isPressed: activePress)
-        let borderColor = hoverBorderColor(isHovered: activeHover, isPressed: activePress)
-        let scale = InteractiveMotion.pressedScale(activePress, reduceMotion: reduceMotion)
-
-        configuration.label
-            .frame(minHeight: minHeight)
-            .overlay(shape.fill(fillOverlay).allowsHitTesting(false))
-            .overlay(shape.strokeBorder(borderColor, lineWidth: 1).allowsHitTesting(false))
-            .contentShape(shape)
-            .scaleEffect(scale)
-            .accessibleFocusRing(isFocused: isFocused, cornerRadius: cornerRadius, lineWidth: 2)
-            .onHover { hovering in
-                isHovered = hovering
-            }
-            .animation(InteractiveMotion.transition(reduceMotion: reduceMotion), value: activeHover)
-            .animation(InteractiveMotion.transition(reduceMotion: reduceMotion), value: activePress)
-    }
-
-    private func overlayFill(isHovered: Bool, isPressed: Bool) -> Color {
-        if isPressed {
-            switch tone {
-            case .neutral:
-                return isHighlighted ? KeylooTheme.accentPressedFill : KeylooTheme.interactivePressedFill
-            case .accent:
-                return KeylooTheme.accentPressedFill
-            }
-        }
-        if isHovered {
-            switch tone {
-            case .neutral:
-                return isHighlighted ? KeylooTheme.accentHoverFill : KeylooTheme.interactiveHoverFill
-            case .accent:
-                return KeylooTheme.accentHoverFill
-            }
-        }
-        return .clear
-    }
-
-    private func hoverBorderColor(isHovered: Bool, isPressed: Bool) -> Color {
-        guard isHovered || isPressed else {
-            return .clear
-        }
-        return KeylooTheme.selectedAccent.opacity(isPressed ? 0.55 : 0.35)
     }
 }
 
@@ -159,70 +324,27 @@ public struct InteractiveSubtleButtonStyle: ButtonStyle {
     }
 
     public func makeBody(configuration: Configuration) -> some View {
-        InteractiveSubtleButtonBody(
-            configuration: configuration,
+        InteractiveButtonStateContainer(
+            isPressed: configuration.isPressed,
             cornerRadius: cornerRadius,
-            isSelected: isSelected,
-            minWidth: minWidth,
-            minHeight: minHeight,
             isFocusedOverride: isFocusedOverride,
             focusRingColor: focusRingColor
-        )
-    }
-}
-
-private struct InteractiveSubtleButtonBody: View {
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.isFocused) private var environmentIsFocused
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isHovered = false
-
-    let configuration: ButtonStyle.Configuration
-    let cornerRadius: CGFloat
-    let isSelected: Bool
-    let minWidth: CGFloat?
-    let minHeight: CGFloat
-    let isFocusedOverride: Bool?
-    let focusRingColor: Color
-
-    var body: some View {
-        let isFocused = (isFocusedOverride ?? false) || environmentIsFocused
-        let activeHover = isEnabled && isHovered
-        let activePress = isEnabled && configuration.isPressed
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let bgFill = backgroundFill(isHovered: activeHover, isPressed: activePress)
-        let pressOverlay: Color = activePress ? KeylooTheme.interactivePressedFill : .clear
-
-        configuration.label
-            .frame(minWidth: minWidth, minHeight: minHeight)
-            .background(shape.fill(bgFill))
-            .overlay(shape.fill(pressOverlay).allowsHitTesting(false))
-            .contentShape(Rectangle())
-            .opacity(activePress ? 0.85 : 1.0)
-            .accessibleFocusRing(
-                isFocused: isFocused,
-                cornerRadius: cornerRadius,
-                lineWidth: 2,
-                color: focusRingColor
+        ) { state in
+            let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            let bgFill = InteractiveButtonVisuals.standardBackgroundFill(
+                isSelected: isSelected,
+                isHovered: state.activeHover,
+                isPressed: state.activePress
             )
-            .onHover { hovering in
-                isHovered = hovering
-            }
-            .animation(InteractiveMotion.transition(reduceMotion: reduceMotion), value: activeHover)
-            .animation(InteractiveMotion.transition(reduceMotion: reduceMotion), value: activePress)
-    }
+            let pressOverlay: Color = state.activePress ? KeylooTheme.interactivePressedFill : .clear
 
-    private func backgroundFill(isHovered: Bool, isPressed: Bool) -> Color {
-        if isSelected {
-            if isPressed {
-                return KeylooTheme.accentPressedFill
-            }
-            return isHovered ? KeylooTheme.accentHoverFill : KeylooTheme.accentSubtleFill
+            configuration.label
+                .frame(minWidth: minWidth, minHeight: minHeight)
+                .background(shape.fill(bgFill))
+                .overlay(shape.fill(pressOverlay).allowsHitTesting(false))
+                .contentShape(Rectangle())
+                .opacity(state.activePress ? 0.85 : 1.0)
         }
-        if isPressed {
-            return KeylooTheme.interactivePressedFill
-        }
-        return isHovered ? KeylooTheme.interactiveHoverFill : .clear
     }
 }
 
@@ -252,59 +374,25 @@ public struct InteractiveIconButtonStyle: ButtonStyle {
     }
 
     public func makeBody(configuration: Configuration) -> some View {
-        InteractiveIconButtonBody(
-            configuration: configuration,
+        InteractiveButtonStateContainer(
+            isPressed: configuration.isPressed,
             cornerRadius: cornerRadius,
-            minWidth: minWidth,
-            minHeight: minHeight,
-            ringPadding: ringPadding,
-            isFocusedOverride: isFocusedOverride
-        )
-    }
-}
-
-private struct InteractiveIconButtonBody: View {
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.isFocused) private var environmentIsFocused
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isHovered = false
-
-    let configuration: ButtonStyle.Configuration
-    let cornerRadius: CGFloat
-    let minWidth: CGFloat
-    let minHeight: CGFloat
-    let ringPadding: CGFloat
-    let isFocusedOverride: Bool?
-
-    var body: some View {
-        let isFocused = (isFocusedOverride ?? false) || environmentIsFocused
-        let activeHover = isEnabled && isHovered
-        let activePress = isEnabled && configuration.isPressed
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-
-        configuration.label
-            .frame(minWidth: minWidth, minHeight: minHeight)
-            .background(shape.fill(backgroundFill(isHovered: activeHover, isPressed: activePress)))
-            .contentShape(Rectangle())
-            .opacity(activePress ? 0.78 : 1.0)
-            .accessibleFocusRing(
-                isFocused: isFocused,
-                cornerRadius: cornerRadius,
-                lineWidth: 2,
-                padding: ringPadding
+            isFocusedOverride: isFocusedOverride,
+            focusRingPadding: ringPadding
+        ) { state in
+            let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            let bgFill = InteractiveButtonVisuals.standardBackgroundFill(
+                isSelected: false,
+                isHovered: state.activeHover,
+                isPressed: state.activePress
             )
-            .onHover { hovering in
-                isHovered = hovering
-            }
-            .animation(InteractiveMotion.transition(reduceMotion: reduceMotion), value: activeHover)
-            .animation(InteractiveMotion.transition(reduceMotion: reduceMotion), value: activePress)
-    }
 
-    private func backgroundFill(isHovered: Bool, isPressed: Bool) -> Color {
-        if isPressed {
-            return KeylooTheme.interactivePressedFill
+            configuration.label
+                .frame(minWidth: minWidth, minHeight: minHeight)
+                .background(shape.fill(bgFill))
+                .contentShape(Rectangle())
+                .opacity(state.activePress ? 0.78 : 1.0)
         }
-        return isHovered ? KeylooTheme.interactiveHoverFill : .clear
     }
 }
 
@@ -327,61 +415,16 @@ public struct InteractiveChipButtonStyle: ButtonStyle {
     }
 
     public func makeBody(configuration: Configuration) -> some View {
-        InteractiveChipButtonBody(
+        InteractiveBorderedSurfaceButtonBody(
             configuration: configuration,
             cornerRadius: cornerRadius,
+            tone: .neutral,
+            isHighlighted: false,
             minHeight: minHeight,
-            isFocusedOverride: isFocusedOverride
+            isFocusedOverride: isFocusedOverride,
+            pressedBorderOpacity: InteractiveButtonVisuals.chipPressedBorderOpacity,
+            hoverBorderOpacity: InteractiveButtonVisuals.chipHoverBorderOpacity
         )
-    }
-}
-
-private struct InteractiveChipButtonBody: View {
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.isFocused) private var environmentIsFocused
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isHovered = false
-
-    let configuration: ButtonStyle.Configuration
-    let cornerRadius: CGFloat
-    let minHeight: CGFloat
-    let isFocusedOverride: Bool?
-
-    var body: some View {
-        let isFocused = (isFocusedOverride ?? false) || environmentIsFocused
-        let activeHover = isEnabled && isHovered
-        let activePress = isEnabled && configuration.isPressed
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let fillOverlay = overlayFill(isHovered: activeHover, isPressed: activePress)
-        let borderColor = hoverBorderColor(isHovered: activeHover, isPressed: activePress)
-        let scale = InteractiveMotion.pressedScale(activePress, reduceMotion: reduceMotion)
-
-        configuration.label
-            .frame(minHeight: minHeight)
-            .overlay(shape.fill(fillOverlay).allowsHitTesting(false))
-            .overlay(shape.strokeBorder(borderColor, lineWidth: 1).allowsHitTesting(false))
-            .contentShape(shape)
-            .scaleEffect(scale)
-            .accessibleFocusRing(isFocused: isFocused, cornerRadius: cornerRadius, lineWidth: 2)
-            .onHover { hovering in
-                isHovered = hovering
-            }
-            .animation(InteractiveMotion.transition(reduceMotion: reduceMotion), value: activeHover)
-            .animation(InteractiveMotion.transition(reduceMotion: reduceMotion), value: activePress)
-    }
-
-    private func overlayFill(isHovered: Bool, isPressed: Bool) -> Color {
-        if isPressed {
-            return KeylooTheme.interactivePressedFill
-        }
-        return isHovered ? KeylooTheme.interactiveHoverFill : .clear
-    }
-
-    private func hoverBorderColor(isHovered: Bool, isPressed: Bool) -> Color {
-        guard isHovered || isPressed else {
-            return .clear
-        }
-        return KeylooTheme.selectedAccent.opacity(isPressed ? 0.6 : 0.4)
     }
 }
 
@@ -408,96 +451,35 @@ public struct InteractiveRowButtonStyle: ButtonStyle {
     }
 
     public func makeBody(configuration: Configuration) -> some View {
-        InteractiveRowButtonBody(
-            configuration: configuration,
-            isSelected: isSelected,
+        InteractiveButtonStateContainer(
+            isPressed: configuration.isPressed,
             cornerRadius: cornerRadius,
-            prominence: prominence,
-            isFocusedOverride: isFocusedOverride
-        )
-    }
-}
-
-private struct InteractiveRowButtonBody: View {
-    @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.isFocused) private var environmentIsFocused
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isHovered = false
-
-    let configuration: ButtonStyle.Configuration
-    let isSelected: Bool
-    let cornerRadius: CGFloat
-    let prominence: InteractiveRowProminence
-    let isFocusedOverride: Bool?
-
-    var body: some View {
-        let isFocused = (isFocusedOverride ?? false) || environmentIsFocused
-        let activeHover = isEnabled && isHovered
-        let activePress = isEnabled && configuration.isPressed
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let isFilledSelected = prominence == .filled && isSelected
-        let focusRingColor = isFilledSelected ? KeylooTheme.onAccentText : KeylooTheme.focusRing
-        let bgFill = backgroundFill(isHovered: activeHover, isPressed: activePress)
-        let filledOverlay = selectedFilledOverlay(isHovered: activeHover, isPressed: activePress)
-
-        configuration.label
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(shape.fill(bgFill))
-            .overlay(shape.fill(filledOverlay).allowsHitTesting(false))
-            .contentShape(Rectangle())
-            .accessibleFocusRing(
-                isFocused: isFocused,
-                cornerRadius: cornerRadius,
-                lineWidth: 2,
-                color: focusRingColor
+            isFocusedOverride: isFocusedOverride,
+            focusRingColor: InteractiveButtonVisuals.rowFocusRingColor(
+                prominence: prominence,
+                isSelected: isSelected
             )
-            .onHover { hovering in
-                isHovered = hovering
-            }
-            .animation(InteractiveMotion.transition(reduceMotion: reduceMotion), value: activeHover)
-            .animation(InteractiveMotion.transition(reduceMotion: reduceMotion), value: activePress)
-    }
+        ) { state in
+            let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            let bgFill = InteractiveButtonVisuals.rowBackgroundFill(
+                prominence: prominence,
+                isSelected: isSelected,
+                isHovered: state.activeHover,
+                isPressed: state.activePress
+            )
+            let filledOverlay = InteractiveButtonVisuals.rowSelectedFilledOverlay(
+                prominence: prominence,
+                isSelected: isSelected,
+                isHovered: state.activeHover,
+                isPressed: state.activePress
+            )
 
-    private func backgroundFill(isHovered: Bool, isPressed: Bool) -> Color {
-        switch prominence {
-        case .standard:
-            if isSelected {
-                if isPressed {
-                    return KeylooTheme.accentPressedFill
-                }
-                return isHovered ? KeylooTheme.accentHoverFill : KeylooTheme.accentSubtleFill
-            }
-            if isPressed {
-                return KeylooTheme.interactivePressedFill
-            }
-            return isHovered ? KeylooTheme.interactiveHoverFill : .clear
-        case .tinted:
-            if isPressed {
-                return KeylooTheme.accentPressedFill
-            }
-            if isSelected {
-                return isHovered ? KeylooTheme.accentHoverFill : KeylooTheme.accentSubtleFill
-            }
-            return isHovered ? KeylooTheme.accentHoverFill : KeylooTheme.accentSubtleFill.opacity(0.6)
-        case .filled:
-            if isSelected {
-                return KeylooTheme.accentFill
-            }
-            if isPressed {
-                return KeylooTheme.interactivePressedFill
-            }
-            return isHovered ? KeylooTheme.interactiveHoverFill : .clear
+            configuration.label
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(shape.fill(bgFill))
+                .overlay(shape.fill(filledOverlay).allowsHitTesting(false))
+                .contentShape(Rectangle())
         }
-    }
-
-    private func selectedFilledOverlay(isHovered: Bool, isPressed: Bool) -> Color {
-        guard prominence == .filled && isSelected else {
-            return .clear
-        }
-        if isPressed {
-            return Color.black.opacity(0.16)
-        }
-        return isHovered ? Color.white.opacity(0.08) : .clear
     }
 }
 
