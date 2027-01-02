@@ -1371,13 +1371,15 @@ public final class AppState {
     public func copyRunURLFromLauncher(_ macro: Macro) -> (success: Bool, message: String) {
         guard preferences.enableURLTriggers else {
             let message = "Enable URL triggers in Settings → General first"
-            AccessibilityAnnouncer.shared.announce(message, priority: .medium)
+            AccessibilityAnnouncer.shared.announce(message, priority: .high)
             return (false, message)
         }
         guard copyRunURL(for: macro) else {
-            return (false, statusMessage ?? "Failed to copy run URL")
+            let message = statusMessage ?? "Failed to copy run URL"
+            AccessibilityAnnouncer.shared.announce(message, priority: .high)
+            return (false, message)
         }
-        return (true, "Copied run URL for \"\(macro.name)\"")
+        return (true, statusMessage ?? "Copied run URL for \"\(macro.name)\"")
     }
 
     // MARK: - Conflict Palette
@@ -1469,7 +1471,10 @@ public final class AppState {
             try urlTriggerSecretStore.saveSecret(generated)
             return generated
         } catch {
-            showToast("Failed to access URL trigger secret in Keychain: \(error.localizedDescription)")
+            showToast(
+                "Failed to access URL trigger secret in Keychain: \(error.localizedDescription)",
+                priority: .high
+            )
             return nil
         }
     }
@@ -1561,7 +1566,7 @@ public final class AppState {
         item.setData(Data(), forType: Self.transientPasteboardType)
         pasteboard.clearContents()
         guard pasteboard.writeObjects([item]) else {
-            showToast("Failed to copy run URL to clipboard")
+            showToast("Failed to copy run URL to clipboard", priority: .high)
             return false
         }
         showToast("Copied authorized run URL for \"\(macro.name)\"")

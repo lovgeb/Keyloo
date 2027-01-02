@@ -10,6 +10,7 @@ public final class FloatingHUDPanel: FloatingHostingPanel {
     public init(appState: AppState) {
         self.appState = appState
         super.init(
+            title: "Keyloo Status",
             contentSize: NSSize(
                 width: KeylooLayoutBounds.hudIdealWidth,
                 height: KeylooLayoutBounds.hudMinHeight

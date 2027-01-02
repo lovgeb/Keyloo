@@ -8,10 +8,12 @@ public final class QuickLauncherPanel: FloatingHostingPanel {
     public init(appState: AppState) {
         self.appState = appState
         super.init(
+            title: "Quick Launcher",
             contentSize: KeylooLayoutBounds.quickLauncherIdealSize,
             styleMask: [.titled, .resizable, .fullSizeContentView],
             sizingOptions: [.minSize, .maxSize],
             isInteractive: true,
+            hideTitleBarChrome: true,
             makePlaceholderContent: {
                 AnyView(
                     EmptyView().frame(
@@ -68,6 +70,7 @@ private struct QuickLauncherView: View {
     @State private var inlineStatusMessage: String?
     @State private var inlineStatusIsError: Bool = false
     @State private var inlineStatusTask: Task<Void, Never>?
+    @State private var searchAnnouncementTask: Task<Void, Never>?
     @FocusState private var focusedField: FocusTarget?
     var metrics = KeylooScaledMetrics()
 
@@ -78,6 +81,7 @@ private struct QuickLauncherView: View {
                 Image(systemName: "magnifyingglass")
                     .font(KeylooTypography.searchInputIcon)
                     .foregroundColor(KeylooTheme.accentText)
+                    .accessibilityHidden(true)
 
                 TextField("Search macros by name or hotkey…", text: $query)
                     .textFieldStyle(.plain)
@@ -90,7 +94,7 @@ private struct QuickLauncherView: View {
                     }
                     .onChange(of: query) { newQuery in
                         selectedIndex = 0
-                        refreshResults(query: newQuery)
+                        refreshResults(query: newQuery, announceResults: true)
                     }
 
                 Button {
@@ -231,11 +235,15 @@ private struct QuickLauncherView: View {
         .onDisappear {
             inlineStatusTask?.cancel()
             inlineStatusTask = nil
+            searchAnnouncementTask?.cancel()
+            searchAnnouncementTask = nil
         }
         .onChange(of: launcherStore.isQuickLauncherVisible) { isVisible in
             if isVisible {
                 resetLauncherSession()
             } else {
+                searchAnnouncementTask?.cancel()
+                searchAnnouncementTask = nil
                 focusedField = nil
             }
         }
@@ -267,23 +275,41 @@ private struct QuickLauncherView: View {
                 case KeyCode.downArrow.virtualKeyCode:
                     guard !hasBlockedModifier else { return false }
                     if !cachedResults.isEmpty {
-                        selectedIndex = QuickLauncherMatcher.nextSelectionIndex(
+                        let nextIndex = QuickLauncherMatcher.nextSelectionIndex(
                             from: selectedIndex,
                             direction: .down,
                             resultCount: cachedResults.count
                         )
+                        selectedIndex = nextIndex
+                        if case .row = focusedField {
+                            focusedField = .row(cachedResults[nextIndex].id)
+                        }
                     }
                     return true
                 case KeyCode.upArrow.virtualKeyCode:
                     guard !hasBlockedModifier else { return false }
                     if !cachedResults.isEmpty {
-                        selectedIndex = QuickLauncherMatcher.nextSelectionIndex(
+                        let nextIndex = QuickLauncherMatcher.nextSelectionIndex(
                             from: selectedIndex,
                             direction: .up,
                             resultCount: cachedResults.count
                         )
+                        selectedIndex = nextIndex
+                        if case .row = focusedField {
+                            focusedField = .row(cachedResults[nextIndex].id)
+                        }
                     }
                     return true
+                case KeyCode.delete.virtualKeyCode:
+                    guard !hasBlockedModifier, !event.modifierFlags.contains(.option) else { return false }
+                    if case .row = focusedField {
+                        focusedField = .search
+                        if !query.isEmpty {
+                            query.removeLast()
+                        }
+                        return true
+                    }
+                    return false
                 case KeyCode.escape.virtualKeyCode:
                     appState.hideQuickLauncher(restorePreviousApp: true)
                     return true
@@ -306,6 +332,15 @@ private struct QuickLauncherView: View {
                     }
                     return false
                 default:
+                    guard !hasBlockedModifier, !event.modifierFlags.contains(.option) else { return false }
+                    if case .row = focusedField,
+                        let characters = event.characters,
+                        isPrintableSearchInput(characters)
+                    {
+                        focusedField = .search
+                        query.append(characters)
+                        return true
+                    }
                     return false
                 }
             }
@@ -376,8 +411,7 @@ private struct QuickLauncherView: View {
                 Text(status)
                     .font(KeylooTypography.footnoteMedium)
                     .foregroundColor(inlineStatusIsError ? KeylooTheme.warningText : .primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         } else if let app = launcherStore.activeAppWhenLauncherOpened {
             HStack(spacing: 4) {
@@ -385,8 +419,7 @@ private struct QuickLauncherView: View {
                 Text(activeContextText(app: app, websiteHost: launcherStore.activeWebsiteWhenLauncherOpened))
                     .font(KeylooTypography.footnote)
                     .foregroundColor(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -394,12 +427,21 @@ private struct QuickLauncherView: View {
     private func resetLauncherSession() {
         inlineStatusTask?.cancel()
         inlineStatusTask = nil
+        searchAnnouncementTask?.cancel()
+        searchAnnouncementTask = nil
         inlineStatusMessage = nil
         inlineStatusIsError = false
         query = ""
         selectedIndex = 0
         focusedField = .search
-        refreshResults(query: "")
+        refreshResults(query: "", announceResults: false)
+    }
+
+    private func isPrintableSearchInput(_ characters: String) -> Bool {
+        !characters.isEmpty
+            && characters.unicodeScalars.allSatisfy {
+                !CharacterSet.controlCharacters.contains($0) && !$0.properties.isWhitespace
+            }
     }
 
     private func activeContextText(app: AppReference, websiteHost: String?) -> String {
@@ -414,22 +456,14 @@ private struct QuickLauncherView: View {
             let message = QuickLauncherMatcher.selectionAnnouncement(
                 for: cachedResults,
                 selectedIndex: index
-            ),
-            let app = NSApp
+            )
         else {
             return
         }
-        NSAccessibility.post(
-            element: app.keyWindow ?? app,
-            notification: .announcementRequested,
-            userInfo: [
-                .announcement: message,
-                .priority: NSAccessibilityPriorityLevel.high.rawValue
-            ]
-        )
+        AccessibilityAnnouncer.shared.announce(message, priority: .high)
     }
 
-    private func refreshResults(query: String? = nil) {
+    private func refreshResults(query: String? = nil, announceResults: Bool = false) {
         guard launcherStore.isQuickLauncherVisible else { return }
         let activeQuery = query ?? self.query
         let updated = QuickLauncherMatcher.match(
@@ -440,6 +474,27 @@ private struct QuickLauncherView: View {
         )
         cachedResults = updated
         selectedIndex = QuickLauncherMatcher.clampedSelectionIndex(selectedIndex, resultCount: updated.count)
+        if case .row(let id) = focusedField,
+            !updated.contains(where: { $0.id == id })
+        {
+            focusedField = updated.isEmpty ? .search : .row(updated[selectedIndex].id)
+        }
+
+        searchAnnouncementTask?.cancel()
+        searchAnnouncementTask = nil
+        if announceResults {
+            let resultCount = updated.count
+            let totalMacroCount = libraryStore.macros.count
+            searchAnnouncementTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard !Task.isCancelled, launcherStore.isQuickLauncherVisible else { return }
+                let message = QuickLauncherMatcher.searchResultsAnnouncement(
+                    resultCount: resultCount,
+                    totalMacroCount: totalMacroCount
+                )
+                AccessibilityAnnouncer.shared.announce(message, priority: .medium)
+            }
+        }
     }
 
     private func runSelected() {
@@ -471,6 +526,7 @@ private struct QuickLauncherView: View {
         inlineStatusTask?.cancel()
         inlineStatusMessage = message
         inlineStatusIsError = isError
+        AccessibilityAnnouncer.shared.announce(message, priority: isError ? .high : .medium)
         inlineStatusTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 2_200_000_000)
             if !Task.isCancelled {

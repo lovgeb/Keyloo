@@ -8,10 +8,12 @@ public final class RepeatMacroPanel: FloatingHostingPanel {
     public init(appState: AppState) {
         self.appState = appState
         super.init(
+            title: "Repeat Macro",
             contentSize: NSSize(width: KeylooLayoutBounds.repeatSheetIdealWidth, height: 156),
             styleMask: [.titled, .fullSizeContentView],
             sizingOptions: [.intrinsicContentSize],
             isInteractive: true,
+            hideTitleBarChrome: true,
             makePlaceholderContent: {
                 AnyView(
                     EmptyView().frame(
@@ -75,8 +77,7 @@ private struct RepeatMacroPanelView: View {
                         Text("Target: \(targetApp.name)")
                             .font(KeylooTypography.footnote)
                             .foregroundColor(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }

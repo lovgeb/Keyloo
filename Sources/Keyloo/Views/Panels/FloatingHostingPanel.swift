@@ -12,12 +12,16 @@ public class FloatingHostingPanel: NSPanel {
     public private(set) var isContentMounted: Bool = false
 
     public init(
+        title: String,
         contentSize: NSSize,
         styleMask: NSWindow.StyleMask,
         sizingOptions: NSHostingSizingOptions = [],
         isInteractive: Bool = false,
+        hideTitleBarChrome: Bool = false,
         makePlaceholderContent: (() -> AnyView)? = nil
     ) {
+        let normalizedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        assert(!normalizedTitle.isEmpty, "FloatingHostingPanel requires a non-empty title")
         self.defaultSize = contentSize
         self.isInteractive = isInteractive
         let placeholderBuilder =
@@ -36,6 +40,8 @@ public class FloatingHostingPanel: NSPanel {
             backing: .buffered,
             defer: false
         )
+        self.title = normalizedTitle
+        setAccessibilityTitle(normalizedTitle)
         level = .floating
         isOpaque = false
         backgroundColor = .clear
@@ -45,7 +51,7 @@ public class FloatingHostingPanel: NSPanel {
 
         contentViewController = hostingController
 
-        if isInteractive {
+        if hideTitleBarChrome {
             titleVisibility = .hidden
             titlebarAppearsTransparent = true
             standardWindowButton(.closeButton)?.isHidden = true
