@@ -95,6 +95,16 @@ validate_bundle() {
     exit 1
   fi
 
+  if [[ ! -f "$app_path/Contents/Resources/Keyloo.sdef" ]]; then
+    echo "Error: Contents/Resources/Keyloo.sdef missing from bundle $app_path" >&2
+    exit 1
+  fi
+
+  if [[ ! -d "$app_path/Contents/Resources/Metadata.appintents" ]]; then
+    echo "Error: Contents/Resources/Metadata.appintents missing from bundle $app_path" >&2
+    exit 1
+  fi
+
   if [[ "$require_universal" -eq 1 ]]; then
     local app_name
     app_name="$(basename "$app_path" .app)"

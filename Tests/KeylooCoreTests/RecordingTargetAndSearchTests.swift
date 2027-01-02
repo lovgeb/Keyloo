@@ -33,7 +33,7 @@ private final class StubEventTapBackend: EventTapBackend {
 
 @MainActor
 final class RecordingTargetAndSearchTests: XCTestCase {
-    private func makeAppState(macros: [Macro], isAccessibilityTrusted: Bool = true) throws -> AppState {
+    private func makeAppState(macros: [Macro], isAccessibilityTrusted: Bool = true) async throws -> AppState {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("keyloo-recording-target-tests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
@@ -53,6 +53,7 @@ final class RecordingTargetAndSearchTests: XCTestCase {
             permissions: permissions,
             eventMonitor: eventMonitor
         )
+        await appState.waitForInitialLoad()
         appState.undoRedo.clear()
         appState.persistenceWriter.cancelPendingSave()
 
@@ -65,8 +66,8 @@ final class RecordingTargetAndSearchTests: XCTestCase {
         return appState
     }
 
-    func testStartAndStopRecordingTracksNewMacroTarget() throws {
-        let appState = try makeAppState(macros: [Macro(name: "Existing")])
+    func testStartAndStopRecordingTracksNewMacroTarget() async throws {
+        let appState = try await makeAppState(macros: [Macro(name: "Existing")])
         defer { appState.stopRecording() }
         XCTAssertNil(appState.activeRecordingTarget)
         XCTAssertNil(appState.recordingStore.activeTarget)
@@ -87,10 +88,10 @@ final class RecordingTargetAndSearchTests: XCTestCase {
         XCTAssertNil(appState.recordingStore.activeTarget)
     }
 
-    func testStartAndStopRecordingTracksAppendTarget() throws {
+    func testStartAndStopRecordingTracksAppendTarget() async throws {
         let first = Macro(name: "First")
         let second = Macro(name: "Second")
-        let appState = try makeAppState(macros: [first, second])
+        let appState = try await makeAppState(macros: [first, second])
         defer { appState.stopRecording() }
 
         appState.startRecording(into: first.id)
@@ -108,8 +109,8 @@ final class RecordingTargetAndSearchTests: XCTestCase {
         XCTAssertNil(appState.recordingStore.activeTarget)
     }
 
-    func testToggleQuickRecordStartsNewMacroAndStopsCleanly() throws {
-        let appState = try makeAppState(macros: [Macro(name: "Existing")])
+    func testToggleQuickRecordStartsNewMacroAndStopsCleanly() async throws {
+        let appState = try await makeAppState(macros: [Macro(name: "Existing")])
         defer { appState.stopRecording() }
 
         appState.toggleQuickRecord()

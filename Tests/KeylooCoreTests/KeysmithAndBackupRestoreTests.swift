@@ -5,15 +5,26 @@ import KeylooCore
 import KeylooEngine
 import XCTest
 
-private final class TestSecretStore: URLTriggerSecretStore {
-    var secret: String?
+private final class TestSecretStore: URLTriggerSecretStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _secret: String?
 
-    init(secret: String? = nil) {
-        self.secret = secret
+    var secret: String? {
+        get { lock.withLock { _secret } }
+        set { lock.withLock { _secret = newValue } }
     }
 
-    func loadSecret() throws -> String? { secret }
-    func saveSecret(_ secret: String) throws { self.secret = secret }
+    init(secret: String? = nil) {
+        self._secret = secret
+    }
+
+    func loadSecret() throws -> String? {
+        lock.withLock { _secret }
+    }
+
+    func saveSecret(_ secret: String) throws {
+        lock.withLock { _secret = secret }
+    }
 }
 
 private final class RecordingActionExecutor: MacroActionExecutor, @unchecked Sendable {
@@ -385,10 +396,12 @@ final class KeysmithAndBackupRestoreTests: XCTestCase {
             pasteboard: pasteboard,
             runner: runner
         )
+        await appState.waitForInitialLoad()
         appState.undoRedo.clear()
         appState.persistenceWriter.cancelPendingSave()
         appState.preferences.enableURLTriggers = true
         appState.preferences.confirmURLTriggers = false
+        await appState.waitForPendingURLTriggers()
 
         let writer = appState.persistenceWriter
         addTeardownBlock {

@@ -96,6 +96,7 @@ public enum QuickLauncherMatcher {
         let queryChars: [Character] = trimmed.isEmpty ? [] : Array(trimmed)
 
         let results: [QuickLauncherResult] = macros.compactMap { macro in
+            guard macro.isEnabled else { return nil }
             let contextMatchKind: QuickLauncherContextMatchKind
             if !macro.keyboardShortcutScope.isGlobal
                 && macro.keyboardShortcutScope.matchesContext(

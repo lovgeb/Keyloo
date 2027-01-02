@@ -6,7 +6,8 @@ extension AppState {
         title: String,
         message: String,
         primaryAction: AlertRecoveryAction? = nil,
-        secondaryAction: AlertRecoveryAction? = nil
+        secondaryAction: AlertRecoveryAction? = nil,
+        toggleOption: AlertToggleOption? = nil
     ) {
         AccessibilityAnnouncer.shared.announce("\(title). \(message)", priority: .high)
         onPresentAlert?(
@@ -14,7 +15,8 @@ extension AppState {
                 title: title,
                 message: message,
                 primaryAction: primaryAction,
-                secondaryAction: secondaryAction
+                secondaryAction: secondaryAction,
+                toggleOption: toggleOption
             )
         )
     }

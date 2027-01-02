@@ -42,8 +42,57 @@ rm -rf "$APP_DIR"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 cp "$BIN_PATH" "$MACOS_DIR/$APP_NAME"
 cp "Resources/Info.plist" "$CONTENTS_DIR/Info.plist"
+cp "Resources/Keyloo.sdef" "$RESOURCES_DIR/Keyloo.sdef"
 cp "$ICON_PATH" "$RESOURCES_DIR/AppIcon.icns"
 printf 'APPL????' > "$CONTENTS_DIR/PkgInfo"
+
+echo "==> Extracting AppIntents metadata"
+if ! xcrun --find appintentsmetadataprocessor >/dev/null 2>&1; then
+  echo "Error: xcrun appintentsmetadataprocessor not found (full Xcode toolchain required)" >&2
+  exit 1
+fi
+DEV_DIR="$(xcode-select -p)"
+TOOLCHAIN_DIR="$DEV_DIR/Toolchains/XcodeDefault.xctoolchain"
+SDK_ROOT="$(xcrun --sdk macosx --show-sdk-path)"
+APPINTENTS_SOURCES=()
+while IFS= read -r -d '' swift_file; do
+  APPINTENTS_SOURCES+=("$swift_file")
+done < <(find "Sources/Keyloo" -name '*.swift' -print0 | sort -z)
+if [[ ${#APPINTENTS_SOURCES[@]} -eq 0 ]]; then
+  echo "Error: no Swift source files found under Sources/Keyloo" >&2
+  exit 1
+fi
+if [[ "$BUILD_UNIVERSAL" == "1" ]]; then
+  APPINTENTS_ARCHES=("arm64" "x86_64")
+else
+  APPINTENTS_ARCHES=("$(uname -m)")
+fi
+APPINTENTS_STAGE_DIR="$BUILD_DIR/appintents-metadata"
+rm -rf "$APPINTENTS_STAGE_DIR"
+for arch in "${APPINTENTS_ARCHES[@]}"; do
+  ARCH_OUT="$APPINTENTS_STAGE_DIR/$arch"
+  mkdir -p "$ARCH_OUT"
+  xcrun appintentsmetadataprocessor \
+    --output "$ARCH_OUT" \
+    --toolchain-dir "$TOOLCHAIN_DIR" \
+    --module-name "$APP_NAME" \
+    --sdk-root "$SDK_ROOT" \
+    --platform-family macOS \
+    --deployment-target 13.0 \
+    --target-triple "${arch}-apple-macosx13.0" \
+    --binary-file "$BIN_PATH" \
+    --source-files "${APPINTENTS_SOURCES[@]}"
+  if [[ ! -d "$ARCH_OUT/Metadata.appintents" ]]; then
+    echo "Error: Metadata.appintents was not generated for arch $arch" >&2
+    exit 1
+  fi
+done
+cp -R "$APPINTENTS_STAGE_DIR/${APPINTENTS_ARCHES[0]}/Metadata.appintents" "$RESOURCES_DIR/Metadata.appintents"
+rm -rf "$APPINTENTS_STAGE_DIR"
+if [[ ! -d "$RESOURCES_DIR/Metadata.appintents" ]]; then
+  echo "Error: Metadata.appintents was not generated in $RESOURCES_DIR" >&2
+  exit 1
+fi
 
 if [[ -n "${RELEASE_VERSION:-}" ]]; then
   VERSION_CLEAN="$(bash scripts/validate.sh semver "$RELEASE_VERSION")"

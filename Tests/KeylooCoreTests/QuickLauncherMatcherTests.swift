@@ -574,4 +574,44 @@ final class QuickLauncherMatcherTests: XCTestCase {
         }
         return score
     }
+
+    func testDisabledMacrosAreExcludedFromQuickLauncherResults() {
+        let shortcut = Keystroke(key: .d, modifiers: [.control, .option, .command])
+        let enabledMacro = Macro(
+            name: "Deploy Active",
+            keyboardShortcut: shortcut,
+            keyboardShortcutScope: .global,
+            isEnabled: true
+        )
+        let disabledMacro = Macro(
+            name: "Deploy Paused",
+            keyboardShortcut: shortcut,
+            keyboardShortcutScope: .app(bundleID: "com.apple.Notes", appName: "Notes"),
+            isEnabled: false
+        )
+
+        let emptyQueryResults = QuickLauncherMatcher.match(
+            query: "",
+            in: [enabledMacro, disabledMacro],
+            activeAppBundleID: "com.apple.Notes",
+            activeWebsiteHost: nil
+        )
+        XCTAssertEqual(emptyQueryResults.map(\.macro.id), [enabledMacro.id])
+
+        let nameQueryResults = QuickLauncherMatcher.match(
+            query: "Deploy",
+            in: [enabledMacro, disabledMacro],
+            activeAppBundleID: "com.apple.Notes",
+            activeWebsiteHost: nil
+        )
+        XCTAssertEqual(nameQueryResults.map(\.macro.id), [enabledMacro.id])
+
+        let disabledOnlyQuery = QuickLauncherMatcher.match(
+            query: "Paused",
+            in: [enabledMacro, disabledMacro],
+            activeAppBundleID: "com.apple.Notes",
+            activeWebsiteHost: nil
+        )
+        XCTAssertTrue(disabledOnlyQuery.isEmpty)
+    }
 }
