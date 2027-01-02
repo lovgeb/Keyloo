@@ -6,6 +6,13 @@ public enum AppActivationMode: Equatable, Sendable {
     case accessory
 }
 
+/// Initial window routing decision evaluated when Keyloo finishes launching.
+public enum LaunchWindowRoute: Equatable, Sendable {
+    case onboarding
+    case mainWindow
+    case menuBarOnly
+}
+
 /// System login-item registration state reflected in Settings.
 public enum LoginItemState: Equatable, Sendable {
     case disabled
@@ -24,15 +31,50 @@ public enum LoginItemState: Equatable, Sendable {
 }
 
 /// Pure policy helpers governing dynamic `LSUIElement` activation mode, window close behavior,
-/// and entry-point guardrails so Keyloo never becomes unreachable.
+/// first-launch onboarding routing, and entry-point guardrails so Keyloo never becomes unreachable.
 public enum BackgroundModePolicy {
-    /// Returns `.regular` whenever a standard window (editor or Settings) is visible or the menu bar icon is disabled,
-    /// and `.accessory` when running purely in the menu bar.
+    /// Returns `true` when Keyloo should present the guided onboarding window at launch.
+    /// Skips onboarding once completed, or when an existing user upgrades with saved preferences
+    /// and Accessibility permission already granted.
+    public static func shouldShowOnboardingAtLaunch(
+        hasCompletedOnboarding: Bool,
+        hasStoredPreferences: Bool,
+        isAccessibilityTrusted: Bool
+    ) -> Bool {
+        if hasCompletedOnboarding {
+            return false
+        }
+        if hasStoredPreferences && isAccessibilityTrusted {
+            return false
+        }
+        return true
+    }
+
+    /// Determines which window (if any) Keyloo should open when finishing launch.
+    public static func launchWindowRoute(
+        hasCompletedOnboarding: Bool,
+        hasStoredPreferences: Bool,
+        isAccessibilityTrusted: Bool,
+        showMenuBarIcon: Bool
+    ) -> LaunchWindowRoute {
+        if shouldShowOnboardingAtLaunch(
+            hasCompletedOnboarding: hasCompletedOnboarding,
+            hasStoredPreferences: hasStoredPreferences,
+            isAccessibilityTrusted: isAccessibilityTrusted
+        ) {
+            return .onboarding
+        }
+        return showMenuBarIcon ? .menuBarOnly : .mainWindow
+    }
+
+    /// Returns `.regular` whenever a standard window (editor, Settings, or onboarding) is visible
+    /// or the menu bar icon is disabled, and `.accessory` when running purely in the menu bar.
     public static func activationMode(
         hasVisibleStandardWindow: Bool,
+        hasVisibleOnboardingWindow: Bool = false,
         showMenuBarIcon: Bool
     ) -> AppActivationMode {
-        if hasVisibleStandardWindow || !showMenuBarIcon {
+        if hasVisibleStandardWindow || hasVisibleOnboardingWindow || !showMenuBarIcon {
             return .regular
         }
         return .accessory

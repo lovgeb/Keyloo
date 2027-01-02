@@ -159,6 +159,7 @@ public final class AppState {
 
     public var onShowMainWindow: (() -> Void)?
     public var onShowPreferences: (() -> Void)?
+    public var onShowOnboarding: (() -> Void)?
     public var onShowQuickLauncher: (() -> Void)?
     public var onHideQuickLauncher: (() -> Void)?
     public var onShowConflictPalette: (() -> Void)?
@@ -172,6 +173,7 @@ public final class AppState {
     public var isMainWindowKey: (() -> Bool)?
 
     public private(set) var activeAppWhenRepeatOpened: AppReference?
+    public private(set) var hasStoredPreferencesPayload: Bool = false
 
     public static let concealedPasteboardType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
     public static let transientPasteboardType = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
@@ -384,7 +386,7 @@ public final class AppState {
             self.handleMacroRunError(error)
         }
 
-        // React to permission changes to start event tap automatically
+        // React to permission changes to start event tap automatically and refresh menu bar status
         permissions.$isAccessibilityTrusted
             .removeDuplicates()
             .sink { [weak self] trusted in
@@ -397,6 +399,7 @@ public final class AppState {
                 } else {
                     self.eventMonitor.stop()
                 }
+                self.onStatusIconStateChanged?()
             }
             .store(in: &cancellables)
 
@@ -744,6 +747,7 @@ public final class AppState {
         else {
             return
         }
+        hasStoredPreferencesPayload = true
         preferences = decoded
 
         if let legacy = try? JSONDecoder().decode(LegacyURLTriggerSecretPayload.self, from: data),
@@ -769,6 +773,12 @@ public final class AppState {
     private func savePreferences(_ prefs: KeylooPreferences) {
         if let data = try? JSONEncoder().encode(prefs) {
             userDefaults.set(data, forKey: preferencesKey)
+        }
+    }
+
+    public func markOnboardingCompleted() {
+        if !preferences.hasCompletedOnboarding {
+            preferences.hasCompletedOnboarding = true
         }
     }
 
