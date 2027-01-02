@@ -338,7 +338,7 @@ final class ActionParameterEditingTests: XCTestCase {
     }
 
     @MainActor
-    func testAppStateEmitsToastOnNilConversionsWithoutRecordingUndo() throws {
+    func testAppStateEmitsToastOnNilConversionsWithoutRecordingUndo() async throws {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("keyloo-conversion-tests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
@@ -364,6 +364,7 @@ final class ActionParameterEditingTests: XCTestCase {
             persistence: persistence,
             persistenceDebounceInterval: 60.0
         )
+        await appState.waitForInitialLoad()
         appState.undoRedo.clear()
         appState.persistenceWriter.cancelPendingSave()
 

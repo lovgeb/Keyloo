@@ -179,6 +179,7 @@ public final class PreferencesStore: ObservableObject {
         }
     }
     @Published public var loginItemState: LoginItemState = .disabled
+    @Published public var urlTriggerKeychainError: String?
 
     /// Monotonically incremented whenever any global hotkey preference changes.
     public private(set) var globalHotkeyRevision: UInt64 = 0

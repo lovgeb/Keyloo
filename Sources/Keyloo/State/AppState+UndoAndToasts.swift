@@ -9,6 +9,7 @@ extension AppState {
     }
 
     func performUndo(showConfirmationToast: Bool, preferredSelectionID: UUID? = nil) {
+        guard hasCompletedInitialMacroLoad else { return }
         guard let restored = undoRedo.undo(currentState: macros) else {
             if !showConfirmationToast { dismissToast() }
             return
@@ -30,6 +31,7 @@ extension AppState {
     }
 
     public func redo() {
+        guard hasCompletedInitialMacroLoad else { return }
         guard let restored = undoRedo.redo(currentState: macros) else { return }
         macros = restored
         libraryStore.incrementShortcutRevision()

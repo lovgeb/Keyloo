@@ -104,6 +104,21 @@ public final class DebouncedMacroPersistence: @unchecked Sendable {
         }
     }
 
+    /// Cancels any pending debounce timer and asynchronously writes `macros` on the serial writer
+    /// queue after any in-flight write finishes, without blocking the calling thread.
+    public func saveImmediatelyAsync(_ macros: [Macro]) {
+        lock.withLock {
+            pendingMacros = macros
+            generation &+= 1
+            pendingWorkItem?.cancel()
+            pendingWorkItem = nil
+        }
+
+        writeQueue.async { [weak self] in
+            self?.drainPendingWriteOnQueue(expectedGeneration: nil)
+        }
+    }
+
     /// Cancels any pending debounce timer and synchronously flushes any in-flight and pending writes
     /// on the serial writer queue before returning.
     /// Returns `nil` if no pending snapshot remained to write.

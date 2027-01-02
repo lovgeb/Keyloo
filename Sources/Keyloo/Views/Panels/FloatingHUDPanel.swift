@@ -460,8 +460,9 @@ private struct FloatingHUDView: View {
         }
     }
 
+    @ViewBuilder
     private func toastContent(_ message: String) -> some View {
-        HStack(spacing: 10) {
+        let messageRow = HStack(spacing: 10) {
             Image(systemName: "info.circle.fill")
                 .font(KeylooTypography.controlIcon)
                 .foregroundColor(KeylooTheme.accentText)
@@ -470,7 +471,38 @@ private struct FloatingHUDView: View {
                 .font(KeylooTypography.calloutMedium)
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
+        }
+
+        if let actionTitle = feedbackStore.statusActionTitle,
+            let action = feedbackStore.statusAction
+        {
+            let actionButton = Button(actionTitle) {
+                action()
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(KeylooTheme.accentFill)
+            .controlSize(.small)
+            .accessibilityLabel(actionTitle)
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: metrics.controlSpacing) {
+                    messageRow
+                    Spacer(minLength: metrics.compactSpacing)
+                    actionButton
+                }
+                VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+                    messageRow
+                    HStack {
+                        Spacer(minLength: 0)
+                        actionButton
+                    }
+                }
+            }
+        } else {
+            HStack(spacing: 10) {
+                messageRow
+                Spacer(minLength: 0)
+            }
         }
     }
 
