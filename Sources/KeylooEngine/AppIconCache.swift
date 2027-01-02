@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Foundation
+import KeylooCore
 
 /// Cache state for a given application bundle identifier.
 public enum AppIconCacheState: Equatable, Sendable {
@@ -240,6 +241,12 @@ public final class AppIconCache: ObservableObject {
             startWebBrowsersLoad()
         }
         return webBrowsers
+    }
+
+    /// Resolves a browser bundle identifier to a friendly display name using the cached
+    /// `installedWebBrowsers()` list without performing synchronous workspace IPC.
+    public func browserDisplayName(forBundleID bundleID: String?) -> String? {
+        BrowserDisplayNameResolver.resolve(bundleID: bundleID, in: installedWebBrowsers())
     }
 
     // MARK: - Background Icon Loading

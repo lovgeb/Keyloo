@@ -329,7 +329,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         macroMenu.addItem(recItem)
         let cyborgKey = menuKeyEquivalent(for: appState.preferences.cyborgContinueHotkey)
         let continueCyborgItem = NSMenuItem(
-            title: "Continue Cyborg Wait",
+            title: KeylooTerminology.resumePausedMacro,
             action: #selector(menuContinueCyborgWait),
             keyEquivalent: cyborgKey.key
         )
@@ -513,7 +513,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         if appState.runner.isWaitingForCyborg {
             let cyborgKey = menuKeyEquivalent(for: appState.preferences.cyborgContinueHotkey)
             let continueItem = NSMenuItem(
-                title: "Continue Cyborg Wait",
+                title: KeylooTerminology.resumePausedMacro,
                 action: #selector(menuContinueCyborgWait),
                 keyEquivalent: cyborgKey.key
             )

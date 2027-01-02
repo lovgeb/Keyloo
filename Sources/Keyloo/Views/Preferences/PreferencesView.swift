@@ -221,8 +221,8 @@ public struct PreferencesView: View {
                     globalActions: allGlobalActions
                 )
                 requiredHotkeyRow(
-                    "Continue Cyborg Wait",
-                    actionName: "Continue Cyborg Wait",
+                    KeylooTerminology.resumePausedMacro,
+                    actionName: KeylooTerminology.resumePausedMacro,
                     keystroke: $preferencesStore.preferences.cyborgContinueHotkey,
                     currentKeystroke: preferencesStore.preferences.cyborgContinueHotkey,
                     macros: macros,

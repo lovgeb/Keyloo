@@ -559,7 +559,7 @@ public struct ActionRowView: View, Equatable {
         case .menuBarItemSelect(let itemTitle, let path):
             VStack(alignment: .leading, spacing: metrics.compactSpacing) {
                 LabeledFieldRow(
-                    "Status item:",
+                    KeylooTerminology.menuBarItemFieldLabel,
                     labelFont: KeylooTypography.callout,
                     labelColor: .secondary,
                     spacing: metrics.compactSpacing
@@ -836,7 +836,7 @@ public struct ActionRowView: View, Equatable {
                     )
                 ) {
                     if !targetExists {
-                        Text("Missing Macro (\(targetID.uuidString.prefix(8)))").tag(targetID)
+                        Text(KeylooTerminology.deletedMacro).tag(targetID)
                     }
                     ForEach(otherMacros) { m in
                         Text(m.name).tag(m.id)

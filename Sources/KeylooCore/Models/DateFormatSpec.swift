@@ -62,6 +62,59 @@ public enum DateFormatPart: Codable, Hashable, Sendable {
         }
     }
 
+    public var tokenLabel: String {
+        switch self {
+        case .weekdayShort: return "Weekday (Short)"
+        case .weekdayFull: return "Weekday (Full)"
+        case .monthNumeric: return "Month (1-12)"
+        case .monthPadded: return "Month (01-12)"
+        case .monthShort: return "Month (Short)"
+        case .monthFull: return "Month (Full)"
+        case .dayNumeric: return "Day (1-31)"
+        case .dayPadded: return "Day (01-31)"
+        case .yearTwoDigit: return "Year (2-digit)"
+        case .yearFull: return "Year (4-digit)"
+        case .hour24: return "Hour (24h)"
+        case .hour12: return "Hour (12h)"
+        case .minute: return "Minute"
+        case .second: return "Second"
+        case .amPm: return "AM/PM"
+        case .literal(let text): return text
+        }
+    }
+
+    public var tokenTooltip: String {
+        switch self {
+        case .weekdayShort: return "Abbreviated weekday name (e.g. Mon)"
+        case .weekdayFull: return "Full weekday name (e.g. Monday)"
+        case .monthNumeric: return "Month number without leading zero (1-12)"
+        case .monthPadded: return "Two-digit month with leading zero (01-12)"
+        case .monthShort: return "Abbreviated month name (e.g. Dec)"
+        case .monthFull: return "Full month name (e.g. December)"
+        case .dayNumeric: return "Day of month without leading zero (1-31)"
+        case .dayPadded: return "Two-digit day of month with leading zero (01-31)"
+        case .yearTwoDigit: return "Two-digit year (e.g. 26)"
+        case .yearFull: return "Four-digit year (e.g. 2026)"
+        case .hour24: return "24-hour clock with leading zero (00-23)"
+        case .hour12: return "12-hour clock without leading zero (1-12)"
+        case .minute: return "Two-digit minute with leading zero (00-59)"
+        case .second: return "Two-digit second with leading zero (00-59)"
+        case .amPm: return "AM or PM period indicator for 12-hour time"
+        case .literal(let text): return text.isEmpty ? "Empty literal text" : "Literal text \"\(text)\""
+        }
+    }
+
+    public func liveExample(
+        for date: Date = Date(),
+        locale: Locale = Locale(identifier: "en_US_POSIX"),
+        timeZone: TimeZone = .current
+    ) -> String {
+        if case .literal(let text) = self {
+            return text
+        }
+        return DateFormatSpec(parts: [self]).format(date, locale: locale, timeZone: timeZone)
+    }
+
     public var accessibleTokenName: String {
         switch self {
         case .literal(let text):
@@ -91,7 +144,7 @@ public enum DateFormatPart: Codable, Hashable, Sendable {
                 return text
             }
         default:
-            return displayLabel
+            return tokenLabel
         }
     }
 }

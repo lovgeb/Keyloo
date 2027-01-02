@@ -74,12 +74,12 @@ public enum MacroActionKind: Codable, Hashable, Sendable {
         case .pasteText: return "Paste"
         case .systemClick: return "Click"
         case .menuItemClick: return "Click Menu Item"
-        case .menuBarItemSelect: return "Menu Bar Item"
+        case .menuBarItemSelect: return KeylooTerminology.menuBarItem
         case .dockItemClick: return "Dock Item"
         case .activateApp: return "Activate App"
         case .insertDate: return "Insert Date"
         case .manualWait: return "Wait"
-        case .cyborgWait: return "Pause for User"
+        case .cyborgWait: return KeylooTerminology.pauseForUser
         case .executeAppleScript: return "Run AppleScript"
         case .executeAppleShortcut: return "Run Shortcut"
         case .executeMacro: return "Run Macro"
@@ -107,7 +107,9 @@ public enum MacroActionKind: Codable, Hashable, Sendable {
         }
     }
 
-    public var summary: String {
+    public var summary: String { summary(browserNameLookup: nil) }
+
+    public func summary(browserNameLookup: ((String) -> String?)?) -> String {
         switch self {
         case .systemKeystroke(let keystroke):
             return "Press \(keystroke.displayString)"
@@ -182,7 +184,11 @@ public enum MacroActionKind: Codable, Hashable, Sendable {
             if let browserID = browserBundleID?.trimmingCharacters(in: .whitespacesAndNewlines),
                 !browserID.isEmpty
             {
-                return "\(base) in \(browserID)"
+                let browserName = BrowserDisplayNameResolver.displayName(
+                    for: browserID,
+                    lookup: { browserNameLookup?($0) }
+                )
+                return "\(base) in \(browserName)"
             }
             return base
         }
@@ -416,6 +422,10 @@ public struct MacroAction: Identifiable, Codable, Hashable, Sendable {
     }
 
     public var summary: String { kind.summary }
+
+    public func summary(browserNameLookup: ((String) -> String?)?) -> String {
+        kind.summary(browserNameLookup: browserNameLookup)
+    }
 
     /// Returns a copy with `waitBeforeSeconds` clamped via `MacroLimits.clampWaitSeconds`.
     public func updatingWaitBeforeSeconds(_ seconds: Double) -> MacroAction {

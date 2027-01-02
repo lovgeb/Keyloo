@@ -69,9 +69,9 @@ final class DateFormatAndURLTests: XCTestCase {
     }
 
     func testDateFormatPartAccessibleTokenNames() {
-        XCTAssertEqual(DateFormatPart.yearFull.accessibleTokenName, "YYYY")
-        XCTAssertEqual(DateFormatPart.monthPadded.accessibleTokenName, "MM")
-        XCTAssertEqual(DateFormatPart.dayPadded.accessibleTokenName, "DD")
+        XCTAssertEqual(DateFormatPart.yearFull.accessibleTokenName, "Year (4-digit)")
+        XCTAssertEqual(DateFormatPart.monthPadded.accessibleTokenName, "Month (01-12)")
+        XCTAssertEqual(DateFormatPart.dayPadded.accessibleTokenName, "Day (01-31)")
         XCTAssertEqual(DateFormatPart.literal(" ").accessibleTokenName, "space")
         XCTAssertEqual(DateFormatPart.literal("").accessibleTokenName, "space")
         XCTAssertEqual(DateFormatPart.literal("  ").accessibleTokenName, "2 spaces")
@@ -165,7 +165,12 @@ final class DateFormatAndURLTests: XCTestCase {
 
         let openAction = MacroAction(
             kind: .openURL(urlString: "https://example.com", browserBundleID: "com.apple.Safari"))
-        XCTAssertTrue(openAction.summary.contains("com.apple.Safari"))
+        XCTAssertFalse(openAction.summary.contains("com.apple.Safari"))
+        XCTAssertTrue(openAction.summary.contains(KeylooTerminology.unavailableBrowser))
+        XCTAssertEqual(
+            openAction.summary(browserNameLookup: { $0 == "com.apple.Safari" ? "Safari" : nil }),
+            "Open https://example.com in Safari"
+        )
     }
 
     func testMacroLegacyJSONDecodingDefaultsAllowURLTriggerFalseAndClampsValues() throws {

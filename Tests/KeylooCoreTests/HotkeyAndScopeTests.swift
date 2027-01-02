@@ -417,8 +417,8 @@ final class HotkeyAndScopeTests: XCTestCase {
         XCTAssertTrue(recognizer.handleKeystroke(customShortcut))
         XCTAssertEqual(cyborgContinueCount, 3)
 
-        // HotkeyValidator flags conflicts against Continue Cyborg Wait reserved global action
-        let reserved = [(name: "Continue Cyborg Wait", keystroke: customShortcut)]
+        // HotkeyValidator flags conflicts against Resume Paused Macro reserved global action
+        let reserved = [(name: KeylooTerminology.resumePausedMacro, keystroke: customShortcut)]
         let conflicts = HotkeyValidator.validate(
             customShortcut,
             scope: .global,
@@ -426,7 +426,7 @@ final class HotkeyAndScopeTests: XCTestCase {
             against: [],
             globalActions: reserved
         )
-        XCTAssertEqual(conflicts, [.reservedGlobalAction(actionName: "Continue Cyborg Wait")])
+        XCTAssertEqual(conflicts, [.reservedGlobalAction(actionName: KeylooTerminology.resumePausedMacro)])
     }
 
     func testNonMatchingKeystrokeDispatchLatencyAcross500Macros() {

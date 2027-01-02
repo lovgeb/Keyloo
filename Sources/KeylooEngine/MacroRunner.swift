@@ -35,10 +35,10 @@ public enum MacroRunnerError: LocalizedError, Equatable {
             return "Could not find or launch \"\(name)\"."
         case .invalidURL(let url):
             return "Invalid URL (only http:// and https:// URLs are allowed): \(url)"
-        case .invalidBrowser(let bundleID):
-            return "Cannot open URL in unverified browser \"\(bundleID)\"."
-        case .macroNotFound(let id):
-            return "Referenced macro (\(id.uuidString.prefix(8))) was not found."
+        case .invalidBrowser:
+            return "Cannot open URL: \(KeylooTerminology.unavailableBrowser)."
+        case .macroNotFound:
+            return "The referenced macro was deleted or could not be found."
         case .recursiveMacroCycle:
             return "Stopped to prevent an infinite macro recursion loop."
         case .executionLimitExceeded(let reason):
@@ -1199,7 +1199,9 @@ public final class MacroRunner: ObservableObject {
                 }
                 activeRootActionID = action.id
                 activeRootStepIndex = index + 1
-                activeRootActionSummary = action.kind.summary
+                activeRootActionSummary = action.kind.summary(browserNameLookup: {
+                    AppIconCache.shared.browserDisplayName(forBundleID: $0)
+                })
             }
             if executedCount >= MacroLimits.maxTotalExecutedActions {
                 throw MacroRunnerError.executionLimitExceeded(

@@ -295,7 +295,7 @@ final class HotkeyCaptureCoordinatorTests: XCTestCase {
         appState.preferences.runLastRecordedHotkey = nil
         appState.preferences.repeatLastRecordedHotkey = nil
         XCTAssertTrue(appState.shortcutRecognizer.globalActions.isEmpty)
-        XCTAssertEqual(appState.globalActionDefinitions.map(\.name), ["Continue Cyborg Wait"])
+        XCTAssertEqual(appState.globalActionDefinitions.map(\.name), [KeylooTerminology.resumePausedMacro])
     }
 
     func testHotkeyRecorderViewTypedInitializersAndModes() {

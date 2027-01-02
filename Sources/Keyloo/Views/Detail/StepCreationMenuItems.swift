@@ -68,7 +68,7 @@ public struct StepCreationMenuItems: View {
             Button("Wait") {
                 onSelectKind(.manualWait(seconds: 1.0))
             }
-            Button("Pause for User (Cyborg Wait)") {
+            Button(KeylooTerminology.pauseForUser) {
                 onSelectKind(
                     .cyborgWait(prompt: "Finish this step, then press Return", continueOnEnter: true)
                 )

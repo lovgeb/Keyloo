@@ -199,7 +199,7 @@ public final class PreferencesStore: ObservableObject {
         if let repeatLastRecordedHotkey = preferences.repeatLastRecordedHotkey {
             definitions.append(("Repeat Last Recorded", repeatLastRecordedHotkey))
         }
-        definitions.append(("Continue Cyborg Wait", preferences.cyborgContinueHotkey))
+        definitions.append((KeylooTerminology.resumePausedMacro, preferences.cyborgContinueHotkey))
         return definitions
     }
 }
