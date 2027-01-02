@@ -63,15 +63,53 @@ public struct LoadedMacroBundle: Equatable, Sendable {
     }
 }
 
+public struct RollingBackupSnapshot: Identifiable, Equatable, Hashable, Sendable {
+    public var id: String { url.lastPathComponent }
+    public var url: URL
+    public var createdAt: Date
+    public var fileSizeBytes: Int64
+
+    public init(url: URL, createdAt: Date, fileSizeBytes: Int64) {
+        self.url = url
+        self.createdAt = createdAt
+        self.fileSizeBytes = fileSizeBytes
+    }
+}
+
+private final class BackupSequenceCounter: @unchecked Sendable {
+    static let shared = BackupSequenceCounter()
+
+    private let lock = NSLock()
+    private var counter: UInt64 = 0
+
+    func next() -> UInt64 {
+        lock.withLock {
+            counter &+= 1
+            return counter
+        }
+    }
+}
+
 public struct MacroStorePersistence: Sendable {
     private static let storeDirectoryPermissionsMode = 0o700
     private static let storeFilePermissionsMode = 0o600
     private static let bundleReadChunkSize = 64 * 1024
+    public static let defaultMaxRollingBackups = 20
 
     public var fileURL: URL
+    public var rollingBackupDirectoryURL: URL
+    public var maxRollingBackups: Int
 
-    public init(fileURL: URL = Self.defaultStoreURL()) {
+    public init(
+        fileURL: URL = Self.defaultStoreURL(),
+        rollingBackupDirectoryURL: URL? = nil,
+        maxRollingBackups: Int = Self.defaultMaxRollingBackups
+    ) {
         self.fileURL = fileURL
+        self.rollingBackupDirectoryURL =
+            rollingBackupDirectoryURL
+            ?? fileURL.deletingLastPathComponent().appendingPathComponent("backups", isDirectory: true)
+        self.maxRollingBackups = max(1, maxRollingBackups)
     }
 
     public static func defaultStoreURL() -> URL {
@@ -84,8 +122,19 @@ public struct MacroStorePersistence: Sendable {
             .appendingPathComponent("macros.json")
     }
 
+    public static func defaultRollingBackupDirectoryURL() -> URL {
+        defaultStoreURL().deletingLastPathComponent().appendingPathComponent("backups", isDirectory: true)
+    }
+
+    /// Returns the most recent rolling backup snapshot URL, or a fallback path when no snapshots exist yet.
     public var rollingBackupURL: URL {
-        fileURL.deletingLastPathComponent().appendingPathComponent("macros.backup.json")
+        listRollingBackups().first?.url
+            ?? rollingBackupDirectoryURL.appendingPathComponent("macros.backup.json")
+    }
+
+    /// Lists timestamped local rolling backup snapshots sorted newest-first.
+    public func listRollingBackups() -> [RollingBackupSnapshot] {
+        Self.listRollingBackups(in: rollingBackupDirectoryURL)
     }
 
     public func load() throws -> [Macro] {
@@ -170,7 +219,11 @@ public struct MacroStorePersistence: Sendable {
         try Self.writeStagedProtectedData(data, to: stagedURL)
 
         if FileManager.default.fileExists(atPath: fileURL.path) {
-            Self.rotateRollingBackup(from: fileURL, to: rollingBackupURL)
+            Self.rotateRollingBackup(
+                from: fileURL,
+                into: rollingBackupDirectoryURL,
+                maxBackups: maxRollingBackups
+            )
         }
 
         try Self.posixRename(from: stagedURL, to: fileURL)
@@ -231,12 +284,27 @@ public struct MacroStorePersistence: Sendable {
             if let storeError = keylooError as? MacroStoreError {
                 throw storeError
             }
-            if ext == "json", let keysmithResult = try? KeysmithImportAdapter.decode(data: data) {
-                return LoadedMacroBundle(
-                    bundle: keysmithResult.bundle,
-                    sourceFormat: .keysmith,
-                    unsupportedActionWarnings: keysmithResult.unsupportedActionWarnings
-                )
+            if ext == "json" {
+                if let rawMacros = try? decoder.decode([Macro].self, from: data) {
+                    if rawMacros.count > MacroLimits.maxMacrosPerBundle {
+                        throw MacroStoreError.tooManyMacrosInBundle(
+                            count: rawMacros.count,
+                            maxCount: MacroLimits.maxMacrosPerBundle
+                        )
+                    }
+                    return LoadedMacroBundle(
+                        bundle: MacroExportBundle(macros: Self.deduplicateIDs(rawMacros)),
+                        sourceFormat: .keyloo,
+                        unsupportedActionWarnings: []
+                    )
+                }
+                if let keysmithResult = try? KeysmithImportAdapter.decode(data: data) {
+                    return LoadedMacroBundle(
+                        bundle: keysmithResult.bundle,
+                        sourceFormat: .keysmith,
+                        unsupportedActionWarnings: keysmithResult.unsupportedActionWarnings
+                    )
+                }
             }
             throw keylooError
         }
@@ -407,7 +475,79 @@ public struct MacroStorePersistence: Sendable {
         return data
     }
 
-    private static func ensureStoreDirectory(at directory: URL) throws {
+    internal static func writeAtomicallyProtected(_ data: Data, to url: URL) throws {
+        let directory = url.deletingLastPathComponent()
+        let stagedURL = directory.appendingPathComponent(".\(url.lastPathComponent).tmp-\(UUID().uuidString)")
+        var stagedMoved = false
+        defer {
+            if !stagedMoved {
+                try? FileManager.default.removeItem(at: stagedURL)
+            }
+        }
+        try writeStagedProtectedData(data, to: stagedURL)
+        try posixRename(from: stagedURL, to: url)
+        stagedMoved = true
+    }
+
+    internal static func isSymbolicLink(at url: URL) -> Bool {
+        var fileStat = stat()
+        let rc: Int32 = url.withUnsafeFileSystemRepresentation { pathPtr in
+            guard let pathPtr else { return -1 }
+            return lstat(pathPtr, &fileStat)
+        }
+        guard rc == 0 else { return false }
+        return (fileStat.st_mode & S_IFMT) == S_IFLNK
+    }
+
+    internal static func readRegularFileData(at url: URL) throws -> Data? {
+        guard url.isFileURL else {
+            throw MacroSyncError.unsupportedSyncFileType(url.absoluteString)
+        }
+
+        var openErrno: Int32 = 0
+        let fd: Int32 = url.withUnsafeFileSystemRepresentation { pathPtr in
+            guard let pathPtr else {
+                openErrno = EINVAL
+                return -1
+            }
+            let descriptor = open(pathPtr, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+            if descriptor < 0 {
+                openErrno = errno
+            }
+            return descriptor
+        }
+        if fd < 0 {
+            switch openErrno {
+            case ENOENT:
+                return nil
+            case ELOOP, EISDIR, ENXIO, EOPNOTSUPP:
+                throw MacroSyncError.unsupportedSyncFileType(url.path)
+            default:
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(openErrno))
+            }
+        }
+        defer { close(fd) }
+
+        var fileStat = stat()
+        guard fstat(fd, &fileStat) == 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        guard (fileStat.st_mode & S_IFMT) == S_IFREG else {
+            throw MacroSyncError.unsupportedSyncFileType(url.path)
+        }
+
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+        var data = Data()
+        if fileStat.st_size > 0 && fileStat.st_size <= Int64(Int.max) {
+            data.reserveCapacity(Int(fileStat.st_size))
+        }
+        while let chunk = try handle.read(upToCount: bundleReadChunkSize), !chunk.isEmpty {
+            data.append(chunk)
+        }
+        return data
+    }
+
+    internal static func ensureStoreDirectory(at directory: URL) throws {
         try FileManager.default.createDirectory(
             at: directory,
             withIntermediateDirectories: true,
@@ -483,9 +623,73 @@ public struct MacroStorePersistence: Sendable {
         }
     }
 
-    private static func rotateRollingBackup(from sourceURL: URL, to backupURL: URL) {
-        let directory = backupURL.deletingLastPathComponent()
-        let tempBackupURL = directory.appendingPathComponent(
+    private static func listRollingBackups(in directory: URL) -> [RollingBackupSnapshot] {
+        guard
+            let urls = try? FileManager.default.contentsOfDirectory(
+                at: directory,
+                includingPropertiesForKeys: [.contentModificationDateKey, .creationDateKey, .fileSizeKey],
+                options: [.skipsHiddenFiles]
+            )
+        else {
+            return []
+        }
+
+        let snapshots: [RollingBackupSnapshot] = urls.compactMap { url in
+            guard url.pathExtension.lowercased() == "json",
+                !url.lastPathComponent.hasPrefix(".")
+            else {
+                return nil
+            }
+            let values = try? url.resourceValues(
+                forKeys: [.contentModificationDateKey, .creationDateKey, .fileSizeKey]
+            )
+            let createdAt =
+                Self.parseBackupTimestamp(from: url.lastPathComponent)
+                ?? values?.contentModificationDate
+                ?? values?.creationDate
+                ?? Date.distantPast
+            let fileSize = Int64(values?.fileSize ?? 0)
+            return RollingBackupSnapshot(url: url, createdAt: createdAt, fileSizeBytes: fileSize)
+        }
+
+        return snapshots.sorted { lhs, rhs in
+            if lhs.url.lastPathComponent != rhs.url.lastPathComponent {
+                return lhs.url.lastPathComponent > rhs.url.lastPathComponent
+            }
+            return lhs.createdAt > rhs.createdAt
+        }
+    }
+
+    private static func parseBackupTimestamp(from filename: String) -> Date? {
+        guard filename.hasPrefix("macros-") else { return nil }
+        let remainder = filename.dropFirst("macros-".count)
+        let components = remainder.split(separator: "-")
+        guard components.count >= 3 else { return nil }
+        let stamp = "\(components[0])-\(components[1])-\(components[2])"
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyyMMdd-HHmmss-SSS"
+        return formatter.date(from: stamp)
+    }
+
+    private static func rotateRollingBackup(from sourceURL: URL, into backupDirectory: URL, maxBackups: Int) {
+        do {
+            try ensureStoreDirectory(at: backupDirectory)
+        } catch {
+            return
+        }
+
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyyMMdd-HHmmss-SSS"
+        let timestamp = formatter.string(from: Date())
+        let sequence = String(format: "%06llu", BackupSequenceCounter.shared.next())
+        let suffix = UUID().uuidString.prefix(8).lowercased()
+        let backupURL = backupDirectory.appendingPathComponent("macros-\(timestamp)-\(sequence)-\(suffix).json")
+
+        let tempBackupURL = backupDirectory.appendingPathComponent(
             ".\(backupURL.lastPathComponent).tmp-\(UUID().uuidString)"
         )
         var tempBackupMoved = false
@@ -511,6 +715,7 @@ public struct MacroStorePersistence: Sendable {
                     [.posixPermissions: storeFilePermissionsMode],
                     ofItemAtPath: backupURL.path
                 )
+                pruneRollingBackups(in: backupDirectory, maxBackups: maxBackups)
                 return
             } catch {
                 try? FileManager.default.removeItem(at: tempBackupURL)
@@ -525,8 +730,18 @@ public struct MacroStorePersistence: Sendable {
             )
             try posixRename(from: tempBackupURL, to: backupURL)
             tempBackupMoved = true
+            pruneRollingBackups(in: backupDirectory, maxBackups: maxBackups)
         } catch {
             // Best-effort rolling backup rotation; primary save still proceeds atomically.
+        }
+    }
+
+    private static func pruneRollingBackups(in backupDirectory: URL, maxBackups: Int) {
+        let limit = max(1, maxBackups)
+        let snapshots = listRollingBackups(in: backupDirectory)
+        guard snapshots.count > limit else { return }
+        for stale in snapshots.dropFirst(limit) {
+            try? FileManager.default.removeItem(at: stale.url)
         }
     }
 
