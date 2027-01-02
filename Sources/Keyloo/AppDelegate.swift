@@ -5,11 +5,18 @@ import SwiftUI
 @MainActor
 public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate, NSMenuItemValidation
 {
-    public let appState = AppState()
+    internal enum StatusIconState: Equatable {
+        case idle
+        case recording
+        case running
+    }
+
+    public let appState: AppState
 
     private var statusItem: NSStatusItem?
-    private var statusMenu: NSMenu?
-    private var runMacrosSubmenu: NSMenu?
+    internal var statusMenu: NSMenu?
+    internal var runMacrosSubmenu: NSMenu?
+    internal var lastRenderedStatusIconState: StatusIconState?
     private var continueCyborgMenuItem: NSMenuItem?
     private var mainWindow: NSWindow?
     private var preferencesWindow: NSWindow?
@@ -17,6 +24,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private var quickLauncherPanel: QuickLauncherPanel?
     private var conflictPalettePanel: ConflictPalettePanel?
     private var repeatMacroPanel: RepeatMacroPanel?
+
+    public override convenience init() {
+        self.init(appState: AppState())
+    }
+
+    public init(appState: AppState) {
+        self.appState = appState
+        super.init()
+    }
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         wireCallbacks()
@@ -396,12 +412,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
                 statusMenu = menu
             }
             updateStatusIcon()
-            rebuildStatusMenu()
         } else if let existing = statusItem {
             NSStatusBar.system.removeStatusItem(existing)
             statusItem = nil
             statusMenu = nil
             runMacrosSubmenu = nil
+            lastRenderedStatusIconState = nil
         }
         syncActivationPolicy()
     }
@@ -459,24 +475,45 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         }
     }
 
+    private func currentStatusIconState() -> StatusIconState {
+        if appState.recorder.isRecording {
+            return .recording
+        } else if appState.runner.isRunning {
+            return .running
+        } else {
+            return .idle
+        }
+    }
+
     private func updateStatusIcon() {
         guard let button = statusItem?.button else { return }
+        updateStatusIcon(on: button)
+    }
+
+    @discardableResult
+    internal func updateStatusIcon(on button: NSButton) -> Bool {
+        let nextState = currentStatusIconState()
+        guard nextState != lastRenderedStatusIconState else { return false }
+        lastRenderedStatusIconState = nextState
+
         let symbolName: String
         let description: String
-        if appState.recorder.isRecording {
+        switch nextState {
+        case .recording:
             symbolName = "record.circle.fill"
             description = "Keyloo (Recording)"
-        } else if appState.runner.isRunning {
+        case .running:
             symbolName = "play.circle.fill"
             description = "Keyloo (Running Macro)"
-        } else {
+        case .idle:
             symbolName = "command.square.fill"
             description = "Keyloo"
         }
         let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: description)
-        img?.isTemplate = !appState.recorder.isRecording
+        img?.isTemplate = nextState != .recording
         button.image = img
-        button.contentTintColor = appState.recorder.isRecording ? .systemRed : nil
+        button.contentTintColor = nextState == .recording ? .systemRed : nil
+        return true
     }
 
     public func menuNeedsUpdate(_ menu: NSMenu) {
@@ -485,11 +522,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         } else if menu === runMacrosSubmenu {
             populateRunMacrosSubmenu(menu)
         }
-    }
-
-    private func rebuildStatusMenu() {
-        guard let menu = statusMenu else { return }
-        populateStatusMenu(menu)
     }
 
     private func populateStatusMenu(_ menu: NSMenu) {
@@ -544,7 +576,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         let runSubmenuItem = NSMenuItem(title: "Run Macro", action: nil, keyEquivalent: "")
         let submenu = NSMenu(title: "Run Macro")
         submenu.delegate = self
-        populateRunMacrosSubmenu(submenu)
         runMacrosSubmenu = submenu
         runSubmenuItem.submenu = submenu
         menu.addItem(runSubmenuItem)
