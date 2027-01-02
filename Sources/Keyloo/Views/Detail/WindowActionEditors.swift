@@ -10,6 +10,18 @@ struct OptionalWindowTitleField: View {
     let onChange: @MainActor (String?) -> Void
     private var metrics = KeylooScaledMetrics()
 
+    init(
+        placeholder: String,
+        accessibilityLabel: String,
+        windowTitle: String?,
+        onChange: @escaping @MainActor (String?) -> Void
+    ) {
+        self.placeholder = placeholder
+        self.accessibilityLabel = accessibilityLabel
+        self.windowTitle = windowTitle
+        self.onChange = onChange
+    }
+
     var body: some View {
         LabeledFieldRow(
             "Window title:",
@@ -161,6 +173,20 @@ struct ManageWindowEditorView: View {
     let customBounds: CodableRect?
     let onUpdate: @MainActor (MacroActionKind, String?) -> Void
     private var metrics = KeylooScaledMetrics()
+
+    init(
+        app: AppReference?,
+        windowTitle: String?,
+        preset: WindowLayoutPreset,
+        customBounds: CodableRect?,
+        onUpdate: @escaping @MainActor (MacroActionKind, String?) -> Void
+    ) {
+        self.app = app
+        self.windowTitle = windowTitle
+        self.preset = preset
+        self.customBounds = customBounds
+        self.onUpdate = onUpdate
+    }
 
     private var resolvedBounds: CodableRect {
         WindowBoundsDefaults.sanitize(customBounds ?? WindowBoundsDefaults.customBounds)
