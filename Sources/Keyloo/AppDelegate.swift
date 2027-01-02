@@ -466,6 +466,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         if appState.recorder.isRecording {
             symbolName = "record.circle.fill"
             description = "Keyloo (Recording)"
+        } else if appState.recorder.isPickingElement {
+            symbolName = "scope"
+            description = "Keyloo (Picking Element)"
         } else if appState.runner.isRunning {
             symbolName = "play.circle.fill"
             description = "Keyloo (Running Macro)"
@@ -509,6 +512,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         let recItem = NSMenuItem(title: recTitle, action: #selector(menuToggleRecord), keyEquivalent: "")
         recItem.target = self
         menu.addItem(recItem)
+
+        if appState.recorder.isPickingElement {
+            let cancelPickItem = NSMenuItem(
+                title: "Cancel Element Picking",
+                action: #selector(menuCancelElementPicking),
+                keyEquivalent: ""
+            )
+            cancelPickItem.target = self
+            menu.addItem(cancelPickItem)
+        }
 
         if appState.runner.isWaitingForCyborg {
             let cyborgKey = menuKeyEquivalent(for: appState.preferences.cyborgContinueHotkey)
@@ -580,6 +593,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     @objc private func menuOpenEditor() { showMainWindow() }
     @objc private func menuQuickLauncher() { appState.showQuickLauncher() }
     @objc private func menuToggleRecord() { appState.toggleQuickRecord() }
+    @objc private func menuCancelElementPicking() { appState.cancelElementPicking() }
     @objc private func menuContinueCyborgWait() { appState.runner.resumeCyborgWait() }
     @objc private func menuAbortMacro() { appState.runner.abort() }
     @objc private func menuRunLast() { appState.runLastRecordedMacro() }

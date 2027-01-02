@@ -35,11 +35,19 @@ public final class FloatingHUDPanel: FloatingHostingPanel {
             AnyView(
                 FloatingHUDView(
                     recorder: appState.recorder,
+                    recordingStore: appState.recordingStore,
+                    libraryStore: appState.libraryStore,
                     runner: appState.runner,
                     preferencesStore: appState.preferencesStore,
                     feedbackStore: appState.feedbackStore,
                     onStopRecording: { [weak appState] in
                         appState?.stopRecording()
+                    },
+                    onDiscardRecording: { [weak appState] in
+                        appState?.discardRecording()
+                    },
+                    onCancelElementPicking: { [weak appState] in
+                        appState?.cancelElementPicking()
                     },
                     onOpenAccessibility: { [weak appState] in
                         appState?.permissions.openAccessibilitySettings()
@@ -49,6 +57,12 @@ public final class FloatingHUDPanel: FloatingHostingPanel {
                     },
                     onDismissBrowserScopeNotice: { [weak appState] in
                         appState?.dismissBrowserScopeNotice()
+                    },
+                    canRepickElement: { [weak appState] failure in
+                        appState?.canRepickFailedAction(for: failure) ?? false
+                    },
+                    onRepickElement: { [weak appState] failure in
+                        appState?.repickFailedElement(failure)
                     },
                     onRetryFailure: { [weak appState] failure in
                         appState?.retryFailedMacro(failure)
@@ -163,6 +177,23 @@ public final class FloatingHUDPanel: FloatingHostingPanel {
         return NSRect(x: originX, y: originY, width: clampedWidth, height: clampedHeight)
     }
 
+    public nonisolated static func recordingTargetLabel(
+        for target: RecordingTarget?,
+        macros: [Macro]
+    ) -> String {
+        switch target {
+        case .appendToMacro(let macroID):
+            if let macro = macros.first(where: { $0.id == macroID }) {
+                let trimmed = macro.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                let displayName = trimmed.isEmpty ? "Untitled Macro" : trimmed
+                return "Appending to \(displayName)"
+            }
+            return "New Macro"
+        case .newMacro, .none:
+            return "New Macro"
+        }
+    }
+
     public nonisolated static func failureStepSubtitle(for failure: MacroRunFailure) -> String {
         let summary = failure.failedActionSummary?.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasSummary = summary.map { !$0.isEmpty } ?? false
@@ -222,13 +253,19 @@ private struct HUDContentSizePreferenceKey: PreferenceKey {
 @MainActor
 private struct FloatingHUDView: View {
     @ObservedObject var recorder: MacroRecorder
+    @ObservedObject var recordingStore: RecordingStore
+    @ObservedObject var libraryStore: MacroLibraryStore
     @ObservedObject var runner: MacroRunner
     @ObservedObject var preferencesStore: PreferencesStore
     @ObservedObject var feedbackStore: FeedbackStore
     let onStopRecording: @MainActor () -> Void
+    let onDiscardRecording: @MainActor () -> Void
+    let onCancelElementPicking: @MainActor () -> Void
     let onOpenAccessibility: @MainActor () -> Void
     let onOpenAutomationSettings: @MainActor () -> Void
     let onDismissBrowserScopeNotice: @MainActor () -> Void
+    let canRepickElement: @MainActor (MacroRunFailure) -> Bool
+    let onRepickElement: @MainActor (MacroRunFailure) -> Void
     let onRetryFailure: @MainActor (MacroRunFailure) -> Void
     let onInspectFailure: @MainActor (MacroRunFailure) -> Void
     let onDismissFailure: @MainActor () -> Void
@@ -239,11 +276,16 @@ private struct FloatingHUDView: View {
     var metrics = KeylooScaledMetrics()
 
     private var isShowingFailure: Bool {
-        !recorder.isRecording && !runner.isWaitingForCyborg && !runner.isRunning && runner.lastFailure != nil
+        !recorder.isRecording
+            && !recorder.isPickingElement
+            && !runner.isWaitingForCyborg
+            && !runner.isRunning
+            && runner.lastFailure != nil
     }
 
     private var isShowingBrowserScopeWarning: Bool {
         !recorder.isRecording
+            && !recorder.isPickingElement
             && !runner.isWaitingForCyborg
             && !runner.isRunning
             && runner.lastFailure == nil
@@ -268,6 +310,8 @@ private struct FloatingHUDView: View {
         VStack(alignment: .leading, spacing: metrics.controlSpacing) {
             if recorder.isRecording {
                 recordingContent
+            } else if recorder.isPickingElement {
+                pickingElementContent
             } else if runner.isWaitingForCyborg {
                 cyborgWaitContent
             } else if runner.isRunning {
@@ -358,6 +402,7 @@ private struct FloatingHUDView: View {
 
     private func errorContent(_ failure: MacroRunFailure) -> some View {
         let stepSubtitle = FloatingHUDPanel.failureStepSubtitle(for: failure)
+        let showRepickButton = canRepickElement(failure)
         let hoverHint = Text(isHoveringErrorHUD ? "Kept open while hovering" : "Hover to keep open")
             .font(KeylooTypography.caption)
             .foregroundColor(.secondary)
@@ -380,6 +425,15 @@ private struct FloatingHUDView: View {
                 .controlSize(.small)
                 .accessibilityLabel("Open Accessibility Settings")
             } else {
+                if showRepickButton {
+                    Button("Re-pick Element") {
+                        onRepickElement(failure)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .accessibilityLabel("Re-pick click element for \(failure.macroName)")
+                }
+
                 Button("Open Macro") {
                     onInspectFailure(failure)
                 }
@@ -475,41 +529,95 @@ private struct FloatingHUDView: View {
     }
 
     private var recordingContent: some View {
+        let targetLabel = FloatingHUDPanel.recordingTargetLabel(
+            for: recordingStore.activeTarget,
+            macros: libraryStore.macros
+        )
         let header = HStack(spacing: metrics.sectionSpacing) {
             Circle()
                 .fill(KeylooTheme.recordFill)
                 .frame(width: metrics.recordingDotSize, height: metrics.recordingDotSize)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Recording Macro")
+                Text("Recording · \(targetLabel)")
                     .font(KeylooTypography.bodySemibold)
+                    .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("\(recorder.liveActionCount) step(s) captured")
+                Text("\(recorder.liveActionCount) step(s) captured · Esc × 2 to discard")
                     .font(KeylooTypography.footnote)
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
 
-        let stopButton = Button("Stop") {
-            onStopRecording()
+        let actionButtons = HStack(spacing: metrics.compactSpacing) {
+            Button("Discard") {
+                onDiscardRecording()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .accessibilityLabel("Discard recorded steps")
+
+            Button("Stop & Save") {
+                onStopRecording()
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(KeylooTheme.recordFill)
+            .controlSize(.small)
+            .accessibilityLabel("Stop and save recording")
         }
-        .buttonStyle(.borderedProminent)
-        .tint(KeylooTheme.recordFill)
-        .controlSize(.small)
-        .accessibilityLabel("Stop recording macro")
 
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: metrics.sectionSpacing) {
                 header
                 Spacer(minLength: metrics.controlSpacing)
-                stopButton
+                actionButtons
             }
             VStack(alignment: .leading, spacing: metrics.controlSpacing) {
                 header
                 HStack {
                     Spacer()
-                    stopButton
+                    actionButtons
+                }
+            }
+        }
+    }
+
+    private var pickingElementContent: some View {
+        let header = HStack(spacing: metrics.sectionSpacing) {
+            Image(systemName: "scope")
+                .font(KeylooTypography.controlIcon)
+                .foregroundColor(KeylooTheme.accentText)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Picking UI Element")
+                    .font(KeylooTypography.bodySemibold)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("Click a target element · Esc × 2 to cancel")
+                    .font(KeylooTypography.footnote)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+
+        let cancelButton = Button("Cancel") {
+            onCancelElementPicking()
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .accessibilityLabel("Cancel element picking")
+
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: metrics.sectionSpacing) {
+                header
+                Spacer(minLength: metrics.controlSpacing)
+                cancelButton
+            }
+            VStack(alignment: .leading, spacing: metrics.controlSpacing) {
+                header
+                HStack {
+                    Spacer()
+                    cancelButton
                 }
             }
         }

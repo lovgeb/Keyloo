@@ -198,6 +198,7 @@ public final class AppState {
     private var isHoveringErrorHUD: Bool = false
     private var importTask: Task<Void, Never>?
     private var wasRecording: Bool = false
+    private var wasPickingElement: Bool = false
     private var wasRunning: Bool = false
     private var wasWaitingForCyborg: Bool = false
     private var lastSyncedGlobalHotkeyRevision: UInt64 = 0
@@ -347,10 +348,9 @@ public final class AppState {
                     self.runner.abort()
                     self.showToast("Macro aborted (Esc × 2)")
                 } else if self.recorder.isRecording {
-                    self.stopRecording()
+                    self.discardRecording()
                 } else if self.recorder.isPickingElement {
-                    self.recorder.stopElementPicking()
-                    self.showToast("Element picking cancelled")
+                    self.cancelElementPicking()
                 }
             }
         }
@@ -456,6 +456,27 @@ public final class AppState {
             }
         }
         .store(in: &cancellables)
+
+        recorder.$isPickingElement
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] isPicking in
+                guard let self = self else { return }
+                let prevPicking = self.wasPickingElement
+                self.wasPickingElement = isPicking
+                if !prevPicking && isPicking {
+                    if self.runner.lastFailure != nil {
+                        self.dismissRunFailure()
+                    }
+                    AccessibilityAnnouncer.shared.announce(
+                        "Element picking started. Click a target element or press Escape twice to cancel.",
+                        priority: .medium
+                    )
+                }
+                self.updateHUDVisibility()
+                self.onStatusIconStateChanged?()
+            }
+            .store(in: &cancellables)
 
         // React to execution failures for persistent error HUD, VoiceOver announcements, and auto-dismiss
         runner.$lastFailure
@@ -1098,35 +1119,6 @@ public final class AppState {
         }
     }
 
-    public func repickClickElement(actionID: UUID, in macroID: UUID) {
-        guard permissions.isAccessibilityTrusted else {
-            permissions.requestAccessibilityPrompt()
-            showAccessibilityPermissionAlert(
-                message:
-                    "Enable Keyloo in System Settings → Privacy & Security → Accessibility "
-                    + "to inspect and pick UI elements."
-            )
-            return
-        }
-        guard eventMonitor.start() else {
-            permissions.refresh()
-            showAccessibilityPermissionAlert(
-                message:
-                    "Could not start the input monitor. Enable Keyloo in System Settings "
-                    + "→ Privacy & Security → Accessibility to pick UI elements."
-            )
-            return
-        }
-        showToast("Click the new target UI element (Esc × 2 to cancel)")
-        recorder.startElementPicking { [weak self] newKind in
-            guard let self = self, let newKind = newKind else { return }
-            self.mutateSingleAction(id: actionID, in: macroID) { action in
-                action.kind = newKind
-            }
-            self.showToast("Updated click target")
-        }
-    }
-
     // MARK: - Recording & Execution
 
     public func startRecording(into macroID: UUID? = nil) {
@@ -1154,7 +1146,7 @@ public final class AppState {
         }
         recordingStore.activeTarget = macroID.map { .appendToMacro($0) } ?? .newMacro
         recorder.startRecording()
-        showToast("Recording started — press Esc × 2 or click Stop when done")
+        showToast("Recording started — click Stop & Save when done, or press Esc × 2 to discard")
     }
 
     public func stopRecording() {
@@ -1696,6 +1688,7 @@ extension AppState {
     public func updateHUDVisibility() {
         let shouldShow = BackgroundModePolicy.shouldShowFloatingHUD(
             isRecording: recorder.isRecording,
+            isPickingElement: recorder.isPickingElement,
             isRunning: runner.isRunning,
             isWaitingForCyborg: runner.isWaitingForCyborg,
             hasFailure: runner.lastFailure != nil,
