@@ -28,7 +28,7 @@ public struct KeylooScaledMetrics: DynamicProperty {
 
     // MARK: - Adaptive Grids & Editors
 
-    @ScaledMetric(relativeTo: .caption) public var tokenGridMinimum: CGFloat = 84
+    @ScaledMetric(relativeTo: .caption) public var tokenGridMinimum: CGFloat = 104
     @ScaledMetric(relativeTo: .footnote) public var presetGridMinimum: CGFloat = 128
     @ScaledMetric(relativeTo: .body) public var textEditorMinHeight: CGFloat = 58
     @ScaledMetric(relativeTo: .body) public var textEditorMaxHeight: CGFloat = 140

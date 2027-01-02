@@ -977,7 +977,10 @@ public final class AppState {
             actions.removeAll { $0.id == actionID }
         }
         if focusedActionID == actionID { focusedActionID = nil }
-        showToast("Deleted step \"\(deletedAction.summary)\"", actionTitle: "Undo") { [weak self] in
+        let deletedSummary = deletedAction.summary(browserNameLookup: {
+            AppIconCache.shared.browserDisplayName(forBundleID: $0)
+        })
+        showToast("Deleted step \"\(deletedSummary)\"", actionTitle: "Undo") { [weak self] in
             self?.performUndo(showConfirmationToast: false, preferredSelectionID: macroID)
         }
     }
@@ -1523,7 +1526,10 @@ public final class AppState {
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "Run \"\(macro.name)\" from external URL?"
-            let previewSteps = macro.actions.prefix(4).map { "• \($0.summary)" }.joined(separator: "\n")
+            let previewSteps = macro.actions.prefix(4).map {
+                let text = $0.summary(browserNameLookup: { AppIconCache.shared.browserDisplayName(forBundleID: $0) })
+                return "• \(text)"
+            }.joined(separator: "\n")
             let extraCount = max(0, macro.actions.count - 4)
             let suffix = extraCount > 0 ? "\n…and \(extraCount) more step(s)" : ""
             alert.informativeText =

@@ -129,17 +129,33 @@ public struct DateFormatEditorPopover: View {
                         color: .secondary,
                         level: .h2
                     )
+                    let previewDate = Date()
                     LazyVGrid(
                         columns: [GridItem(.adaptive(minimum: metrics.tokenGridMinimum), spacing: 6)],
                         spacing: 6
                     ) {
                         ForEach(tokenOptions, id: \.self) { part in
-                            Button(part.displayLabel) {
+                            let example = part.liveExample(for: previewDate)
+                            Button {
                                 spec.parts.append(part)
+                            } label: {
+                                VStack(spacing: 1) {
+                                    Text(part.tokenLabel)
+                                        .font(KeylooTypography.captionMedium)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.85)
+                                    Text(example)
+                                        .font(KeylooTypography.caption)
+                                        .foregroundColor(.secondary)
+                                        .lineLimit(1)
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 28)
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
-                            .frame(maxWidth: .infinity, minHeight: 24)
+                            .help(part.tokenTooltip)
+                            .accessibilityLabel("Add \(part.accessibleTokenName) token")
+                            .accessibilityValue(example)
                         }
                     }
                     ViewThatFits(in: .horizontal) {

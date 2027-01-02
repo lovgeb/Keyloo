@@ -92,7 +92,7 @@ struct OpenURLBrowserPickerView: View {
         let trimmedBrowserID = browserBundleID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let isKnownBrowser =
             trimmedBrowserID.isEmpty
-            || browsers.contains(where: { $0.bundleID.caseInsensitiveCompare(trimmedBrowserID) == .orderedSame })
+            || iconCache.browserDisplayName(forBundleID: trimmedBrowserID) != nil
 
         VStack(alignment: .leading, spacing: metrics.compactSpacing) {
             LabeledFieldRow(
@@ -126,7 +126,7 @@ struct OpenURLBrowserPickerView: View {
                         Image(systemName: "exclamationmark.shield.fill")
                             .font(KeylooTypography.smallIcon)
                             .foregroundColor(KeylooTheme.recordText)
-                        Text("Unverified browser: \(trimmedBrowserID)")
+                        Text(KeylooTerminology.unavailableBrowser)
                             .font(KeylooTypography.footnote)
                             .foregroundColor(KeylooTheme.recordText)
                             .fixedSize(horizontal: false, vertical: true)
@@ -142,7 +142,7 @@ struct OpenURLBrowserPickerView: View {
                             Image(systemName: "exclamationmark.shield.fill")
                                 .font(KeylooTypography.smallIcon)
                                 .foregroundColor(KeylooTheme.recordText)
-                            Text("Unverified browser: \(trimmedBrowserID)")
+                            Text(KeylooTerminology.unavailableBrowser)
                                 .font(KeylooTypography.footnote)
                                 .foregroundColor(KeylooTheme.recordText)
                                 .fixedSize(horizontal: false, vertical: true)

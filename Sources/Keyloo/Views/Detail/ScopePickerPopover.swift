@@ -198,13 +198,10 @@ public struct ScopePickerPopover: View {
                     Image(systemName: "info.circle")
                         .font(KeylooTypography.caption)
                         .foregroundColor(.secondary)
-                    Text(
-                        "Works in Safari, Chrome, Arc, Brave, Edge, Firefox, Zen, Vivaldi, and Orion. "
-                            + "macOS Automation permission is required for AppleScript tab detection."
-                    )
-                    .font(KeylooTypography.caption)
-                    .foregroundColor(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    Text(KeylooTerminology.websiteTabDetectionHelp)
+                        .font(KeylooTypography.caption)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 } else {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(KeylooTypography.caption)
