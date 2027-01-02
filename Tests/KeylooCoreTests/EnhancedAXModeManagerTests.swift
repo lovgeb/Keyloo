@@ -239,4 +239,34 @@ final class EnhancedAXModeManagerTests: XCTestCase {
         workerQueue.sync {}
         XCTAssertEqual(callCount.withLock { $0 }, 4)
     }
+
+    func testRetainedManagerCompletesAsyncWritesAcross100RepeatedActivations() {
+        let workerQueue = DispatchQueue(label: "app.keyloo.enhanced-ax.test.retained", qos: .utility)
+        let completionCount = LockedBox(0)
+
+        let manager = EnhancedAXModeManager(
+            workerQueue: workerQueue,
+            notificationCenter: NotificationCenter(),
+            trustProvider: { true },
+            attributeSetter: { _, _ in
+                completionCount.withLock { $0 += 1 }
+                return .success
+            }
+        )
+
+        // Live dependencies retain the injected manager so async writes are not dropped.
+        let deps = LiveMacroActionExecutor.Dependencies.live(enhancedAXManager: manager)
+        _ = LiveMacroActionExecutor(dependencies: deps)
+
+        for _ in 0..<100 {
+            manager.enableIfAppropriate(bundleIdentifier: "com.google.Chrome", processIdentifier: 5050)
+        }
+        workerQueue.sync {}
+
+        XCTAssertEqual(
+            completionCount.withLock { $0 },
+            2,
+            "100 repeated activations for the same PID should invoke attributeSetter once per attribute"
+        )
+    }
 }

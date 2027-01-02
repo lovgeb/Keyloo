@@ -93,6 +93,10 @@ private final class MockAXProvider: AXAttributeProvider {
                 if !element.children.isEmpty {
                     result[attribute] = element.children as AnyObject
                 }
+            } else if attribute == kAXParentAttribute {
+                if let parent = element.parent {
+                    result[attribute] = parent
+                }
             } else if let value = element.attributes[attribute] {
                 result[attribute] = value
             }
@@ -692,5 +696,129 @@ final class AXElementInspectorTests: XCTestCase {
             "buildTarget should reuse fetchedFirstParent instead of querying kAXParentAttribute twice on target"
         )
         XCTAssertEqual(provider.elementArrayCalls, 1)
+    }
+
+    func testFindMenuChildBatchedAndFallbackParityReducesIPC() {
+        let items = [
+            MockAXNode(id: "m1", role: "AXMenuItem", title: "New"),
+            MockAXNode(id: "m2", role: "AXMenuItem", description: "Open Recent"),
+            MockAXNode(id: "m3", role: "AXMenuItem", title: "Save As...")
+        ]
+
+        let batchedProvider = MockAXProvider(supportsBatching: true)
+        let batchedMatch = AXElementInspector.findMenuChild(
+            named: "open recent",
+            in: items,
+            provider: batchedProvider
+        )
+
+        let fallbackProvider = MockAXProvider(supportsBatching: false)
+        let fallbackMatch = AXElementInspector.findMenuChild(
+            named: "open recent",
+            in: items,
+            provider: fallbackProvider
+        )
+
+        XCTAssertTrue(batchedMatch === items[1])
+        XCTAssertTrue(fallbackMatch === items[1])
+        XCTAssertEqual(batchedProvider.singleAttributeCalls, 0)
+        XCTAssertEqual(batchedProvider.multiAttributeCalls, 2)
+        XCTAssertLessThan(batchedProvider.totalIPCCalls, fallbackProvider.totalIPCCalls)
+    }
+
+    func testBuildMenuPathBatchedAndFallbackParityReducesIPC() {
+        let menuBar = MockAXNode(id: "bar", role: "AXMenuBar")
+        let fileMenu = MockAXNode(id: "file", role: "AXMenuBarItem", title: "File")
+        let submenu = MockAXNode(id: "sub", role: "AXMenu")
+        let exportItem = MockAXNode(id: "export", role: "AXMenuItem", title: "Export")
+        let pdfMenu = MockAXNode(id: "pdfMenu", role: "AXMenu")
+        let pdfItem = MockAXNode(id: "pdf", role: "AXMenuItem", title: "PDF...")
+
+        menuBar.addChild(fileMenu)
+        fileMenu.addChild(submenu)
+        submenu.addChild(exportItem)
+        exportItem.addChild(pdfMenu)
+        pdfMenu.addChild(pdfItem)
+
+        let batchedProvider = MockAXProvider(supportsBatching: true)
+        let batchedPath = AXElementInspector.buildMenuPath(from: pdfItem, provider: batchedProvider)
+
+        let fallbackProvider = MockAXProvider(supportsBatching: false)
+        let fallbackPath = AXElementInspector.buildMenuPath(from: pdfItem, provider: fallbackProvider)
+
+        XCTAssertEqual(batchedPath, ["File", "Export", "PDF..."])
+        XCTAssertEqual(batchedPath, fallbackPath)
+        XCTAssertEqual(batchedProvider.singleAttributeCalls, 0)
+        XCTAssertEqual(batchedProvider.elementCalls, 0)
+        XCTAssertEqual(batchedProvider.multiAttributeCalls, 6)
+        XCTAssertLessThan(batchedProvider.totalIPCCalls * 2, fallbackProvider.totalIPCCalls)
+    }
+
+    func testBuildTargetAncestorWalkBatchedAndFallbackParityReducesIPC() {
+        let window = MockAXNode(id: "win", role: "AXWindow", title: "Main")
+        let split = MockAXNode(id: "split", role: "AXSplitGroup")
+        let scroll = MockAXNode(id: "scroll", role: "AXScrollArea")
+        let group = MockAXNode(id: "group", role: "AXGroup")
+        let button = MockAXNode(id: "btn", role: "AXButton", title: "Apply")
+
+        window.addChild(split)
+        split.addChild(scroll)
+        scroll.addChild(group)
+        group.addChild(button)
+
+        let batchedProvider = MockAXProvider(supportsBatching: true)
+        let batchedTarget = AXElementInspector.buildTarget(
+            from: button,
+            windowTitle: "Main",
+            knownRole: "AXButton",
+            includeValuePreview: false,
+            includeNeighbors: false,
+            knownAncestors: nil,
+            knownIndex: 0,
+            knownSiblings: nil,
+            provider: batchedProvider
+        )
+
+        let fallbackProvider = MockAXProvider(supportsBatching: false)
+        let fallbackTarget = AXElementInspector.buildTarget(
+            from: button,
+            windowTitle: "Main",
+            knownRole: "AXButton",
+            includeValuePreview: false,
+            includeNeighbors: false,
+            knownAncestors: nil,
+            knownIndex: 0,
+            knownSiblings: nil,
+            provider: fallbackProvider
+        )
+
+        XCTAssertEqual(batchedTarget.ancestorRoles, ["AXWindow", "AXSplitGroup", "AXScrollArea", "AXGroup"])
+        XCTAssertEqual(batchedTarget, fallbackTarget)
+        XCTAssertEqual(batchedProvider.singleAttributeCalls, 0)
+        XCTAssertEqual(batchedProvider.elementCalls, 1)
+        XCTAssertLessThan(batchedProvider.totalIPCCalls, fallbackProvider.totalIPCCalls)
+    }
+
+    func testFrameOfElementBatchedAndFallbackParityReducesIPC() throws {
+        var origin = CGPoint(x: 40, y: 80)
+        var size = CGSize(width: 320, height: 240)
+        let posAX = try XCTUnwrap(AXValueCreate(.cgPoint, &origin))
+        let sizeAX = try XCTUnwrap(AXValueCreate(.cgSize, &size))
+
+        let node = MockAXNode(id: "box", role: "AXGroup")
+        node.attributes[kAXPositionAttribute] = posAX
+        node.attributes[kAXSizeAttribute] = sizeAX
+
+        let batchedProvider = MockAXProvider(supportsBatching: true)
+        let batchedRect = AXElementInspector.frame(of: node, provider: batchedProvider)
+
+        let fallbackProvider = MockAXProvider(supportsBatching: false)
+        let fallbackRect = AXElementInspector.frame(of: node, provider: fallbackProvider)
+
+        XCTAssertEqual(batchedRect, CGRect(x: 40, y: 80, width: 320, height: 240))
+        XCTAssertEqual(batchedRect, fallbackRect)
+        XCTAssertEqual(batchedProvider.multiAttributeCalls, 1)
+        XCTAssertEqual(batchedProvider.singleAttributeCalls, 0)
+        XCTAssertEqual(fallbackProvider.singleAttributeCalls, 2)
     }
 }

@@ -152,8 +152,28 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
         var activateOrLaunchApp: @Sendable (AppReference) async throws -> AppActivationHandle
         var isAppFrontmost: @Sendable (AppReference) -> Bool
         var enableEnhancedAX: @Sendable (AppReference) -> Void
+        var resolveRegisteredBrowserURL: @Sendable (String) -> URL? = {
+            LaunchServicesAppIndex.shared.resolveRegisteredBrowserURL(forBundleIdentifier: $0)
+        }
+        var openURLWithApplication: @Sendable (URL, URL) async throws -> Void = { url, appURL in
+            try await NSWorkspace.shared.open(
+                [url],
+                withApplicationAt: appURL,
+                configuration: NSWorkspace.OpenConfiguration()
+            )
+        }
+        var openDefaultURL: @Sendable (URL) -> Void = { url in
+            NSWorkspace.shared.open(url)
+        }
 
         static var live: Dependencies {
+            live(enhancedAXManager: EnhancedAXModeManager(), launchServicesIndex: .shared)
+        }
+
+        static func live(
+            enhancedAXManager: EnhancedAXModeManager,
+            launchServicesIndex: LaunchServicesAppIndex = .shared
+        ) -> Dependencies {
             Dependencies(
                 isAccessibilityTrusted: {
                     AXIsProcessTrusted()
@@ -236,16 +256,16 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
                     if let running = NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID).first
                     {
                         running.activate(options: [.activateIgnoringOtherApps])
-                        EnhancedAXModeManager().enableIfAppropriate(for: running)
+                        enhancedAXManager.enableIfAppropriate(for: running)
                         return AppActivationHandle(pid: running.processIdentifier, isColdLaunch: false)
                     }
-                    guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleID) else {
+                    guard let url = launchServicesIndex.applicationURL(forBundleIdentifier: app.bundleID) else {
                         throw MacroRunnerError.appNotFound(app.name)
                     }
                     let config = NSWorkspace.OpenConfiguration()
                     config.activates = true
                     let launched = try await NSWorkspace.shared.openApplication(at: url, configuration: config)
-                    EnhancedAXModeManager().enableIfAppropriate(for: launched)
+                    enhancedAXManager.enableIfAppropriate(for: launched)
                     return AppActivationHandle(pid: launched.processIdentifier, isColdLaunch: true)
                 },
                 isAppFrontmost: { app in
@@ -254,12 +274,25 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
                 enableEnhancedAX: { app in
                     if let running = NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID).first
                     {
-                        EnhancedAXModeManager().enableIfAppropriate(for: running)
+                        enhancedAXManager.enableIfAppropriate(for: running)
                     } else if let front = NSWorkspace.shared.frontmostApplication,
                         front.bundleIdentifier == app.bundleID
                     {
-                        EnhancedAXModeManager().enableIfAppropriate(for: front)
+                        enhancedAXManager.enableIfAppropriate(for: front)
                     }
+                },
+                resolveRegisteredBrowserURL: { bundleID in
+                    launchServicesIndex.resolveRegisteredBrowserURL(forBundleIdentifier: bundleID)
+                },
+                openURLWithApplication: { url, appURL in
+                    try await NSWorkspace.shared.open(
+                        [url],
+                        withApplicationAt: appURL,
+                        configuration: NSWorkspace.OpenConfiguration()
+                    )
+                },
+                openDefaultURL: { url in
+                    NSWorkspace.shared.open(url)
                 }
             )
         }
@@ -270,18 +303,26 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
     private let pastePreDelaySeconds: TimeInterval
     private let pastePostDelaySeconds: TimeInterval
     private let dependencies: Dependencies
+    private let launchServicesIndex: LaunchServicesAppIndex
     private let axQueue = DispatchQueue(
         label: "app.keyloo.MacroRunner.axSearch",
         qos: .userInitiated
     )
 
-    public convenience init() {
+    public convenience init(
+        enhancedAXManager: EnhancedAXModeManager = EnhancedAXModeManager(),
+        launchServicesIndex: LaunchServicesAppIndex = .shared
+    ) {
         self.init(
             readinessConfig: .default,
             pasteboard: .general,
             pastePreDelaySeconds: 0.04,
             pastePostDelaySeconds: 0.16,
-            dependencies: .live
+            dependencies: .live(
+                enhancedAXManager: enhancedAXManager,
+                launchServicesIndex: launchServicesIndex
+            ),
+            launchServicesIndex: launchServicesIndex
         )
     }
 
@@ -290,13 +331,15 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
         pasteboard: NSPasteboard = .general,
         pastePreDelaySeconds: TimeInterval = 0.04,
         pastePostDelaySeconds: TimeInterval = 0.16,
-        dependencies: Dependencies = .live
+        dependencies: Dependencies = .live,
+        launchServicesIndex: LaunchServicesAppIndex = .shared
     ) {
         self.readinessConfig = readinessConfig
         self.pasteboard = pasteboard
         self.pastePreDelaySeconds = pastePreDelaySeconds
         self.pastePostDelaySeconds = pastePostDelaySeconds
         self.dependencies = dependencies
+        self.launchServicesIndex = launchServicesIndex
     }
 
     public func execute(
@@ -369,7 +412,7 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
         case .dockItemClick(let itemName, let targetBundleID):
             if isAborted() || Task.isCancelled { throw MacroRunnerError.aborted }
             if let bundleID = targetBundleID,
-                let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+                let url = launchServicesIndex.applicationURL(forBundleIdentifier: bundleID)
             {
                 try await NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
                 return
@@ -417,29 +460,22 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
             if let browserID = browserBundleID?.trimmingCharacters(in: .whitespacesAndNewlines),
                 !browserID.isEmpty
             {
-                let registeredBrowserURLs = Set(
-                    Self.registeredWebBrowserURLs().map(\.standardizedFileURL)
-                )
-                guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: browserID),
-                    registeredBrowserURLs.contains(appURL.standardizedFileURL)
-                else {
+                guard let appURL = dependencies.resolveRegisteredBrowserURL(browserID) else {
                     throw MacroRunnerError.invalidBrowser(browserID)
                 }
-                try await NSWorkspace.shared.open(
-                    [url], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
+                try await dependencies.openURLWithApplication(url, appURL)
             } else {
-                NSWorkspace.shared.open(url)
+                dependencies.openDefaultURL(url)
             }
         }
     }
 
     public static func registeredWebBrowserURLs() -> [URL] {
-        guard let probeURL = URL(string: "https://example.com") else { return [] }
-        return NSWorkspace.shared.urlsForApplications(toOpen: probeURL)
+        LaunchServicesAppIndex.shared.registeredWebBrowserURLs()
     }
 
     public static func registeredWebBrowserBundleIDs() -> Set<String> {
-        Set(registeredWebBrowserURLs().compactMap { Bundle(url: $0)?.bundleIdentifier })
+        LaunchServicesAppIndex.shared.registeredWebBrowserBundleIDs()
     }
 
     private func ensureAccessibility() throws {
@@ -900,9 +936,13 @@ public final class MacroRunner: ObservableObject {
     public var onRunCompleted: ((UUID, MacroRunLog, MacroRunnerError?) -> Void)?
 
     private let executor: MacroActionExecutor
-    private var abortFlag: Bool = false
+    private var nextRunToken: UInt64 = 1
+    private var activeRunToken: UInt64?
+    private var activeRunCancelFlag: CancellationFlag?
     private var cyborgContinuation: CheckedContinuation<Void, Error>?
+    private var cyborgWaitRunToken: UInt64?
     private var activeTask: Task<Void, Never>?
+    private var activeLaunchToken: UInt64 = 0
 
     public init(executor: MacroActionExecutor = LiveMacroActionExecutor()) {
         self.executor = executor
@@ -918,13 +958,19 @@ public final class MacroRunner: ObservableObject {
         repeatCount: Int? = nil,
         allMacros: [Macro] = []
     ) async -> MacroRunLog {
-        if isRunning { abort() }
+        if let priorToken = activeRunToken {
+            abortRun(token: priorToken)
+        }
+
+        let runToken = allocateToken()
+        let runCancelFlag = CancellationFlag()
+        activeRunToken = runToken
+        activeRunCancelFlag = runCancelFlag
 
         let iterations = MacroLimits.clampRepeatCount(repeatCount ?? macro.repeatCount)
         let startedAt = Date()
         let startTime = startedAt.timeIntervalSince1970
 
-        abortFlag = false
         lastRunWasAborted = false
         lastFailure = nil
         lastError = nil
@@ -948,14 +994,20 @@ public final class MacroRunner: ObservableObject {
 
         do {
             for iteration in 1...iterations {
-                if abortFlag { throw MacroRunnerError.aborted }
-                currentIteration = iteration
+                if runCancelFlag.isCancelled || Task.isCancelled {
+                    throw MacroRunnerError.aborted
+                }
+                if activeRunToken == runToken {
+                    currentIteration = iteration
+                }
                 try await executeSequence(
                     macro: macro,
                     lookup: lookup,
                     visited: [macro.id],
                     depth: 0,
                     isRoot: true,
+                    runToken: runToken,
+                    cancelFlag: runCancelFlag,
                     executedCount: &executedCount,
                     activeRootActionID: &activeRootActionID,
                     activeRootStepIndex: &activeRootStepIndex,
@@ -978,6 +1030,7 @@ public final class MacroRunner: ObservableObject {
         let failedStepIndex: Int?
         let failedActionSummary: String?
         let errorMessage: String?
+        let isCurrentRun = activeRunToken == runToken
 
         if wasAborted {
             failureErrorKind = nil
@@ -985,8 +1038,10 @@ public final class MacroRunner: ObservableObject {
             failedStepIndex = nil
             failedActionSummary = nil
             errorMessage = "Aborted by user"
-            lastFailure = nil
-            lastError = nil
+            if isCurrentRun {
+                lastFailure = nil
+                lastError = nil
+            }
         } else if let error = runError {
             let resolvedKind = (error as? MacroRunnerError)?.runErrorKind ?? .unknown
             let localizedMessage = error.localizedDescription
@@ -995,26 +1050,30 @@ public final class MacroRunner: ObservableObject {
             failedStepIndex = activeRootStepIndex
             failedActionSummary = activeRootActionSummary
             errorMessage = localizedMessage
-            lastError = localizedMessage
-            lastFailure = MacroRunFailure(
-                macroID: macro.id,
-                macroName: macro.name,
-                failedActionID: activeRootActionID,
-                failedStepIndex: activeRootStepIndex,
-                totalSteps: macro.actions.count,
-                failedActionSummary: activeRootActionSummary,
-                errorKind: resolvedKind,
-                message: localizedMessage,
-                occurredAt: Date()
-            )
+            if isCurrentRun {
+                lastError = localizedMessage
+                lastFailure = MacroRunFailure(
+                    macroID: macro.id,
+                    macroName: macro.name,
+                    failedActionID: activeRootActionID,
+                    failedStepIndex: activeRootStepIndex,
+                    totalSteps: macro.actions.count,
+                    failedActionSummary: activeRootActionSummary,
+                    errorKind: resolvedKind,
+                    message: localizedMessage,
+                    occurredAt: Date()
+                )
+            }
         } else {
             failureErrorKind = nil
             failedActionID = nil
             failedStepIndex = nil
             failedActionSummary = nil
             errorMessage = nil
-            lastFailure = nil
-            lastError = nil
+            if isCurrentRun {
+                lastFailure = nil
+                lastError = nil
+            }
         }
 
         let log = MacroRunLog(
@@ -1030,10 +1089,14 @@ public final class MacroRunner: ObservableObject {
             errorKind: failureErrorKind
         )
 
-        lastRunWasAborted = wasAborted
-        isRunning = false
-        isWaitingForCyborg = false
-        cyborgPrompt = ""
+        if isCurrentRun {
+            lastRunWasAborted = wasAborted
+            isRunning = false
+            isWaitingForCyborg = false
+            cyborgPrompt = ""
+            activeRunToken = nil
+            activeRunCancelFlag = nil
+        }
         let runnerError: MacroRunnerError? = wasAborted ? nil : (runError as? MacroRunnerError)
         onRunLogAppended?(macro.id, log)
         onRunCompleted?(macro.id, log, runnerError)
@@ -1041,32 +1104,75 @@ public final class MacroRunner: ObservableObject {
     }
 
     public func launchInBackground(macro: Macro, repeatCount: Int? = nil, allMacros: [Macro] = []) {
-        activeTask?.cancel()
+        let previousTask = activeTask
+        let launchToken = allocateToken()
+        activeLaunchToken = launchToken
+
+        if let priorToken = activeRunToken {
+            abortRun(token: priorToken)
+        }
+        previousTask?.cancel()
+
         activeTask = Task { @MainActor [weak self] in
-            guard let self = self else { return }
+            if let previousTask {
+                await previousTask.value
+            }
+            guard let self = self,
+                !Task.isCancelled,
+                self.activeLaunchToken == launchToken
+            else {
+                return
+            }
             _ = await self.run(macro: macro, repeatCount: repeatCount, allMacros: allMacros)
         }
     }
 
     public func resumeCyborgWait() {
-        guard isWaitingForCyborg else { return }
+        guard isWaitingForCyborg, let cont = cyborgContinuation else { return }
+        cyborgContinuation = nil
+        cyborgWaitRunToken = nil
         isWaitingForCyborg = false
         cyborgPrompt = ""
-        let cont = cyborgContinuation
-        cyborgContinuation = nil
-        cont?.resume()
+        cont.resume()
     }
 
     public func abort() {
-        abortFlag = true
+        activeLaunchToken = allocateToken()
         lastRunWasAborted = true
-        activeTask?.cancel()
-        if let cont = cyborgContinuation {
+        if let currentToken = activeRunToken {
+            abortRun(token: currentToken)
+        } else if let cont = cyborgContinuation {
             cyborgContinuation = nil
+            cyborgWaitRunToken = nil
             isWaitingForCyborg = false
             cyborgPrompt = ""
             cont.resume(throwing: MacroRunnerError.aborted)
         }
+        activeTask?.cancel()
+    }
+
+    private func allocateToken() -> UInt64 {
+        let token = nextRunToken
+        nextRunToken &+= 1
+        return token
+    }
+
+    private func abortRun(token: UInt64) {
+        if activeRunToken == token {
+            activeRunCancelFlag?.cancel()
+        }
+        cancelCyborgWait(forRunToken: token)
+    }
+
+    private func cancelCyborgWait(forRunToken runToken: UInt64) {
+        guard cyborgWaitRunToken == runToken, let cont = cyborgContinuation else { return }
+        cyborgContinuation = nil
+        cyborgWaitRunToken = nil
+        if activeRunToken == runToken {
+            isWaitingForCyborg = false
+            cyborgPrompt = ""
+        }
+        cont.resume(throwing: MacroRunnerError.aborted)
     }
 
     private func executeSequence(
@@ -1075,6 +1181,8 @@ public final class MacroRunner: ObservableObject {
         visited: Set<UUID>,
         depth: Int,
         isRoot: Bool,
+        runToken: UInt64,
+        cancelFlag: CancellationFlag,
         executedCount: inout Int,
         activeRootActionID: inout UUID?,
         activeRootStepIndex: inout Int?,
@@ -1082,11 +1190,13 @@ public final class MacroRunner: ObservableObject {
     ) async throws {
         var enabledRootStepIndex = 0
         for (index, action) in macro.actions.enumerated() {
-            if abortFlag || Task.isCancelled { throw MacroRunnerError.aborted }
+            if cancelFlag.isCancelled || Task.isCancelled { throw MacroRunnerError.aborted }
             guard action.isEnabled else { continue }
             if isRoot {
                 enabledRootStepIndex += 1
-                currentStepIndex = enabledRootStepIndex
+                if activeRunToken == runToken {
+                    currentStepIndex = enabledRootStepIndex
+                }
                 activeRootActionID = action.id
                 activeRootStepIndex = index + 1
                 activeRootActionSummary = action.kind.summary
@@ -1099,7 +1209,12 @@ public final class MacroRunner: ObservableObject {
 
             switch action.kind {
             case .cyborgWait(let prompt, let continueOnEnter):
-                try await waitForCyborg(prompt: prompt, continueOnEnter: continueOnEnter)
+                try await waitForCyborg(
+                    prompt: prompt,
+                    continueOnEnter: continueOnEnter,
+                    runToken: runToken,
+                    cancelFlag: cancelFlag
+                )
                 executedCount += 1
 
             case .executeMacro(let targetID):
@@ -1123,6 +1238,8 @@ public final class MacroRunner: ObservableObject {
                     visited: nextVisited,
                     depth: depth + 1,
                     isRoot: false,
+                    runToken: runToken,
+                    cancelFlag: cancelFlag,
                     executedCount: &executedCount,
                     activeRootActionID: &activeRootActionID,
                     activeRootStepIndex: &activeRootStepIndex,
@@ -1133,9 +1250,8 @@ public final class MacroRunner: ObservableObject {
                 try await executor.execute(
                     action: action,
                     in: macro,
-                    isAborted: { [weak self] in
-                        // Read is synchronous-safe fallback; exact cancellation is checked between steps too.
-                        self?.abortFlagSnapshot() ?? true
+                    isAborted: {
+                        cancelFlag.isCancelled || Task.isCancelled
                     }
                 )
                 executedCount += 1
@@ -1143,25 +1259,39 @@ public final class MacroRunner: ObservableObject {
         }
     }
 
-    private nonisolated func abortFlagSnapshot() -> Bool {
-        // Safely check cancellation via Task.isCancelled; full abort flag is checked on MainActor per step.
-        Task.isCancelled
-    }
+    private func waitForCyborg(
+        prompt: String,
+        continueOnEnter: Bool,
+        runToken: UInt64,
+        cancelFlag: CancellationFlag
+    ) async throws {
+        if cancelFlag.isCancelled || Task.isCancelled {
+            throw MacroRunnerError.aborted
+        }
+        if activeRunToken == runToken {
+            cyborgPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+            cyborgContinueOnEnter = continueOnEnter
+            isWaitingForCyborg = true
+        }
 
-    private func waitForCyborg(prompt: String, continueOnEnter: Bool) async throws {
-        if abortFlag { throw MacroRunnerError.aborted }
-        cyborgPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        cyborgContinueOnEnter = continueOnEnter
-        isWaitingForCyborg = true
-
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            if abortFlag {
-                isWaitingForCyborg = false
-                cyborgPrompt = ""
-                continuation.resume(throwing: MacroRunnerError.aborted)
-                return
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                if cancelFlag.isCancelled || Task.isCancelled || activeRunToken != runToken {
+                    if activeRunToken == runToken {
+                        isWaitingForCyborg = false
+                        cyborgPrompt = ""
+                    }
+                    continuation.resume(throwing: MacroRunnerError.aborted)
+                    return
+                }
+                self.cyborgContinuation = continuation
+                self.cyborgWaitRunToken = runToken
             }
-            self.cyborgContinuation = continuation
+        } onCancel: {
+            cancelFlag.cancel()
+            Task { @MainActor [weak self] in
+                self?.cancelCyborgWait(forRunToken: runToken)
+            }
         }
     }
 }

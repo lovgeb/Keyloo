@@ -61,8 +61,12 @@ public final class AppIconCache: ObservableObject {
     private var nextLoadToken: UInt64 = 1
     private var isLoadingWebBrowsers = false
     private var needsWebBrowsersRefresh = false
+    private var knownNonBrowserBundleIDs: Set<String> = []
+    private var pendingLaunchedBundleIDs: Set<String> = []
     private let iconLoader: IconLoader
     private let webBrowsersProvider: WebBrowsersProvider
+    private let launchServicesIndex: LaunchServicesAppIndex
+    private let usesCustomWebBrowsersProvider: Bool
     private let workerQueue: DispatchQueue
     private let pendingLoadGroup = DispatchGroup()
     private let pendingWebBrowserLoadGroup = DispatchGroup()
@@ -76,13 +80,23 @@ public final class AppIconCache: ObservableObject {
             label: "app.keyloo.app-icon-cache",
             qos: .userInitiated,
             attributes: .concurrent
-        )
+        ),
+        launchServicesIndex: LaunchServicesAppIndex = .shared
     ) {
         let icon = NSImage(systemSymbolName: "app.fill", accessibilityDescription: "App") ?? NSImage()
         icon.isTemplate = true
         self.fallbackIcon = icon
         self.iconLoader = iconLoader
-        self.webBrowsersProvider = webBrowsersProvider ?? { AppIconCache.rawInstalledWebBrowsers() }
+        self.launchServicesIndex = launchServicesIndex
+        if let customProvider = webBrowsersProvider {
+            self.usesCustomWebBrowsersProvider = true
+            self.webBrowsersProvider = customProvider
+        } else {
+            self.usesCustomWebBrowsersProvider = false
+            self.webBrowsersProvider = {
+                launchServicesIndex.registeredWebBrowsers().map { (bundleID: $0.bundleID, name: $0.name) }
+            }
+        }
         self.workerQueue = workerQueue
 
         let center = notificationCenter ?? NSWorkspace.shared.notificationCenter
@@ -287,14 +301,24 @@ public final class AppIconCache: ObservableObject {
 
     // MARK: - Background Web Browser Loading
 
-    private func startWebBrowsersLoad() {
+    private func startWebBrowsersLoad(forceRefresh: Bool = false) {
         isLoadingWebBrowsers = true
 
         let provider = webBrowsersProvider
+        let index = launchServicesIndex
+        let usesCustom = usesCustomWebBrowsersProvider
         let group = pendingWebBrowserLoadGroup
         group.enter()
         workerQueue.async { [weak self] in
-            let loaded = AppIconCache.normalizeWebBrowsers(provider())
+            let raw: [(bundleID: String, name: String)]
+            if !usesCustom && forceRefresh {
+                raw = index.registeredWebBrowsers(forceRefresh: true).map {
+                    (bundleID: $0.bundleID, name: $0.name)
+                }
+            } else {
+                raw = provider()
+            }
+            let loaded = AppIconCache.normalizeWebBrowsers(raw)
             Task { @MainActor [weak self] in
                 self?.completeWebBrowsersLoad(loaded)
                 group.leave()
@@ -309,26 +333,100 @@ public final class AppIconCache: ObservableObject {
         if !hasLoadedWebBrowsers {
             hasLoadedWebBrowsers = true
         }
+        let updatedKeys = Set(updated.map { Self.normalizedBundleKey($0.bundleID) })
+        knownNonBrowserBundleIDs.subtract(updatedKeys)
+        if !needsWebBrowsersRefresh {
+            for pending in pendingLaunchedBundleIDs where !updatedKeys.contains(pending) {
+                knownNonBrowserBundleIDs.insert(pending)
+            }
+            pendingLaunchedBundleIDs.removeAll()
+        }
         isLoadingWebBrowsers = false
 
         if needsWebBrowsersRefresh {
             needsWebBrowsersRefresh = false
-            startWebBrowsersLoad()
+            startWebBrowsersLoad(forceRefresh: true)
         }
     }
 
-    private func refreshWebBrowsersIfNeeded() {
+    private func refreshWebBrowsersIfNeeded(forceRefresh: Bool = true) {
         if isLoadingWebBrowsers {
             needsWebBrowsersRefresh = true
         } else if hasLoadedWebBrowsers {
-            startWebBrowsersLoad()
+            startWebBrowsersLoad(forceRefresh: forceRefresh)
+        }
+    }
+
+    private func evaluateWebBrowserRefreshOnAppLaunch(bundleID: String?) {
+        guard hasLoadedWebBrowsers || isLoadingWebBrowsers else { return }
+
+        let normalizedKey = bundleID.flatMap { id -> String? in
+            let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : Self.normalizedBundleKey(trimmed)
+        }
+
+        if let normalizedKey {
+            let isKnownBrowser = webBrowsers.contains {
+                Self.normalizedBundleKey($0.bundleID) == normalizedKey
+            }
+            if isKnownBrowser || knownNonBrowserBundleIDs.contains(normalizedKey) {
+                return
+            }
+        }
+
+        if usesCustomWebBrowsersProvider {
+            if let normalizedKey {
+                pendingLaunchedBundleIDs.insert(normalizedKey)
+            }
+            refreshWebBrowsersIfNeeded(forceRefresh: true)
+            return
+        }
+
+        if isLoadingWebBrowsers {
+            if let normalizedKey {
+                pendingLaunchedBundleIDs.insert(normalizedKey)
+            }
+            needsWebBrowsersRefresh = true
+            return
+        }
+
+        let index = launchServicesIndex
+        let group = pendingWebBrowserLoadGroup
+        group.enter()
+        workerQueue.async { [weak self] in
+            let shouldRefresh = index.shouldRefreshBrowsersForAppLaunch(bundleID: bundleID)
+            let updated: [(bundleID: String, name: String)]?
+            if shouldRefresh {
+                let raw = index.registeredWebBrowsers(forceRefresh: true).map {
+                    (bundleID: $0.bundleID, name: $0.name)
+                }
+                updated = AppIconCache.normalizeWebBrowsers(raw)
+            } else {
+                updated = nil
+            }
+            Task { @MainActor [weak self] in
+                guard let self = self else {
+                    group.leave()
+                    return
+                }
+                if let updated {
+                    if let normalizedKey {
+                        self.pendingLaunchedBundleIDs.insert(normalizedKey)
+                    }
+                    self.completeWebBrowsersLoad(updated)
+                } else if let normalizedKey {
+                    self.knownNonBrowserBundleIDs.insert(normalizedKey)
+                }
+                group.leave()
+            }
         }
     }
 
     // MARK: - Workspace Notifications
 
     private func handleApplicationDidLaunch(bundleID: String?) {
-        refreshWebBrowsersIfNeeded()
+        launchServicesIndex.invalidateNegativeAppURLCache(forBundleIdentifier: bundleID)
+        evaluateWebBrowserRefreshOnAppLaunch(bundleID: bundleID)
 
         guard let bundleID = bundleID, !bundleID.isEmpty else { return }
         let normalizedKey = Self.normalizedBundleKey(bundleID)
@@ -374,7 +472,9 @@ public final class AppIconCache: ObservableObject {
     }
 
     nonisolated static func rawInstalledWebBrowsers() -> [(bundleID: String, name: String)] {
-        rawInstalledWebBrowsers(from: LiveMacroActionExecutor.registeredWebBrowserURLs())
+        LaunchServicesAppIndex.shared.registeredWebBrowsers().map {
+            (bundleID: $0.bundleID, name: $0.name)
+        }
     }
 
     nonisolated static func rawInstalledWebBrowsers(from urls: [URL]) -> [(bundleID: String, name: String)] {

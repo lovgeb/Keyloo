@@ -52,12 +52,17 @@ public enum SecureTextFieldGuard {
         _ element: Provider.Element,
         provider: Provider
     ) -> Bool {
-        if let subrole = provider.copyAttribute(element, kAXSubroleAttribute) as? String,
+        let attributes = AXElementInspector.fetchAttributes(
+            [kAXSubroleAttribute, kAXRoleAttribute],
+            from: element,
+            provider: provider
+        )
+        if let subrole = AXElementInspector.stringValue(for: kAXSubroleAttribute, in: attributes),
             subrole == kAXSecureTextFieldSubrole
         {
             return true
         }
-        if let role = provider.copyAttribute(element, kAXRoleAttribute) as? String,
+        if let role = AXElementInspector.stringValue(for: kAXRoleAttribute, in: attributes),
             role == kAXSecureTextFieldSubrole
         {
             return true

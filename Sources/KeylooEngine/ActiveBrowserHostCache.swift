@@ -508,7 +508,7 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
             },
             registeredBrowserBundleIDs: [],
             registeredBrowserBundleIDsProvider: {
-                LiveMacroActionExecutor.registeredWebBrowserBundleIDs()
+                LaunchServicesAppIndex.shared.registeredWebBrowserBundleIDs()
             }
         )
     }
@@ -1150,12 +1150,28 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
         maxDepth: Int = 10,
         maxNodes: Int = 250
     ) -> String? {
-        if let documentHost = extractHost(from: provider.copyAttribute(window, kAXDocumentAttribute)) {
-            return documentHost
+        let initialChildren: [Provider.Element]?
+        if let batchedWindow = provider.copyMultipleAttributes(
+            window,
+            [kAXDocumentAttribute, kAXChildrenAttribute]
+        ) {
+            if let documentHost = extractHost(from: batchedWindow[kAXDocumentAttribute]) {
+                return documentHost
+            }
+            initialChildren = AXElementInspector.elementArrayValue(
+                for: kAXChildrenAttribute,
+                in: batchedWindow,
+                provider: provider
+            )
+        } else {
+            if let documentHost = extractHost(from: provider.copyAttribute(window, kAXDocumentAttribute)) {
+                return documentHost
+            }
+            initialChildren = provider.copyElementArray(window, kAXChildrenAttribute)
         }
 
         var queue: [(element: Provider.Element, depth: Int)] = []
-        if let initialChildren = provider.copyElementArray(window, kAXChildrenAttribute) {
+        if let initialChildren {
             queue.reserveCapacity(min(initialChildren.count * 2, maxNodes))
             for child in initialChildren {
                 queue.append((element: child, depth: 1))
@@ -1171,6 +1187,52 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
             let current = queue[head]
             head += 1
             visited += 1
+
+            let requestAttributes =
+                current.depth < maxDepth
+                ? [kAXRoleAttribute, kAXURLAttribute, kAXValueAttribute, kAXChildrenAttribute]
+                : [kAXRoleAttribute, kAXURLAttribute, kAXValueAttribute]
+
+            if let batched = provider.copyMultipleAttributes(current.element, requestAttributes) {
+                let role = AXElementInspector.stringValue(for: kAXRoleAttribute, in: batched)
+
+                if role == "AXWebArea" {
+                    if let webAreaHost = extractHost(from: batched[kAXURLAttribute]) {
+                        return webAreaHost
+                    }
+                    continue
+                }
+
+                if role == "AXTextField" || role == "AXComboBox" {
+                    if let host = extractHost(from: batched[kAXValueAttribute]) {
+                        if isAddressBarElement(current.element, provider: provider) {
+                            if addressBarHost == nil {
+                                addressBarHost = host
+                            }
+                        } else if fallbackTextFieldHost == nil {
+                            fallbackTextFieldHost = host
+                        }
+                    }
+                    continue
+                }
+
+                if let role = role, skippedAXTraversalRoles.contains(role) {
+                    continue
+                }
+
+                if current.depth < maxDepth,
+                    let children = AXElementInspector.elementArrayValue(
+                        for: kAXChildrenAttribute,
+                        in: batched,
+                        provider: provider
+                    )
+                {
+                    for child in children {
+                        queue.append((element: child, depth: current.depth + 1))
+                    }
+                }
+                continue
+            }
 
             let role = provider.copyAttribute(current.element, kAXRoleAttribute) as? String
 
@@ -1211,7 +1273,7 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
         return addressBarHost ?? fallbackTextFieldHost
     }
 
-    private static func isAddressBarElement<Provider: AXAttributeProvider>(
+    internal static func isAddressBarElement<Provider: AXAttributeProvider>(
         _ element: Provider.Element,
         provider: Provider
     ) -> Bool {
@@ -1221,10 +1283,11 @@ public final class ActiveBrowserHostCache: @unchecked Sendable {
             kAXTitleAttribute,
             kAXPlaceholderValueAttribute
         ]
-        let batched = provider.copyMultipleAttributes(element, attributes)
+        let fetched = AXElementInspector.fetchAttributes(attributes, from: element, provider: provider)
         for attribute in attributes {
-            let raw = batched?[attribute] ?? provider.copyAttribute(element, attribute)
-            guard let text = (raw as? String)?.lowercased(), !text.isEmpty else {
+            guard let text = AXElementInspector.stringValue(for: attribute, in: fetched)?.lowercased(),
+                !text.isEmpty
+            else {
                 continue
             }
             for keyword in addressBarKeywords where text.contains(keyword) {

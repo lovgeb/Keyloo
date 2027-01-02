@@ -48,6 +48,18 @@ protocol AXAttributeProvider {
     func copyMultipleAttributes(_ element: Element, _ attributes: [String]) -> [String: AnyObject]?
     func copyElement(_ element: Element, _ attribute: String) -> Element?
     func copyElementArray(_ element: Element, _ attribute: String) -> [Element]?
+    func castElement(_ value: AnyObject) -> Element?
+    func castElementArray(_ value: AnyObject) -> [Element]?
+}
+
+extension AXAttributeProvider {
+    func castElement(_ value: AnyObject) -> Element? {
+        value as? Element
+    }
+
+    func castElementArray(_ value: AnyObject) -> [Element]? {
+        value as? [Element]
+    }
 }
 
 struct SystemAXAttributeProvider: AXAttributeProvider, Sendable {
@@ -103,12 +115,21 @@ struct SystemAXAttributeProvider: AXAttributeProvider, Sendable {
 
     func copyElement(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
         guard let value = copyAttribute(element, attribute) else { return nil }
+        return castElement(value)
+    }
+
+    func copyElementArray(_ element: AXUIElement, _ attribute: String) -> [AXUIElement]? {
+        guard let value = copyAttribute(element, attribute) else { return nil }
+        return castElementArray(value)
+    }
+
+    func castElement(_ value: AnyObject) -> AXUIElement? {
         guard CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         return unsafeBitCast(value, to: AXUIElement.self)
     }
 
-    func copyElementArray(_ element: AXUIElement, _ attribute: String) -> [AXUIElement]? {
-        copyAttribute(element, attribute) as? [AXUIElement]
+    func castElementArray(_ value: AnyObject) -> [AXUIElement]? {
+        value as? [AXUIElement]
     }
 }
 
@@ -473,34 +494,69 @@ public enum AXElementInspector {
 
     // MARK: - Private Helpers
 
-    private static func findMenuChild(named title: String, in items: [AXUIElement]) -> AXUIElement? {
+    static func findMenuChild<Provider: AXAttributeProvider>(
+        named title: String,
+        in items: [Provider.Element],
+        provider: Provider
+    ) -> Provider.Element? {
         items.first { item in
-            let itemTitle =
-                copyString(item, kAXTitleAttribute)
-                ?? copyString(item, kAXDescriptionAttribute)
-                ?? ""
+            let itemTitle = fetchElementLabel(item, provider: provider) ?? ""
             return itemTitle.localizedCaseInsensitiveCompare(title) == .orderedSame
         }
     }
 
-    private static func buildMenuPath(from leaf: AXUIElement) -> [String] {
+    private static func findMenuChild(named title: String, in items: [AXUIElement]) -> AXUIElement? {
+        findMenuChild(named: title, in: items, provider: systemProvider)
+    }
+
+    static func buildMenuPath<Provider: AXAttributeProvider>(
+        from leaf: Provider.Element,
+        provider: Provider
+    ) -> [String] {
         var path: [String] = []
-        var current: AXUIElement? = leaf
+        var current: Provider.Element? = leaf
         var hops = 0
         while let el = current, hops < 12 {
             hops += 1
-            let role = copyString(el, kAXRoleAttribute) ?? ""
-            if role == "AXMenuItem" || role == "AXMenuBarItem" {
-                if let title = copyString(el, kAXTitleAttribute), !title.isEmpty {
-                    path.insert(title, at: 0)
-                }
+            let role: String
+            let title: String?
+            let nextParent: Provider.Element?
+
+            if let batched = provider.copyMultipleAttributes(
+                el,
+                [kAXRoleAttribute, kAXTitleAttribute, kAXParentAttribute]
+            ) {
+                role = stringValue(for: kAXRoleAttribute, in: batched) ?? ""
+                title = stringValue(for: kAXTitleAttribute, in: batched)
+                nextParent = elementValue(for: kAXParentAttribute, in: batched, provider: provider)
+            } else {
+                role = (provider.copyAttribute(el, kAXRoleAttribute) as? String) ?? ""
+                title =
+                    (role == "AXMenuItem" || role == "AXMenuBarItem")
+                    ? (provider.copyAttribute(el, kAXTitleAttribute) as? String)
+                    : nil
+                nextParent =
+                    (role == "AXMenuBar" || role == "AXApplication")
+                    ? nil
+                    : provider.copyElement(el, kAXParentAttribute)
+            }
+
+            if role == "AXMenuItem" || role == "AXMenuBarItem",
+                let title,
+                !title.isEmpty
+            {
+                path.insert(title, at: 0)
             }
             if role == "AXMenuBar" || role == "AXApplication" {
                 break
             }
-            current = copyElement(el, kAXParentAttribute)
+            current = nextParent
         }
         return path
+    }
+
+    private static func buildMenuPath(from leaf: AXUIElement) -> [String] {
+        buildMenuPath(from: leaf, provider: systemProvider)
     }
 
     static func fetchAttributes<Provider: AXAttributeProvider>(
@@ -521,6 +577,51 @@ public enum AXElementInspector {
             }
         }
         return fallback
+    }
+
+    static func stringValue(
+        for attribute: String,
+        in attributes: [String: AnyObject]
+    ) -> String? {
+        attributes[attribute] as? String
+    }
+
+    static func elementValue<Provider: AXAttributeProvider>(
+        for attribute: String,
+        in attributes: [String: AnyObject],
+        provider: Provider
+    ) -> Provider.Element? {
+        guard let raw = attributes[attribute] else { return nil }
+        return provider.castElement(raw)
+    }
+
+    static func elementArrayValue<Provider: AXAttributeProvider>(
+        for attribute: String,
+        in attributes: [String: AnyObject],
+        provider: Provider
+    ) -> [Provider.Element]? {
+        guard let raw = attributes[attribute] else { return nil }
+        return provider.castElementArray(raw)
+    }
+
+    static func frameValue(from attributes: [String: AnyObject]) -> CGRect? {
+        var pos = CGPoint.zero
+        var size = CGSize.zero
+        guard let posVal = attributes[kAXPositionAttribute],
+            CFGetTypeID(posVal as CFTypeRef) == AXValueGetTypeID(),
+            let sizeVal = attributes[kAXSizeAttribute],
+            CFGetTypeID(sizeVal as CFTypeRef) == AXValueGetTypeID()
+        else {
+            return nil
+        }
+        let posAX = unsafeBitCast(posVal, to: AXValue.self)
+        let sizeAX = unsafeBitCast(sizeVal, to: AXValue.self)
+        guard AXValueGetValue(posAX, .cgPoint, &pos),
+            AXValueGetValue(sizeAX, .cgSize, &size)
+        else {
+            return nil
+        }
+        return CGRect(origin: pos, size: size)
     }
 
     static func fetchElementLabel<Provider: AXAttributeProvider>(
@@ -636,10 +737,21 @@ public enum AXElementInspector {
             var hops = 0
             while let p = parent, hops < 8 {
                 hops += 1
-                let pr = (provider.copyAttribute(p, kAXRoleAttribute) as? String) ?? ""
+                let pr: String
+                let nextParent: Provider.Element?
+                if let batched = provider.copyMultipleAttributes(p, [kAXRoleAttribute, kAXParentAttribute]) {
+                    pr = stringValue(for: kAXRoleAttribute, in: batched) ?? ""
+                    nextParent = elementValue(for: kAXParentAttribute, in: batched, provider: provider)
+                } else {
+                    pr = (provider.copyAttribute(p, kAXRoleAttribute) as? String) ?? ""
+                    nextParent =
+                        (pr == "AXWindow" || pr == "AXApplication")
+                        ? nil
+                        : provider.copyElement(p, kAXParentAttribute)
+                }
                 if !pr.isEmpty { collected.insert(pr, at: 0) }
                 if pr == "AXWindow" || pr == "AXApplication" { break }
-                parent = provider.copyElement(p, kAXParentAttribute)
+                parent = nextParent
             }
             ancestors = collected
         }
@@ -714,24 +826,20 @@ public enum AXElementInspector {
         return (indexInParent, neighbors)
     }
 
+    static func frame<Provider: AXAttributeProvider>(
+        of element: Provider.Element,
+        provider: Provider
+    ) -> CGRect? {
+        let attributes = fetchAttributes(
+            [kAXPositionAttribute, kAXSizeAttribute],
+            from: element,
+            provider: provider
+        )
+        return frameValue(from: attributes)
+    }
+
     private static func frame(of element: AXUIElement) -> CGRect? {
-        var pos = CGPoint.zero
-        var size = CGSize.zero
-        guard let posVal = copyAttribute(element, kAXPositionAttribute),
-            CFGetTypeID(posVal as CFTypeRef) == AXValueGetTypeID(),
-            let sizeVal = copyAttribute(element, kAXSizeAttribute),
-            CFGetTypeID(sizeVal as CFTypeRef) == AXValueGetTypeID()
-        else {
-            return nil
-        }
-        let posAX = unsafeBitCast(posVal, to: AXValue.self)
-        let sizeAX = unsafeBitCast(sizeVal, to: AXValue.self)
-        guard AXValueGetValue(posAX, .cgPoint, &pos),
-            AXValueGetValue(sizeAX, .cgSize, &size)
-        else {
-            return nil
-        }
-        return CGRect(origin: pos, size: size)
+        frame(of: element, provider: systemProvider)
     }
 
     private static func copyAttribute(_ element: AXUIElement, _ attribute: String) -> AnyObject? {
