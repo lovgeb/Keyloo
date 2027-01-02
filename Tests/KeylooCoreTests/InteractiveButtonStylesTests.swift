@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import XCTest
 
@@ -415,14 +416,72 @@ final class InteractiveButtonStylesTests: XCTestCase {
         XCTAssertFalse(overrideFocusedState.activePress)
     }
 
-    func testReducedMotionDisablesPressScalingAndTransitions() {
-        XCTAssertEqual(InteractiveMotion.pressedScale(false, reduceMotion: false), 1.0, accuracy: 0.0001)
-        XCTAssertEqual(InteractiveMotion.pressedScale(true, reduceMotion: false), 0.985, accuracy: 0.0001)
-        XCTAssertEqual(InteractiveMotion.pressedScale(true, reduceMotion: true), 1.0, accuracy: 0.0001)
-        XCTAssertEqual(InteractiveMotion.pressedScale(false, reduceMotion: true), 1.0, accuracy: 0.0001)
+    @MainActor
+    func testKeylooMotionGatesAnimationsByReduceMotion() {
+        XCTAssertEqual(
+            KeylooMotion.interaction(reduceMotion: false),
+            .easeOut(duration: KeylooMotion.interactionDuration)
+        )
+        XCTAssertNil(KeylooMotion.interaction(reduceMotion: true))
 
-        XCTAssertEqual(InteractiveMotion.transition(reduceMotion: false), .easeOut(duration: 0.12))
-        XCTAssertNil(InteractiveMotion.transition(reduceMotion: true))
+        XCTAssertEqual(
+            KeylooMotion.focusRing(reduceMotion: false),
+            .easeOut(duration: KeylooMotion.focusRingDuration)
+        )
+        XCTAssertNil(KeylooMotion.focusRing(reduceMotion: true))
+
+        XCTAssertEqual(
+            KeylooMotion.scroll(reduceMotion: false),
+            .easeInOut(duration: KeylooMotion.scrollDuration)
+        )
+        XCTAssertNil(KeylooMotion.scroll(reduceMotion: true))
+
+        var executedCount = 0
+        let unreducedResult = KeylooMotion.withScrollAnimation(reduceMotion: false) {
+            executedCount += 1
+            return "animated"
+        }
+        let reducedResult = KeylooMotion.withScrollAnimation(reduceMotion: true) {
+            executedCount += 1
+            return "immediate"
+        }
+        XCTAssertEqual(executedCount, 2)
+        XCTAssertEqual(unreducedResult, "animated")
+        XCTAssertEqual(reducedResult, "immediate")
+    }
+
+    @MainActor
+    func testFocusRingAndFocusedInputSurfaceModifiers() {
+        XCTAssertEqual(
+            AccessibleFocusRingModifier.effectiveLineWidth(baseLineWidth: 2, contrast: .standard),
+            2,
+            accuracy: 0.0001
+        )
+        XCTAssertEqual(
+            AccessibleFocusRingModifier.effectiveLineWidth(baseLineWidth: 2, contrast: .increased),
+            2.5,
+            accuracy: 0.0001
+        )
+        XCTAssertEqual(
+            AccessibleFocusRingModifier.effectiveLineWidth(baseLineWidth: 3, contrast: .increased),
+            3,
+            accuracy: 0.0001
+        )
+
+        _ = AccessibleFocusRingModifier(isFocused: true)
+        _ = AccessibleFocusRingModifier(
+            isFocused: false,
+            cornerRadius: 6,
+            lineWidth: 2,
+            padding: 1,
+            color: KeylooTheme.onAccentText
+        )
+        _ = KeylooFocusedInputSurfaceModifier(isFocused: true)
+        _ = KeylooFocusedInputSurfaceModifier(
+            isFocused: false,
+            cornerRadius: 6,
+            fill: Color(nsColor: NSColor.textBackgroundColor)
+        )
     }
 
     @MainActor

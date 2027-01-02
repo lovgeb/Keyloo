@@ -81,6 +81,38 @@ public struct KeylooInputSurfaceModifier: ViewModifier {
     }
 }
 
+/// Renders an input container surface with a resting adaptive hairline border
+/// and a single high-contrast 2pt focus ring when keyboard-focused.
+public struct KeylooFocusedInputSurfaceModifier: ViewModifier {
+    private let isFocused: Bool
+    private let cornerRadius: CGFloat
+    private let fill: Color
+
+    public init(
+        isFocused: Bool,
+        cornerRadius: CGFloat = KeylooTheme.CornerRadius.control,
+        fill: Color = Color(nsColor: NSColor.controlBackgroundColor)
+    ) {
+        self.isFocused = isFocused
+        self.cornerRadius = cornerRadius
+        self.fill = fill
+    }
+
+    public func body(content: Content) -> some View {
+        content
+            .keylooInputSurface(
+                cornerRadius: cornerRadius,
+                fill: fill,
+                isHighlighted: false
+            )
+            .accessibleFocusRing(
+                isFocused: isFocused,
+                cornerRadius: cornerRadius,
+                lineWidth: 2
+            )
+    }
+}
+
 /// Renders a floating material panel surface (HUD, Quick Launcher, Conflict Palette,
 /// Repeat sheet) with unified continuous corner radius and adaptive hairline border.
 public struct KeylooFloatingPanelSurfaceModifier: ViewModifier {
@@ -151,6 +183,20 @@ extension View {
                 cornerRadius: cornerRadius,
                 fill: fill,
                 isHighlighted: isHighlighted
+            )
+        )
+    }
+
+    public func keylooFocusedInputSurface(
+        isFocused: Bool,
+        cornerRadius: CGFloat = KeylooTheme.CornerRadius.control,
+        fill: Color = Color(nsColor: NSColor.controlBackgroundColor)
+    ) -> some View {
+        modifier(
+            KeylooFocusedInputSurfaceModifier(
+                isFocused: isFocused,
+                cornerRadius: cornerRadius,
+                fill: fill
             )
         )
     }

@@ -4,6 +4,7 @@ import SwiftUI
 /// Respects `KeylooTheme` dynamic colors and macOS Increase Contrast preferences in Light and Dark modes.
 public struct AccessibleFocusRingModifier: ViewModifier {
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let isFocused: Bool
     private let cornerRadius: CGFloat
@@ -25,18 +26,26 @@ public struct AccessibleFocusRingModifier: ViewModifier {
         self.color = color
     }
 
+    static func effectiveLineWidth(
+        baseLineWidth: CGFloat,
+        contrast: ColorSchemeContrast
+    ) -> CGFloat {
+        contrast == .increased ? max(baseLineWidth, 2.5) : baseLineWidth
+    }
+
     public func body(content: Content) -> some View {
-        let effectiveLineWidth =
-            colorSchemeContrast == .increased
-            ? max(lineWidth, 2.5)
-            : lineWidth
+        let resolvedLineWidth = Self.effectiveLineWidth(
+            baseLineWidth: lineWidth,
+            contrast: colorSchemeContrast
+        )
 
         content
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(color, lineWidth: effectiveLineWidth)
+                    .strokeBorder(color, lineWidth: resolvedLineWidth)
                     .padding(-padding)
                     .opacity(isFocused ? 1 : 0)
+                    .animation(KeylooMotion.focusRing(reduceMotion: reduceMotion), value: isFocused)
                     .allowsHitTesting(false)
             )
     }

@@ -9,6 +9,7 @@ public struct MacroListSidebar: View {
     @ObservedObject private var selectionStore: MacroSelectionStore
     @ObservedObject private var searchStore: MacroSearchStore
     @ObservedObject private var preferencesStore: PreferencesStore
+    @FocusState private var isSearchFocused: Bool
 
     public init(appState: AppState) {
         self.appState = appState
@@ -30,6 +31,7 @@ public struct MacroListSidebar: View {
                 TextField("Search name or hotkey", text: $searchStore.searchQuery)
                     .textFieldStyle(.plain)
                     .font(KeylooTypography.callout)
+                    .focused($isSearchFocused)
                 if !searchStore.searchQuery.isEmpty {
                     AccessibleIconButton(
                         systemImage: "xmark.circle.fill",
@@ -46,7 +48,7 @@ public struct MacroListSidebar: View {
             .frame(minHeight: 24)
             .padding(.horizontal, 9)
             .padding(.vertical, 4)
-            .keylooInputSurface()
+            .keylooFocusedInputSurface(isFocused: isSearchFocused)
             .padding(.horizontal, 12)
             .padding(.top, 10)
             .padding(.bottom, 8)

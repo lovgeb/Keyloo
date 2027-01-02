@@ -16,6 +16,7 @@ public struct SearchableAppPickerView: View {
     private let onSelect: @MainActor (RunningAppInfo) -> Void
 
     @State private var searchText: String = ""
+    @FocusState private var isSearchFocused: Bool
     private var metrics = KeylooScaledMetrics()
 
     public init(
@@ -103,6 +104,7 @@ public struct SearchableAppPickerView: View {
             TextField("Search installed apps…", text: $searchText)
                 .textFieldStyle(.plain)
                 .font(KeylooTypography.callout)
+                .focused($isSearchFocused)
                 .accessibilityLabel("Search applications")
             if !searchText.isEmpty {
                 AccessibleIconButton(
@@ -118,7 +120,7 @@ public struct SearchableAppPickerView: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
-        .keylooInputSurface()
+        .keylooFocusedInputSurface(isFocused: isSearchFocused)
     }
 
     private func sectionHeader(_ title: String) -> some View {

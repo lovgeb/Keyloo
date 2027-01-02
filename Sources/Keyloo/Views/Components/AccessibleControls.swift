@@ -261,12 +261,11 @@ public struct AccessibleTextEditor: View {
             }
         }
         .padding(4)
-        .keylooInputSurface(
+        .keylooFocusedInputSurface(
+            isFocused: isFocused,
             cornerRadius: 6,
-            fill: Color(nsColor: NSColor.textBackgroundColor),
-            isHighlighted: isFocused
+            fill: Color(nsColor: NSColor.textBackgroundColor)
         )
-        .accessibleFocusRing(isFocused: isFocused, cornerRadius: 6)
     }
 
     @ViewBuilder
