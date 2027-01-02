@@ -15,7 +15,10 @@ public struct MacroDetailView: View {
 
     @State private var showScopePicker = false
     @State private var showRunHistory = false
+    @State private var isTitleHovered = false
+    @FocusState private var isTitleFocused: Bool
     @FocusState private var focusedActionID: UUID?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var metrics = KeylooScaledMetrics()
 
     public init(appState: AppState, macroID: UUID) {
@@ -69,6 +72,7 @@ public struct MacroDetailView: View {
                 appState.focusedActionID = newValue
             }
             .onChange(of: macroID) { _ in
+                isTitleFocused = false
                 focusedActionID = nil
                 appState.focusedActionID = nil
             }
@@ -92,85 +96,123 @@ public struct MacroDetailView: View {
             }
         )
 
+        let titleShape = RoundedRectangle(cornerRadius: KeylooTheme.CornerRadius.control, style: .continuous)
+        let titleBackground: Color =
+            isTitleFocused
+            ? Color(nsColor: NSColor.textBackgroundColor)
+            : (isTitleHovered ? KeylooTheme.interactiveHoverFill : .clear)
+        let titleBorder: Color =
+            isTitleFocused
+            ? KeylooTheme.accentFill
+            : (isTitleHovered ? KeylooTheme.controlBorder : .clear)
+
+        let titleField = TextField("Macro Name", text: nameBinding)
+            .textFieldStyle(.plain)
+            .font(KeylooTypography.macroTitle)
+            .focused($isTitleFocused)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(titleShape.fill(titleBackground))
+            .overlay(
+                titleShape.strokeBorder(
+                    titleBorder,
+                    lineWidth: isTitleFocused ? KeylooTheme.BorderWidth.active : KeylooTheme.BorderWidth.hairline
+                )
+            )
+            .accessibleFocusRing(isFocused: isTitleFocused, cornerRadius: KeylooTheme.CornerRadius.control)
+            .onHover { hovering in
+                isTitleHovered = hovering
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isTitleHovered)
+
+        let headerActions = HStack(alignment: .center, spacing: 10) {
+            Button {
+                appState.runMacro(macro)
+            } label: {
+                Label("Run", systemImage: "play.fill")
+                    .font(KeylooTypography.calloutSemibold)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(KeylooTheme.accentFill)
+            .controlSize(.regular)
+
+            DetailRecordButton(
+                macroID: macro.id,
+                recorder: appState.recorder,
+                recordingStore: appState.recordingStore
+            ) {
+                if appState.activeRecordingTarget == .appendToMacro(macro.id) {
+                    appState.stopRecording()
+                } else {
+                    appState.startRecording(into: macro.id)
+                }
+            }
+
+            AccessibleIconMenu(
+                systemImage: "ellipsis.circle",
+                label: "Macro actions",
+                iconFont: KeylooTypography.bannerIcon
+            ) {
+                Button("Repeat Macro…") {
+                    appState.promptRepeatMacro(macro)
+                }
+                Button("Copy Run URL") {
+                    appState.copyRunURL(for: macro)
+                }
+                Toggle(
+                    "Allow URL Trigger",
+                    isOn: binding.allowURLTrigger
+                )
+                Button("Export Macro…") {
+                    appState.exportMacros([macro], suggestedName: macro.name)
+                }
+                Button("Duplicate Macro") {
+                    appState.duplicateMacro(macro)
+                }
+                Divider()
+                Button("Move Up") {
+                    if appState.moveMacro(id: macro.id, offset: -1) {
+                        AccessibilityAnnouncer.shared.announce("Moved \(macro.name) up", priority: .medium)
+                    }
+                }
+                .disabled(!appState.canMoveMacro(id: macro.id, offset: -1))
+                Button("Move Down") {
+                    if appState.moveMacro(id: macro.id, offset: 1) {
+                        AccessibilityAnnouncer.shared.announce("Moved \(macro.name) down", priority: .medium)
+                    }
+                }
+                .disabled(!appState.canMoveMacro(id: macro.id, offset: 1))
+                Divider()
+                Toggle(
+                    "Resize Windows Before Coordinate Clicks",
+                    isOn: binding.shouldResizeWindowsBeforeActions
+                )
+                Toggle(
+                    "Convert All Clicks to Coordinates",
+                    isOn: binding.shouldConvertAllClicksToCoordinate
+                )
+                Divider()
+                Button("Delete Macro", role: .destructive) {
+                    appState.deleteMacro(macro)
+                }
+            }
+            .frame(minWidth: max(28, metrics.menuButtonMinWidth), minHeight: 24)
+        }
+        .fixedSize(horizontal: true, vertical: false)
+
         return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 12) {
-                TextField("Macro Name", text: nameBinding)
-                    .textFieldStyle(.plain)
-                    .font(KeylooTypography.macroTitle)
-
-                Spacer()
-
-                Button {
-                    appState.runMacro(macro)
-                } label: {
-                    Label("Run", systemImage: "play.fill")
-                        .font(KeylooTypography.calloutSemibold)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 12) {
+                    titleField
+                        .frame(minWidth: 200, idealWidth: 240, maxWidth: .infinity, alignment: .leading)
+                    headerActions
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(KeylooTheme.accentFill)
-                .controlSize(.regular)
-
-                DetailRecordButton(
-                    macroID: macro.id,
-                    recorder: appState.recorder,
-                    recordingStore: appState.recordingStore
-                ) {
-                    if appState.activeRecordingTarget == .appendToMacro(macro.id) {
-                        appState.stopRecording()
-                    } else {
-                        appState.startRecording(into: macro.id)
-                    }
+                VStack(alignment: .leading, spacing: 8) {
+                    titleField
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    headerActions
                 }
-
-                AccessibleIconMenu(
-                    systemImage: "ellipsis.circle",
-                    label: "Macro actions",
-                    iconFont: KeylooTypography.bannerIcon
-                ) {
-                    Button("Repeat Macro…") {
-                        appState.promptRepeatMacro(macro)
-                    }
-                    Button("Copy Run URL") {
-                        appState.copyRunURL(for: macro)
-                    }
-                    Toggle(
-                        "Allow URL Trigger",
-                        isOn: binding.allowURLTrigger
-                    )
-                    Button("Export Macro…") {
-                        appState.exportMacros([macro], suggestedName: macro.name)
-                    }
-                    Button("Duplicate Macro") {
-                        appState.duplicateMacro(macro)
-                    }
-                    Divider()
-                    Button("Move Up") {
-                        if appState.moveMacro(id: macro.id, offset: -1) {
-                            AccessibilityAnnouncer.shared.announce("Moved \(macro.name) up", priority: .medium)
-                        }
-                    }
-                    .disabled(!appState.canMoveMacro(id: macro.id, offset: -1))
-                    Button("Move Down") {
-                        if appState.moveMacro(id: macro.id, offset: 1) {
-                            AccessibilityAnnouncer.shared.announce("Moved \(macro.name) down", priority: .medium)
-                        }
-                    }
-                    .disabled(!appState.canMoveMacro(id: macro.id, offset: 1))
-                    Divider()
-                    Toggle(
-                        "Resize Windows Before Coordinate Clicks",
-                        isOn: binding.shouldResizeWindowsBeforeActions
-                    )
-                    Toggle(
-                        "Convert All Clicks to Coordinates",
-                        isOn: binding.shouldConvertAllClicksToCoordinate
-                    )
-                    Divider()
-                    Button("Delete Macro", role: .destructive) {
-                        appState.deleteMacro(macro)
-                    }
-                }
-                .frame(minWidth: max(28, metrics.menuButtonMinWidth), minHeight: 24)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             let hotkeyControls = HStack(spacing: 10) {
@@ -199,6 +241,8 @@ public struct MacroDetailView: View {
                             scopeIcon(macro.keyboardShortcutScope)
                             Text(macro.keyboardShortcutScope.displayName)
                                 .font(KeylooTypography.calloutMedium)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
                             Image(systemName: "chevron.down")
                                 .font(KeylooTypography.caption2Semibold)
                                 .foregroundColor(.secondary)
@@ -273,13 +317,21 @@ public struct MacroDetailView: View {
                         .font(KeylooTypography.callout)
                         .foregroundColor(.secondary)
                         .multilineTextAlignment(.center)
+                        .frame(maxWidth: 360)
+                        .padding(.horizontal, 20)
                     HStack(spacing: 10) {
-                        Button("Record Steps") {
+                        Button {
                             appState.startRecording(into: macro.id)
+                        } label: {
+                            Label("Record Steps", systemImage: "record.circle")
+                                .font(KeylooTypography.calloutSemibold)
+                                .foregroundColor(KeylooTheme.onAccentText)
                         }
                         .buttonStyle(.borderedProminent)
+                        .tint(KeylooTheme.recordFill)
+                        .controlSize(.regular)
                         .disabled(recordingStore.activeTarget != nil)
-                        addStepMenu(macroID: macro.id)
+                        addStepMenu(macroID: macro.id, controlSize: .regular)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -408,7 +460,7 @@ public struct MacroDetailView: View {
                             .id(action.id)
                             .focused($focusedActionID, equals: action.id)
                             .listRowSeparator(.hidden)
-                            .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                            .listRowInsets(EdgeInsets(top: 5, leading: 20, bottom: 5, trailing: 20))
                             .listRowBackground(Color.clear)
                         }
                         .onMove { source, destination in
@@ -444,7 +496,7 @@ public struct MacroDetailView: View {
 
     private func footerBar(macro: Macro) -> some View {
         let controls = HStack(spacing: 10) {
-            addStepMenu(macroID: macro.id)
+            addStepMenu(macroID: macro.id, controlSize: .small)
 
             Divider().frame(height: 16)
 
@@ -469,26 +521,6 @@ public struct MacroDetailView: View {
             .buttonStyle(.bordered)
             .controlSize(.small)
             .disabled(!appState.canRedo)
-
-            Button {
-                appState.showQuickLauncher()
-            } label: {
-                Label("Launcher", systemImage: "magnifyingglass")
-                    .font(KeylooTypography.footnoteMedium)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .help("Open Quick Launcher (⌘K)")
-
-            AccessibleIconButton(
-                systemImage: "gearshape",
-                label: "Settings",
-                help: "Settings (⌘,)"
-            ) {
-                appState.onShowPreferences?()
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
         }
 
         let abortHint = Text(
@@ -514,7 +546,7 @@ public struct MacroDetailView: View {
         .background(Color(nsColor: NSColor.controlBackgroundColor).opacity(0.45))
     }
 
-    private func addStepMenu(macroID: UUID) -> some View {
+    private func addStepMenu(macroID: UUID, controlSize: ControlSize = .regular) -> some View {
         Menu {
             StepCreationMenuItems(
                 defaultShortcutName: libraryStore.availableShortcuts.first ?? "",
@@ -531,9 +563,10 @@ public struct MacroDetailView: View {
             )
         } label: {
             Label("Add Step", systemImage: "plus.circle.fill")
-                .font(KeylooTypography.calloutMedium)
+                .font(controlSize == .small ? KeylooTypography.footnoteMedium : KeylooTypography.calloutMedium)
         }
         .menuStyle(.borderedButton)
+        .controlSize(controlSize)
         .fixedSize()
     }
 
@@ -612,12 +645,7 @@ public struct MacroDetailView: View {
                                     Text(log.startedAt, style: .time)
                                         .font(KeylooTypography.footnoteMedium)
                                     if isFailure, let stepIndex = log.failedStepIndex {
-                                        Text("Step \(stepIndex)")
-                                            .font(KeylooTypography.captionSemibold)
-                                            .foregroundColor(KeylooTheme.recordText)
-                                            .padding(.horizontal, 5)
-                                            .padding(.vertical, 1)
-                                            .background(Capsule().fill(KeylooTheme.destructiveSubtleFill))
+                                        StatusBadge("Step \(stepIndex)", tone: .destructive)
                                     }
                                 }
                                 if isFailure,
@@ -647,7 +675,7 @@ public struct MacroDetailView: View {
                                 } label: {
                                     logSummary
                                 }
-                                .buttonStyle(.interactiveRow(cornerRadius: 6))
+                                .buttonStyle(.interactiveRow(cornerRadius: KeylooTheme.CornerRadius.control))
                                 .help("Highlight failing step")
                                 .accessibilityLabel(
                                     log.failedStepIndex.map { "Inspect failed step \($0)" } ?? "Inspect failed step"
@@ -718,23 +746,37 @@ private struct DetailRecordButton: View {
     }
 
     var body: some View {
-        Button(action: onToggle) {
-            Label {
-                Text(isActiveTarget ? "Stop" : "Record Steps")
-            } icon: {
-                Image(systemName: isActiveTarget ? "stop.fill" : "record.circle")
-                    .foregroundColor(isActiveTarget ? KeylooTheme.onAccentText : KeylooTheme.recordIcon)
+        recordButton
+            .controlSize(.regular)
+            .disabled(isDisabled)
+            .help(isActiveTarget ? "Stop recording" : "Record and append steps to this macro")
+            .onReceive(recorder.$isRecording.removeDuplicates()) { recording in
+                isRecording = recording
             }
-            .font(KeylooTypography.calloutMedium)
-            .foregroundColor(isActiveTarget ? KeylooTheme.onAccentText : KeylooTheme.recordText)
-        }
-        .buttonStyle(.bordered)
-        .tint(isActiveTarget ? KeylooTheme.recordFill : nil)
-        .controlSize(.regular)
-        .disabled(isDisabled)
-        .help(isActiveTarget ? "Stop recording" : "Record and append steps to this macro")
-        .onReceive(recorder.$isRecording.removeDuplicates()) { recording in
-            isRecording = recording
+    }
+
+    @ViewBuilder
+    private var recordButton: some View {
+        if isActiveTarget {
+            Button(action: onToggle) {
+                Label("Stop", systemImage: "stop.fill")
+                    .font(KeylooTypography.calloutSemibold)
+                    .foregroundColor(KeylooTheme.onAccentText)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(KeylooTheme.recordFill)
+        } else {
+            Button(action: onToggle) {
+                Label {
+                    Text("Record Steps")
+                } icon: {
+                    Image(systemName: "record.circle")
+                        .foregroundColor(KeylooTheme.recordIcon)
+                }
+                .font(KeylooTypography.calloutMedium)
+                .foregroundColor(KeylooTheme.recordText)
+            }
+            .buttonStyle(.bordered)
         }
     }
 }

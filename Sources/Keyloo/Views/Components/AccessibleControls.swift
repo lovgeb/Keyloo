@@ -93,6 +93,7 @@ public struct AccessibleIconMenu<Content: View>: View {
     public var body: some View {
         menuView
             .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
             .accessibilityLabel(label)
     }
 
