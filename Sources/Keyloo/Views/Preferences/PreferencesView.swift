@@ -255,7 +255,8 @@ public struct PreferencesView: View {
             LabeledContent(label) {
                 HotkeyRecorderView(
                     keystroke: keystroke,
-                    coordinator: appState.hotkeyCaptureCoordinator
+                    coordinator: appState.hotkeyCaptureCoordinator,
+                    accessibilityContext: label
                 )
             }
 
@@ -282,7 +283,8 @@ public struct PreferencesView: View {
             LabeledContent(label) {
                 HotkeyRecorderView(
                     requiredKeystroke: keystroke,
-                    coordinator: appState.hotkeyCaptureCoordinator
+                    coordinator: appState.hotkeyCaptureCoordinator,
+                    accessibilityContext: label
                 )
             }
 
@@ -367,7 +369,7 @@ private struct PermissionsTabView: View {
 
     var body: some View {
         Form {
-            Section("Accessibility") {
+            Section {
                 permissionRow(
                     title: "Accessibility",
                     description:
@@ -375,20 +377,20 @@ private struct PermissionsTabView: View {
                     status: permissions.isAccessibilityTrusted ? .granted : .notGranted,
                     primaryTitle: "Grant Access",
                     prominentPrimary: true,
-                    secondaryTitle: "Open Settings",
+                    secondaryTitle: "Open Accessibility Settings",
                     onPrimary: { permissions.requestAccessibilityPrompt() },
                     onSecondary: { permissions.openAccessibilitySettings() }
                 )
             }
 
-            Section("Automation (AppleEvents)") {
+            Section {
                 permissionRow(
                     title: "Automation (AppleEvents)",
                     description:
                         "Needed when running AppleScript steps or matching website scopes "
                         + "in Safari, Chrome, Arc, Brave, or Edge. macOS prompts per app on first use.",
                     status: .perApp,
-                    primaryTitle: "Open Settings",
+                    primaryTitle: "Open Automation Settings",
                     prominentPrimary: false,
                     secondaryTitle: nil,
                     onPrimary: { permissions.openAutomationSettings() },

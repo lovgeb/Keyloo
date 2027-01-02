@@ -122,13 +122,15 @@ public struct SearchableAppPickerView: View {
     }
 
     private func sectionHeader(_ title: String) -> some View {
-        Text(title)
-            .font(KeylooTypography.captionSemibold)
-            .foregroundColor(.secondary)
-            .padding(.horizontal, 6)
-            .padding(.top, 2)
-            .padding(.bottom, 1)
-            .accessibilityAddTraits(.isHeader)
+        SectionHeading(
+            title,
+            font: KeylooTypography.captionSemibold,
+            color: .secondary,
+            level: .h3
+        )
+        .padding(.horizontal, 6)
+        .padding(.top, 2)
+        .padding(.bottom, 1)
     }
 
     private func appRow(_ app: RunningAppInfo) -> some View {
@@ -154,7 +156,6 @@ public struct SearchableAppPickerView: View {
             .padding(.vertical, 4)
         }
         .buttonStyle(.interactiveRow(isSelected: isSelected, cornerRadius: 6))
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func isBundleSelected(_ bundleID: String) -> Bool {

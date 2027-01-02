@@ -94,6 +94,27 @@ public enum DateFormatPart: Codable, Hashable, Sendable {
             return displayLabel
         }
     }
+
+    public var accessibilityLabel: String {
+        switch self {
+        case .weekdayShort: return "Short weekday (Mon)"
+        case .weekdayFull: return "Full weekday (Monday)"
+        case .monthNumeric: return "Month number (M)"
+        case .monthPadded: return "Two-digit month (MM)"
+        case .monthShort: return "Short month (Dec)"
+        case .monthFull: return "Full month (December)"
+        case .dayNumeric: return "Day of month (D)"
+        case .dayPadded: return "Two-digit day (DD)"
+        case .yearTwoDigit: return "Two-digit year (YY)"
+        case .yearFull: return "Four-digit year (YYYY)"
+        case .hour24: return "24-hour (HH)"
+        case .hour12: return "12-hour (h)"
+        case .minute: return "Two-digit minute (mm)"
+        case .second: return "Two-digit second (ss)"
+        case .amPm: return "AM or PM"
+        case .literal: return accessibleTokenName
+        }
+    }
 }
 
 public struct DateFormatSpec: Codable, Hashable, Sendable {

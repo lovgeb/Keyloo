@@ -162,7 +162,6 @@ private struct QuickLauncherView: View {
                                 .focused($focusedField, equals: .row(item.id))
                                 .id(item.id)
                                 .accessibilityElement(children: .combine)
-                                .accessibilityAddTraits(isSelected ? .isSelected : [])
                                 .contextMenu {
                                     Button("Run") {
                                         appState.runMacroFromLauncher(item.macro)

@@ -111,7 +111,7 @@ public struct DateFormatEditorPopover: View {
                                 ForEach(Array(spec.parts.enumerated()), id: \.offset) { idx, part in
                                     AccessibleTokenChipButton(
                                         displayText: part.displayLabel.isEmpty ? "␣" : part.displayLabel,
-                                        accessibilityLabel: "Remove \(part.accessibleTokenName) token"
+                                        accessibilityLabel: "Remove \(part.accessibilityLabel) token"
                                     ) {
                                         spec.parts.remove(at: idx)
                                     }
@@ -140,13 +140,12 @@ public struct DateFormatEditorPopover: View {
                             .buttonStyle(.bordered)
                             .controlSize(.small)
                             .frame(maxWidth: .infinity, minHeight: 24)
+                            .accessibilityLabel(part.accessibilityLabel)
                         }
                     }
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: metrics.compactSpacing) {
-                            TextField("Separator (e.g. -, /, space)", text: $customLiteral)
-                                .textFieldStyle(.roundedBorder)
-                                .font(KeylooTypography.footnote)
+                            separatorField
                             Button("Add Text") {
                                 spec.parts.append(.literal(customLiteral))
                             }
@@ -157,9 +156,7 @@ public struct DateFormatEditorPopover: View {
                             .controlSize(.small)
                         }
                         VStack(alignment: .leading, spacing: metrics.compactSpacing) {
-                            TextField("Separator (e.g. -, /, space)", text: $customLiteral)
-                                .textFieldStyle(.roundedBorder)
-                                .font(KeylooTypography.footnote)
+                            separatorField
                             HStack(spacing: metrics.compactSpacing) {
                                 Button("Add Text") {
                                     spec.parts.append(.literal(customLiteral))
@@ -186,6 +183,19 @@ public struct DateFormatEditorPopover: View {
         )
     }
 
+    private var separatorField: some View {
+        LabeledFieldRow(
+            "Separator",
+            labelFont: KeylooTypography.footnote,
+            labelColor: .secondary,
+            spacing: metrics.compactSpacing
+        ) {
+            TextField("e.g. -, /, space", text: $customLiteral)
+                .textFieldStyle(.roundedBorder)
+                .font(KeylooTypography.footnote)
+        }
+    }
+
     @ViewBuilder
     private func presetButton(for preset: (name: String, spec: DateFormatSpec)) -> some View {
         if spec == preset.spec {
@@ -196,6 +206,7 @@ public struct DateFormatEditorPopover: View {
                     Text(preset.name)
                     Image(systemName: "checkmark")
                         .font(KeylooTypography.smallIconSemibold)
+                        .accessibilityHidden(true)
                 }
                 .frame(maxWidth: .infinity)
             }

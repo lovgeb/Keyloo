@@ -11,6 +11,7 @@ public struct HotkeyRecorderView: View {
 
     @Binding private var keystroke: Keystroke?
     public let mode: HotkeyRecorderMode
+    public let accessibilityContext: String?
     private let onRecordingStateChanged: ((Bool) -> Void)?
 
     @ObservedObject private var coordinator: HotkeyCaptureCoordinator
@@ -32,10 +33,12 @@ public struct HotkeyRecorderView: View {
         keystroke: Binding<Keystroke?>,
         allowsClear: Bool = true,
         coordinator: HotkeyCaptureCoordinator = .shared,
+        accessibilityContext: String? = nil,
         onRecordingStateChanged: ((Bool) -> Void)? = nil
     ) {
         self._keystroke = keystroke
         self.mode = allowsClear ? .clearableShortcut : .requiredKeystroke
+        self.accessibilityContext = accessibilityContext
         self._coordinator = ObservedObject(wrappedValue: coordinator)
         self.onRecordingStateChanged = onRecordingStateChanged
     }
@@ -45,6 +48,7 @@ public struct HotkeyRecorderView: View {
     public init(
         requiredKeystroke: Binding<Keystroke>,
         coordinator: HotkeyCaptureCoordinator = .shared,
+        accessibilityContext: String? = nil,
         onRecordingStateChanged: ((Bool) -> Void)? = nil
     ) {
         self._keystroke = Binding(
@@ -56,6 +60,7 @@ public struct HotkeyRecorderView: View {
             }
         )
         self.mode = .requiredKeystroke
+        self.accessibilityContext = accessibilityContext
         self._coordinator = ObservedObject(wrappedValue: coordinator)
         self.onRecordingStateChanged = onRecordingStateChanged
     }
@@ -113,15 +118,15 @@ public struct HotkeyRecorderView: View {
                 )
             )
             .focused($focusedControl, equals: .recorder)
-            .accessibilityLabel("Hotkey recorder")
+            .accessibilityLabel(recorderAccessibilityLabel)
             .accessibilityValue(accessibilityValueText)
             .accessibilityHint(accessibilityHintText)
 
             if allowsClear && keystroke != nil && !isCapturing {
                 AccessibleIconButton(
                     systemImage: "xmark.circle.fill",
-                    label: "Clear hotkey",
-                    help: "Clear hotkey",
+                    label: clearAccessibilityLabel,
+                    help: clearAccessibilityLabel,
                     iconFont: KeylooTypography.controlIcon,
                     iconColor: .secondary,
                     iconPadding: 2
@@ -140,6 +145,29 @@ public struct HotkeyRecorderView: View {
         .onDisappear {
             coordinator.stopCapture(for: recorderID, announceCancellation: false)
         }
+    }
+
+    private var normalizedAccessibilityContext: String? {
+        guard let context = accessibilityContext?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !context.isEmpty
+        else {
+            return nil
+        }
+        return context
+    }
+
+    public var recorderAccessibilityLabel: String {
+        if let context = normalizedAccessibilityContext {
+            return "\(context) hotkey"
+        }
+        return "Hotkey recorder"
+    }
+
+    public var clearAccessibilityLabel: String {
+        if let context = normalizedAccessibilityContext {
+            return "Clear \(context) hotkey"
+        }
+        return "Clear hotkey"
     }
 
     private var keycapStyle: KeycapBadgeStyle {

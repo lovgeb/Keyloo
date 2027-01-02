@@ -103,7 +103,6 @@ private struct ConflictPaletteView: View {
                             .id(entry.id)
                             .accessibilityElement(children: .combine)
                             .accessibilityLabel(accessibilityRowLabel(for: entry, index: idx))
-                            .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
                     }
                     .padding(8)
