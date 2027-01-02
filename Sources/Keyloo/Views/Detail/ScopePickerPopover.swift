@@ -100,7 +100,7 @@ public struct ScopePickerPopover: View {
                 dismiss()
             }
         }
-        .padding(12)
+        .padding(14)
         .frame(
             minWidth: KeylooLayoutBounds.scopePopoverMinWidth,
             idealWidth: KeylooLayoutBounds.scopePopoverIdealWidth,
@@ -146,7 +146,7 @@ public struct ScopePickerPopover: View {
             dismiss()
         } label: {
             HStack(spacing: metrics.controlSpacing) {
-                AppIconView(bundleID: recent.bundleID, size: metrics.appIconSmall)
+                AppIconView(bundleID: recent.bundleID, size: metrics.appIconMedium)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(recent.host)
                         .font(KeylooTypography.calloutMedium)
@@ -174,51 +174,64 @@ public struct ScopePickerPopover: View {
         .accessibilityLabel("Use active browser tab \(recent.host)")
     }
 
+    @ViewBuilder
     private var browserSupportHint: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .top, spacing: 5) {
-                if permissions.automationStatus == .denied {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(KeylooTypography.caption)
-                        .foregroundColor(KeylooTheme.statusWarning)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(
-                            "macOS Automation permission is denied. Enable it in System Settings → "
-                                + "Privacy & Security → Automation for Safari, Chrome, Arc, Brave, or Edge."
-                        )
-                        .font(KeylooTypography.caption)
-                        .foregroundColor(KeylooTheme.warningText)
-                        .fixedSize(horizontal: false, vertical: true)
-                        Button("Open Settings") {
-                            permissions.openAutomationSettings()
-                        }
-                        .controlSize(.mini)
-                    }
-                } else if permissions.isAccessibilityTrusted {
-                    Image(systemName: "info.circle")
-                        .font(KeylooTypography.caption)
-                        .foregroundColor(.secondary)
+        if permissions.automationStatus == .denied {
+            warningCallout {
+                VStack(alignment: .leading, spacing: 4) {
                     Text(
-                        "Works in Safari, Chrome, Arc, Brave, Edge, Firefox, Zen, Vivaldi, and Orion. "
-                            + "macOS Automation permission is required for AppleScript tab detection."
-                    )
-                    .font(KeylooTypography.caption)
-                    .foregroundColor(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(KeylooTypography.caption)
-                        .foregroundColor(KeylooTheme.statusWarning)
-                    Text(
-                        "Grant Accessibility and macOS Automation permissions to detect active tabs "
-                            + "in Safari, Chrome, Arc, Brave, Edge, Firefox, Zen, Vivaldi, and Orion."
+                        "macOS Automation permission is denied. Enable it in System Settings → "
+                            + "Privacy & Security → Automation for Safari, Chrome, Arc, Brave, or Edge."
                     )
                     .font(KeylooTypography.caption)
                     .foregroundColor(KeylooTheme.warningText)
                     .fixedSize(horizontal: false, vertical: true)
+                    Button("Open Settings") {
+                        permissions.openAutomationSettings()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                 }
             }
+        } else if permissions.isAccessibilityTrusted {
+            HStack(alignment: .top, spacing: 5) {
+                Image(systemName: "info.circle")
+                    .font(KeylooTypography.caption)
+                    .foregroundColor(.secondary)
+                Text(
+                    "Works in Safari, Chrome, Arc, Brave, Edge, Firefox, Zen, Vivaldi, and Orion. "
+                        + "macOS Automation permission is required for AppleScript tab detection."
+                )
+                .font(KeylooTypography.caption)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        } else {
+            warningCallout {
+                Text(
+                    "Grant Accessibility and macOS Automation permissions to detect active tabs "
+                        + "in Safari, Chrome, Arc, Brave, Edge, Firefox, Zen, Vivaldi, and Orion."
+                )
+                .font(KeylooTypography.caption)
+                .foregroundColor(KeylooTheme.warningText)
+                .fixedSize(horizontal: false, vertical: true)
+            }
         }
+    }
+
+    private func warningCallout<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(KeylooTypography.caption)
+                .foregroundColor(KeylooTheme.statusWarning)
+            content()
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: KeylooTheme.CornerRadius.control)
+                .fill(KeylooTheme.warningSubtleFill)
+        )
     }
 
     private func scopeRow(icon: String, title: String, subtitle: String, selected: Bool) -> some View {

@@ -60,7 +60,30 @@ public struct HotkeyRecorderView: View {
         self.onRecordingStateChanged = onRecordingStateChanged
     }
 
+    public struct ClearButtonLayoutState: Equatable {
+        public let inLayout: Bool
+        public let isVisible: Bool
+    }
+
+    public static func clearButtonLayoutState(
+        allowsClear: Bool,
+        hasKeystroke: Bool,
+        isCapturing: Bool
+    ) -> ClearButtonLayoutState {
+        let inLayout = allowsClear && hasKeystroke
+        return ClearButtonLayoutState(
+            inLayout: inLayout,
+            isVisible: inLayout && !isCapturing
+        )
+    }
+
     public var body: some View {
+        let clearButtonState = Self.clearButtonLayoutState(
+            allowsClear: allowsClear,
+            hasKeystroke: keystroke != nil,
+            isCapturing: isCapturing
+        )
+
         HStack(spacing: 4) {
             Button {
                 if isCapturing {
@@ -75,26 +98,23 @@ public struct HotkeyRecorderView: View {
                     isBorderEmphasized: isCapturing
                 ) {
                     if isCapturing {
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 5) {
-                                Circle()
-                                    .fill(KeylooTheme.recordFill)
-                                    .frame(width: metrics.smallDotSize, height: metrics.smallDotSize)
-                                Text("Type shortcut…")
-                                    .font(KeylooTypography.calloutMedium)
-                            }
-                            Text(captureCaptionText)
-                                .font(KeylooTypography.caption)
-                                .foregroundColor(.secondary)
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(KeylooTheme.recordFill)
+                                .frame(width: metrics.smallDotSize, height: metrics.smallDotSize)
+                            Text("Type shortcut…")
+                                .font(KeylooTypography.calloutMedium)
+                                .lineLimit(1)
                         }
-                        .fixedSize(horizontal: false, vertical: true)
                     } else if let keystroke = keystroke {
                         Text(keystroke.displayString)
                             .font(KeylooTypography.calloutRoundedSemibold)
+                            .lineLimit(1)
                     } else {
                         Text("Add hotkey")
                             .font(KeylooTypography.calloutMedium)
                             .foregroundColor(.secondary)
+                            .lineLimit(1)
                     }
                 }
                 .background(
@@ -107,17 +127,18 @@ public struct HotkeyRecorderView: View {
             }
             .buttonStyle(
                 InteractivePillButtonStyle(
-                    cornerRadius: 7,
+                    cornerRadius: KeylooTheme.CornerRadius.pill,
                     isHighlighted: isCapturing,
                     isFocused: focusedControl == .recorder
                 )
             )
             .focused($focusedControl, equals: .recorder)
+            .help(captureCaptionText)
             .accessibilityLabel("Hotkey recorder")
             .accessibilityValue(accessibilityValueText)
             .accessibilityHint(accessibilityHintText)
 
-            if allowsClear && keystroke != nil && !isCapturing {
+            if clearButtonState.inLayout {
                 AccessibleIconButton(
                     systemImage: "xmark.circle.fill",
                     label: "Clear hotkey",
@@ -130,6 +151,9 @@ public struct HotkeyRecorderView: View {
                 }
                 .buttonStyle(.interactiveIcon(cornerRadius: 12, isFocused: focusedControl == .clear))
                 .focused($focusedControl, equals: .clear)
+                .opacity(clearButtonState.isVisible ? 1 : 0)
+                .disabled(!clearButtonState.isVisible)
+                .accessibilityHidden(!clearButtonState.isVisible)
             }
         }
         .onChange(of: focusedControl) { newFocus in

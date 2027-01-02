@@ -28,6 +28,26 @@ public struct DateFormatEditorPopover: View {
         .amPm
     ]
 
+    public static func previewText(
+        for spec: DateFormatSpec,
+        date: Date = Date(),
+        locale: Locale = Locale(identifier: "en_US_POSIX"),
+        timeZone: TimeZone = .current
+    ) -> String? {
+        guard !spec.parts.isEmpty else { return nil }
+        let formatted = spec.format(date, locale: locale, timeZone: timeZone)
+        return formatted.isEmpty ? nil : formatted
+    }
+
+    public static func canAppendCustomLiteral(_ literal: String) -> Bool {
+        !literal.isEmpty
+    }
+
+    public static func appendCustomLiteral(_ literal: String, to spec: inout DateFormatSpec) {
+        guard canAppendCustomLiteral(literal) else { return }
+        spec.parts.append(.literal(literal))
+    }
+
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: metrics.sectionSpacing) {
@@ -39,13 +59,7 @@ public struct DateFormatEditorPopover: View {
                             level: .h1
                         )
                         Spacer()
-                        StatusBadge(
-                            spec.format(Date()),
-                            tone: .accent,
-                            font: KeylooTypography.calloutMonospacedSemibold,
-                            horizontalPadding: 8,
-                            verticalPadding: 3
-                        )
+                        previewBadge
                     }
                     VStack(alignment: .leading, spacing: 6) {
                         SectionHeading(
@@ -53,13 +67,7 @@ public struct DateFormatEditorPopover: View {
                             font: KeylooTypography.popoverTitle,
                             level: .h1
                         )
-                        StatusBadge(
-                            spec.format(Date()),
-                            tone: .accent,
-                            font: KeylooTypography.calloutMonospacedSemibold,
-                            horizontalPadding: 8,
-                            verticalPadding: 3
-                        )
+                        previewBadge
                     }
                 }
 
@@ -118,7 +126,12 @@ public struct DateFormatEditorPopover: View {
                                 }
                             }
                         }
+                        .frame(minHeight: 24, alignment: .leading)
                     }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                    .keylooInputSurface(cornerRadius: KeylooTheme.CornerRadius.control)
                 }
 
                 // Token palette
@@ -147,28 +160,16 @@ public struct DateFormatEditorPopover: View {
                             TextField("Separator (e.g. -, /, space)", text: $customLiteral)
                                 .textFieldStyle(.roundedBorder)
                                 .font(KeylooTypography.footnote)
-                            Button("Add Text") {
-                                spec.parts.append(.literal(customLiteral))
-                            }
-                            .controlSize(.small)
-                            Button("Space") {
-                                spec.parts.append(.literal(" "))
-                            }
-                            .controlSize(.small)
+                            addTextButton
+                            spaceButton
                         }
                         VStack(alignment: .leading, spacing: metrics.compactSpacing) {
                             TextField("Separator (e.g. -, /, space)", text: $customLiteral)
                                 .textFieldStyle(.roundedBorder)
                                 .font(KeylooTypography.footnote)
                             HStack(spacing: metrics.compactSpacing) {
-                                Button("Add Text") {
-                                    spec.parts.append(.literal(customLiteral))
-                                }
-                                .controlSize(.small)
-                                Button("Space") {
-                                    spec.parts.append(.literal(" "))
-                                }
-                                .controlSize(.small)
+                                addTextButton
+                                spaceButton
                             }
                         }
                     }
@@ -184,6 +185,42 @@ public struct DateFormatEditorPopover: View {
             idealHeight: KeylooLayoutBounds.datePopoverIdealHeight,
             maxHeight: KeylooLayoutBounds.datePopoverMaxHeight
         )
+    }
+
+    @ViewBuilder
+    private var previewBadge: some View {
+        if let preview = Self.previewText(for: spec) {
+            StatusBadge(
+                preview,
+                tone: .accent,
+                font: KeylooTypography.calloutMonospacedSemibold,
+                horizontalPadding: 8,
+                verticalPadding: 3
+            )
+        } else {
+            Text("Empty format")
+                .font(KeylooTypography.footnote)
+                .foregroundColor(.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+        }
+    }
+
+    private var addTextButton: some View {
+        Button("Add Text") {
+            Self.appendCustomLiteral(customLiteral, to: &spec)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .disabled(!Self.canAppendCustomLiteral(customLiteral))
+    }
+
+    private var spaceButton: some View {
+        Button("Space") {
+            spec.parts.append(.literal(" "))
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
     }
 
     @ViewBuilder
