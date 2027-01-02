@@ -72,11 +72,6 @@ public final class AppState {
         set { selectionStore.isRepeatSheetVisible = newValue }
     }
 
-    public var repeatTargetMacroID: UUID? {
-        get { selectionStore.repeatTargetMacroID }
-        set { selectionStore.repeatTargetMacroID = newValue }
-    }
-
     public var isRecordingHotkey: Bool = false {
         didSet {
             syncMacroTriggerSuppression()
@@ -95,31 +90,6 @@ public final class AppState {
     public var statusMessage: String? {
         get { feedbackStore.statusMessage }
         set { feedbackStore.statusMessage = newValue }
-    }
-
-    public var browserScopeNotice: BrowserScopeNotice? {
-        get { feedbackStore.browserScopeNotice }
-        set { feedbackStore.browserScopeNotice = newValue }
-    }
-
-    public var alertTitle: String? {
-        get { feedbackStore.alertTitle }
-        set { feedbackStore.alertTitle = newValue }
-    }
-
-    public var alertMessage: String? {
-        get { feedbackStore.alertMessage }
-        set { feedbackStore.alertMessage = newValue }
-    }
-
-    public var alertPrimaryAction: AlertRecoveryAction? {
-        get { feedbackStore.alertPrimaryAction }
-        set { feedbackStore.alertPrimaryAction = newValue }
-    }
-
-    public var alertSecondaryAction: AlertRecoveryAction? {
-        get { feedbackStore.alertSecondaryAction }
-        set { feedbackStore.alertSecondaryAction = newValue }
     }
 
     public var pendingImportPlan: MacroImportPlan? {
@@ -1236,7 +1206,6 @@ public final class AppState {
             )
             activeAppWhenRepeatOpened = resolved.activeApp
         }
-        repeatTargetMacroID = macro.id
         isRepeatSheetVisible = true
         onShowRepeatPanel?(macro)
     }
@@ -1244,7 +1213,6 @@ public final class AppState {
     public func hideRepeatPanel(restorePreviousApp: Bool = false) {
         let previousApp = activeAppWhenRepeatOpened
         isRepeatSheetVisible = false
-        repeatTargetMacroID = nil
         activeAppWhenRepeatOpened = nil
         onHideRepeatPanel?()
         if restorePreviousApp {
