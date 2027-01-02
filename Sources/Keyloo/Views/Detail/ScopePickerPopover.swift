@@ -1,20 +1,17 @@
-import AppKit
 import KeylooCore
 import KeylooEngine
 import SwiftUI
-import UniformTypeIdentifiers
 
 @MainActor
 public struct ScopePickerPopover: View {
     @Binding var scope: ShortcutScope
     @Environment(\.dismiss) private var dismiss
-    @ObservedObject private var runningAppsStore: RunningAppsStore
+    private let runningAppsStore: RunningAppsStore
     @ObservedObject private var permissions: PermissionsManager
     private let browserHostCache: ActiveBrowserHostCache?
 
     @State private var websiteHost: String = ""
     @State private var websiteHostError: String?
-    @State private var appSearchQuery: String = ""
     @State private var recentBrowserHost: RecentBrowserHost?
     private var metrics = KeylooScaledMetrics()
 
@@ -27,14 +24,10 @@ public struct ScopePickerPopover: View {
         self._scope = scope
         self.browserHostCache = browserHostCache
         self._permissions = ObservedObject(wrappedValue: permissions ?? PermissionsManager())
-        self._runningAppsStore = ObservedObject(wrappedValue: runningAppsStore ?? .shared)
+        self.runningAppsStore = runningAppsStore ?? .shared
     }
 
     public var body: some View {
-        let filteredApps = RunningAppsStore.filterApps(runningAppsStore.installedApps(), query: appSearchQuery)
-        let runningApps = filteredApps.filter(\.isRunning)
-        let closedApps = filteredApps.filter { !$0.isRunning }
-
         VStack(alignment: .leading, spacing: 10) {
             SectionHeading(
                 "Hotkey Scope",
@@ -91,53 +84,21 @@ public struct ScopePickerPopover: View {
 
             Divider()
 
-            HStack {
-                SectionHeading(
-                    "Specific App",
-                    font: KeylooTypography.footnoteMedium,
-                    color: .secondary,
-                    level: .h2
-                )
-                Spacer()
-                Button("Choose App…") {
-                    chooseAppFromDisk()
-                }
-                .controlSize(.small)
-            }
-
-            appSearchField
-
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    if filteredApps.isEmpty {
-                        Text("No matching apps")
-                            .font(KeylooTypography.footnote)
-                            .foregroundColor(.secondary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 8)
-                    } else {
-                        if !runningApps.isEmpty {
-                            if !closedApps.isEmpty {
-                                appGroupHeader("Running")
-                            }
-                            ForEach(runningApps, id: \.bundleID) { app in
-                                appRow(app)
-                            }
-                        }
-                        if !closedApps.isEmpty {
-                            appGroupHeader("Installed")
-                                .padding(.top, runningApps.isEmpty ? 0 : 6)
-                            ForEach(closedApps, id: \.bundleID) { app in
-                                appRow(app)
-                            }
-                        }
-                    }
-                }
-            }
-            .frame(
-                minHeight: KeylooLayoutBounds.scopePopoverListMinHeight,
-                maxHeight: KeylooLayoutBounds.scopePopoverListMaxHeight
+            SectionHeading(
+                "Specific App",
+                font: KeylooTypography.footnoteMedium,
+                color: .secondary,
+                level: .h2
             )
+
+            SearchableAppPickerView(
+                selectedBundleID: selectedAppBundleID,
+                runningAppsStore: runningAppsStore,
+                chooseAppPanelMessage: "Choose an application to scope this shortcut."
+            ) { app in
+                scope = .app(bundleID: app.bundleID, appName: app.name)
+                dismiss()
+            }
         }
         .padding(12)
         .frame(
@@ -151,8 +112,14 @@ public struct ScopePickerPopover: View {
             }
             websiteHostError = nil
             recentBrowserHost = browserHostCache?.mostRecentBrowserHost
-            _ = runningAppsStore.installedApps()
         }
+    }
+
+    private var selectedAppBundleID: String? {
+        if case .app(let bundleID, _) = scope {
+            return bundleID
+        }
+        return nil
     }
 
     private func applyManualWebsiteScope() {
@@ -251,88 +218,6 @@ public struct ScopePickerPopover: View {
                     .fixedSize(horizontal: false, vertical: true)
                 }
             }
-        }
-    }
-
-    private var appSearchField: some View {
-        HStack(spacing: metrics.compactSpacing) {
-            Image(systemName: "magnifyingglass")
-                .font(KeylooTypography.footnote)
-                .foregroundColor(.secondary)
-            TextField("Search installed apps…", text: $appSearchQuery)
-                .textFieldStyle(.plain)
-                .font(KeylooTypography.callout)
-            if !appSearchQuery.isEmpty {
-                Button {
-                    appSearchQuery = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(KeylooTypography.footnote)
-                        .foregroundColor(.secondary)
-                }
-                .buttonStyle(.interactiveIcon(cornerRadius: 6))
-                .accessibilityLabel("Clear app search")
-            }
-        }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 5)
-        .keylooInputSurface()
-    }
-
-    private func appGroupHeader(_ title: String) -> some View {
-        Text(title)
-            .font(KeylooTypography.captionSemibold)
-            .foregroundColor(.secondary)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
-    }
-
-    private func appRow(_ app: RunningAppInfo) -> some View {
-        let isSelected: Bool = {
-            if case .app(let id, _) = scope {
-                return id.caseInsensitiveCompare(app.bundleID) == .orderedSame
-            }
-            return false
-        }()
-
-        return Button {
-            scope = .app(bundleID: app.bundleID, appName: app.name)
-            dismiss()
-        } label: {
-            HStack(spacing: metrics.controlSpacing) {
-                AppIconView(bundleID: app.bundleID, size: metrics.appIconMedium)
-                Text(app.name)
-                    .font(KeylooTypography.callout)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer()
-                if isSelected {
-                    Image(systemName: "checkmark")
-                        .font(KeylooTypography.smallIconSemibold)
-                        .foregroundColor(KeylooTheme.accentText)
-                }
-            }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-        }
-        .buttonStyle(.interactiveRow(isSelected: isSelected, cornerRadius: 6))
-    }
-
-    private func chooseAppFromDisk() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [.applicationBundle]
-        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
-        panel.prompt = "Choose"
-        panel.message = "Choose an application to scope this shortcut."
-        guard panel.runModal() == .OK, let url = panel.url else {
-            return
-        }
-        if let info = RunningAppsStore.appInfo(fromAppBundleURL: url) {
-            scope = .app(bundleID: info.bundleID, appName: info.name)
-            dismiss()
         }
     }
 
