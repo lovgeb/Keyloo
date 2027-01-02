@@ -56,8 +56,42 @@ private struct RepeatMacroPanelView: View {
     let targetApp: AppReference?
 
     @State private var count: Int = 3
+    @State private var countText: String = "3"
     @FocusState private var isCountFocused: Bool
     var metrics = KeylooScaledMetrics()
+
+    private var validationResult: Result<Int, RepeatCountValidationError> {
+        RepeatCountValidator.validate(countText)
+    }
+
+    private var validatedCount: Int? {
+        if case .success(let value) = validationResult {
+            return value
+        }
+        return nil
+    }
+
+    private var validationErrorMessage: String? {
+        if case .failure(let error) = validationResult {
+            return error.message
+        }
+        return nil
+    }
+
+    private var countAccessibilityValue: String {
+        if let validCount = validatedCount {
+            return "\(validCount) \(validCount == 1 ? "time" : "times")"
+        }
+        let trimmed = countText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Empty" : trimmed
+    }
+
+    private var runButtonTitle: String {
+        if let validCount = validatedCount {
+            return "Run \(validCount)×"
+        }
+        return "Run"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -81,7 +115,7 @@ private struct RepeatMacroPanelView: View {
                 }
             }
 
-            let countField = TextField("Count", value: $count, format: .number)
+            let countField = TextField("Count", text: $countText)
                 .textFieldStyle(.roundedBorder)
                 .font(KeylooTypography.body)
                 .frame(
@@ -91,7 +125,7 @@ private struct RepeatMacroPanelView: View {
                 )
                 .focused($isCountFocused)
                 .accessibilityLabel("Run count (times)")
-                .accessibilityValue("\(count) \(count == 1 ? "time" : "times")")
+                .accessibilityValue(countAccessibilityValue)
                 .onSubmit {
                     runRepeated()
                 }
@@ -99,7 +133,7 @@ private struct RepeatMacroPanelView: View {
             let countStepper = AccessibleLabeledStepper(
                 label: "Run count (times)",
                 value: $count,
-                in: 1...500
+                in: RepeatCountValidator.allowedRange
             ) { currentCount in
                 "\(currentCount) \(currentCount == 1 ? "time" : "times")"
             }
@@ -137,6 +171,13 @@ private struct RepeatMacroPanelView: View {
                 }
             }
 
+            if let validationErrorMessage {
+                Text(validationErrorMessage)
+                    .font(KeylooTypography.caption)
+                    .foregroundColor(KeylooTheme.recordText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             HStack {
                 Spacer()
                 Button("Cancel") {
@@ -144,11 +185,12 @@ private struct RepeatMacroPanelView: View {
                 }
                 .keyboardShortcut(.cancelAction)
 
-                Button("Run \(max(1, min(count, 500)))×") {
+                Button(runButtonTitle) {
                     runRepeated()
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
+                .disabled(validatedCount == nil)
             }
         }
         .padding(20)
@@ -161,10 +203,20 @@ private struct RepeatMacroPanelView: View {
         .onAppear {
             isCountFocused = true
         }
+        .onChange(of: countText) { newValue in
+            if case .success(let parsed) = RepeatCountValidator.validate(newValue), count != parsed {
+                count = parsed
+            }
+        }
+        .onChange(of: count) { newCount in
+            if validatedCount != newCount {
+                countText = "\(newCount)"
+            }
+        }
     }
 
     private func runRepeated() {
-        let targetCount = max(1, min(count, 500))
+        guard let targetCount = validatedCount else { return }
         appState.runRepeatedMacroFromPanel(macro, count: targetCount)
     }
 }

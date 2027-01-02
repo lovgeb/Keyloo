@@ -41,6 +41,19 @@ public enum ConflictPaletteAllocator {
         return entries
     }
 
+    /// Resolves the typed character for a Conflict Palette key press, preferring the active
+    /// keyboard layout's `charactersIgnoringModifiers` and falling back to the physical ANSI
+    /// keycode mapping only when `charactersIgnoringModifiers` is `nil` or empty.
+    public static func resolvedCharacter(
+        charactersIgnoringModifiers: String?,
+        keyCode: UInt16
+    ) -> String? {
+        if let charactersIgnoringModifiers, !charactersIgnoringModifiers.isEmpty {
+            return charactersIgnoringModifiers
+        }
+        return KeyCode(keyCode: keyCode)?.character(withShift: false)
+    }
+
     /// Resolves a single typed character (letter or digit `1`–`9`) to a matching entry.
     /// Matches an entry's assigned `triggerKey` first (case-insensitive), then falls back
     /// to 1-based positional lookup for digits `1`–`9` when no entry owns that digit trigger.
@@ -122,5 +135,67 @@ public enum ConflictPaletteAllocator {
             }
         }
         return nil
+    }
+}
+
+/// Pure decision helper mapping a keyDown event in the Conflict Palette to a UI action.
+public enum ConflictPaletteKeyAction: Equatable, Sendable {
+    case dismiss
+    case moveSelectionDown
+    case moveSelectionUp
+    case runSelected
+    case runEntry(ConflictPaletteEntry)
+    /// Consume the key event without performing an action (prevents AppKit system beeps).
+    case consume
+    /// Leave the key event unhandled so AppKit processes focus navigation or system shortcuts.
+    case passThrough
+
+    public static func evaluate(
+        keyCode: UInt16,
+        modifiers: ModifierFlags,
+        charactersIgnoringModifiers: String?,
+        isARepeat: Bool = false,
+        triggeredKeystroke: Keystroke?,
+        entries: [ConflictPaletteEntry]
+    ) -> ConflictPaletteKeyAction {
+        if keyCode == KeyCode.escape.virtualKeyCode {
+            return .dismiss
+        }
+
+        if let triggeredKeystroke,
+            let pressedKey = KeyCode(keyCode: keyCode),
+            triggeredKeystroke.matches(Keystroke(key: pressedKey, modifiers: modifiers))
+        {
+            return isARepeat ? .consume : .dismiss
+        }
+
+        if keyCode == KeyCode.tab.virtualKeyCode {
+            return .passThrough
+        }
+
+        guard !modifiers.hasNonShiftModifier else {
+            return .passThrough
+        }
+
+        switch keyCode {
+        case KeyCode.downArrow.virtualKeyCode:
+            return .moveSelectionDown
+        case KeyCode.upArrow.virtualKeyCode:
+            return .moveSelectionUp
+        case KeyCode.return.virtualKeyCode, KeyCode.keypadEnter.virtualKeyCode, KeyCode.space.virtualKeyCode:
+            return .runSelected
+        default:
+            let character = ConflictPaletteAllocator.resolvedCharacter(
+                charactersIgnoringModifiers: charactersIgnoringModifiers,
+                keyCode: keyCode
+            )
+            if let character,
+                !character.isEmpty,
+                let matched = ConflictPaletteAllocator.entry(matchingCharacter: character, in: entries)
+            {
+                return .runEntry(matched)
+            }
+            return .consume
+        }
     }
 }
