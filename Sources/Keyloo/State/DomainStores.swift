@@ -408,7 +408,7 @@ public final class HotkeyConflictCache {
         libraryRevision: UInt64,
         globalHotkeyRevision: UInt64
     ) -> [HotkeyConflict] {
-        guard let shortcut = macro.keyboardShortcut else {
+        guard macro.isEnabled, let shortcut = macro.keyboardShortcut else {
             return []
         }
 

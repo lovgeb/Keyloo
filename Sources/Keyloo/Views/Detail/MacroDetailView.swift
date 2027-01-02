@@ -98,6 +98,14 @@ public struct MacroDetailView: View {
                     .textFieldStyle(.plain)
                     .font(KeylooTypography.macroTitle)
 
+                if !macro.isEnabled {
+                    StatusBadge(
+                        "Disabled",
+                        tone: .warning,
+                        font: KeylooTypography.captionMedium
+                    )
+                }
+
                 Spacer()
 
                 Button {
@@ -127,6 +135,11 @@ public struct MacroDetailView: View {
                     label: "Macro actions",
                     iconFont: KeylooTypography.bannerIcon
                 ) {
+                    Toggle(
+                        "Enabled",
+                        isOn: binding.isEnabled
+                    )
+                    Divider()
                     Button("Repeat Macro…") {
                         appState.promptRepeatMacro(macro)
                     }
