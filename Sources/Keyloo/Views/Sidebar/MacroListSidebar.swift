@@ -9,6 +9,8 @@ public struct MacroListSidebar: View {
     @ObservedObject private var selectionStore: MacroSelectionStore
     @ObservedObject private var searchStore: MacroSearchStore
     @ObservedObject private var preferencesStore: PreferencesStore
+    @FocusState private var isSearchFieldFocused: Bool
+    @State private var handledFocusRequestToken: UInt64 = 0
 
     public init(appState: AppState) {
         self.appState = appState
@@ -27,9 +29,17 @@ public struct MacroListSidebar: View {
                 Image(systemName: "magnifyingglass")
                     .font(KeylooTypography.controlIcon)
                     .foregroundColor(.secondary)
-                TextField("Search name or hotkey", text: $searchStore.searchQuery)
+                TextField("Search name, hotkey, or scope", text: $searchStore.searchQuery)
                     .textFieldStyle(.plain)
                     .font(KeylooTypography.callout)
+                    .focused($isSearchFieldFocused)
+                    .onExitCommand {
+                        if !searchStore.searchQuery.isEmpty {
+                            searchStore.clearSearch()
+                        } else {
+                            isSearchFieldFocused = false
+                        }
+                    }
                 if !searchStore.searchQuery.isEmpty {
                     AccessibleIconButton(
                         systemImage: "xmark.circle.fill",
@@ -38,7 +48,7 @@ public struct MacroListSidebar: View {
                         iconFont: KeylooTypography.smallIcon,
                         iconColor: .secondary
                     ) {
-                        searchStore.searchQuery = ""
+                        searchStore.clearSearch()
                     }
                     .buttonStyle(.interactiveIcon(cornerRadius: 6))
                 }
@@ -112,11 +122,13 @@ public struct MacroListSidebar: View {
                             }
                         }
                     }
-                    .onMove { source, destination in
-                        if searchStore.searchQuery.isEmpty {
-                            appState.moveMacros(from: source, to: destination)
-                        }
-                    }
+                    .onMove(
+                        perform: searchStore.isSearchActive
+                            ? nil
+                            : { source, destination in
+                                appState.moveMacros(from: source, to: destination)
+                            }
+                    )
                 }
                 .listStyle(.sidebar)
             }
@@ -146,6 +158,12 @@ public struct MacroListSidebar: View {
             .padding(.vertical, 10)
             .background(Color(nsColor: NSColor.controlBackgroundColor).opacity(0.6))
         }
+        .onAppear {
+            consumePendingSearchFocusIfNeeded(searchStore.focusRequestToken)
+        }
+        .onChange(of: searchStore.focusRequestToken) { token in
+            consumePendingSearchFocusIfNeeded(token)
+        }
     }
 
     private var emptyLibraryState: some View {
@@ -174,7 +192,7 @@ public struct MacroListSidebar: View {
     }
 
     private var emptySearchState: some View {
-        let trimmedQuery = searchStore.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedQuery = searchStore.trimmedQuery
 
         return VStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
@@ -197,7 +215,7 @@ public struct MacroListSidebar: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             Button("Clear Search") {
-                searchStore.searchQuery = ""
+                searchStore.clearSearch()
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
@@ -205,6 +223,14 @@ public struct MacroListSidebar: View {
         }
         .padding(.horizontal, 20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func consumePendingSearchFocusIfNeeded(_ token: UInt64) {
+        guard token != handledFocusRequestToken else { return }
+        handledFocusRequestToken = token
+        Task { @MainActor in
+            isSearchFieldFocused = true
+        }
     }
 
     private func moveMacro(_ macro: Macro, offset: Int) {
