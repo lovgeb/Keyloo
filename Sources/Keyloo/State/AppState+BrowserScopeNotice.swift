@@ -69,10 +69,15 @@ extension AppState {
             dismissDelay = Self.unsupportedBrowserNoticeAutoDismissSeconds
         }
 
+        let effectiveDelay = browserScopeNoticeAutoDismissDelayOverride ?? dismissDelay
+        browserScopeNoticeDismissDelay = effectiveDelay
+        if !notice.showsOpenSettingsButton {
+            isHoveringBrowserScopeNotice = false
+        }
         feedbackStore.browserScopeNotice = notice
         updateHUDVisibility()
         AccessibilityAnnouncer.shared.announce("\(notice.title). \(notice.message)", priority: .high)
-        scheduleBrowserScopeNoticeAutoDismiss(for: notice.id, delaySeconds: dismissDelay)
+        scheduleBrowserScopeNoticeAutoDismiss(for: notice.id, delaySeconds: effectiveDelay)
     }
 
     public func openAutomationSettingsFromNotice() {
@@ -83,20 +88,46 @@ extension AppState {
     public func dismissBrowserScopeNotice() {
         browserScopeNoticeDismissTask?.cancel()
         browserScopeNoticeDismissTask = nil
+        isHoveringBrowserScopeNotice = false
         if feedbackStore.browserScopeNotice != nil {
             feedbackStore.browserScopeNotice = nil
             updateHUDVisibility()
         }
     }
 
+    public func setBrowserScopeNoticeHovering(_ hovering: Bool) {
+        guard let notice = feedbackStore.browserScopeNotice, notice.showsOpenSettingsButton else {
+            isHoveringBrowserScopeNotice = false
+            return
+        }
+        isHoveringBrowserScopeNotice = hovering
+        if hovering {
+            browserScopeNoticeDismissTask?.cancel()
+            browserScopeNoticeDismissTask = nil
+        } else {
+            scheduleBrowserScopeNoticeAutoDismiss(
+                for: notice.id,
+                delaySeconds: browserScopeNoticeDismissDelay
+            )
+        }
+    }
+
     private func scheduleBrowserScopeNoticeAutoDismiss(for noticeID: UUID, delaySeconds: TimeInterval) {
         browserScopeNoticeDismissTask?.cancel()
+        guard let notice = feedbackStore.browserScopeNotice,
+            notice.id == noticeID,
+            !(isHoveringBrowserScopeNotice && notice.showsOpenSettingsButton)
+        else {
+            return
+        }
         let delayNanoseconds = UInt64(max(0.1, delaySeconds) * 1_000_000_000)
         browserScopeNoticeDismissTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: delayNanoseconds)
-            guard let self = self,
+            guard let self,
                 !Task.isCancelled,
-                self.feedbackStore.browserScopeNotice?.id == noticeID
+                let currentNotice = self.feedbackStore.browserScopeNotice,
+                currentNotice.id == noticeID,
+                !(self.isHoveringBrowserScopeNotice && currentNotice.showsOpenSettingsButton)
             else {
                 return
             }

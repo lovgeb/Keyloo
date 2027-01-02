@@ -567,6 +567,7 @@ public final class UndoRedoManager<State: Equatable> {
     private let now: () -> Date
     private var activeCoalescingKey: String?
     private var lastCoalescedAt: Date?
+    public private(set) var revision: UInt64 = 0
 
     public init(
         maxHistory: Int = 50,
@@ -599,6 +600,7 @@ public final class UndoRedoManager<State: Equatable> {
             if elapsed >= 0 && elapsed <= coalescingWindow {
                 lastCoalescedAt = timestamp
                 redoStack.removeAll()
+                revision &+= 1
                 return
             }
         }
@@ -611,6 +613,7 @@ public final class UndoRedoManager<State: Equatable> {
         } else {
             breakCoalescing()
         }
+        revision &+= 1
     }
 
     public func breakCoalescing() {
@@ -622,6 +625,7 @@ public final class UndoRedoManager<State: Equatable> {
         breakCoalescing()
         guard let previous = undoStack.popLast() else { return nil }
         push(currentState, to: &redoStack)
+        revision &+= 1
         return previous
     }
 
@@ -629,6 +633,7 @@ public final class UndoRedoManager<State: Equatable> {
         breakCoalescing()
         guard let next = redoStack.popLast() else { return nil }
         push(currentState, to: &undoStack)
+        revision &+= 1
         return next
     }
 
@@ -636,6 +641,7 @@ public final class UndoRedoManager<State: Equatable> {
         undoStack.removeAll()
         redoStack.removeAll()
         breakCoalescing()
+        revision &+= 1
     }
 
     private func push(_ state: State, to stack: inout [State]) {

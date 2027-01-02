@@ -8,7 +8,15 @@ extension AppState {
         performUndo(showConfirmationToast: true)
     }
 
-    func performUndo(showConfirmationToast: Bool, preferredSelectionID: UUID? = nil) {
+    func performUndo(
+        showConfirmationToast: Bool,
+        preferredSelectionID: UUID? = nil,
+        expectedRevision: UInt64? = nil
+    ) {
+        if let expectedRevision, undoRedo.revision != expectedRevision {
+            dismissStaleUndoToast()
+            return
+        }
         guard let restored = undoRedo.undo(currentState: macros) else {
             if !showConfirmationToast { dismissToast() }
             return
@@ -40,11 +48,23 @@ extension AppState {
         showToast("Redid change")
     }
 
+    func recordUndoMutation(previousState: [Macro], coalescingKey: String? = nil) {
+        undoRedo.recordUnchecked(previousState: previousState, coalescingKey: coalescingKey)
+        dismissStaleUndoToast()
+    }
+
+    func dismissStaleUndoToast() {
+        feedbackStore.dismissUndoToastIfStale(currentRevision: undoRedo.revision) { [weak self] in
+            self?.updateHUDVisibility()
+        }
+    }
+
     public func showToast(
         _ message: String,
         priority: NSAccessibilityPriorityLevel = .medium,
         duration: TimeInterval? = nil,
         actionTitle: String? = nil,
+        undoRevision: UInt64? = nil,
         action: (@MainActor () -> Void)? = nil
     ) {
         AccessibilityAnnouncer.shared.announce(message, priority: priority)
@@ -53,10 +73,15 @@ extension AppState {
             duration: duration,
             actionTitle: actionTitle,
             action: action,
+            undoRevision: undoRevision,
             onVisibilityChanged: { [weak self] in
                 self?.updateHUDVisibility()
             }
         )
+    }
+
+    public func setToastHovering(_ hovering: Bool) {
+        feedbackStore.setToastHovering(hovering)
     }
 
     public func dismissToast() {

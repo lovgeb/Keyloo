@@ -312,6 +312,12 @@ private struct ToastOverlayView: View {
                 .padding(.vertical, 9)
                 .background(Capsule().fill(KeylooTheme.toastBackground))
                 .shadow(color: KeylooTheme.toastShadow, radius: 10, y: 4)
+                .onHover { hovering in
+                    feedbackStore.setToastHovering(hovering)
+                }
+                .onDisappear {
+                    feedbackStore.setToastHovering(false)
+                }
                 .padding(.bottom, 56)
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }

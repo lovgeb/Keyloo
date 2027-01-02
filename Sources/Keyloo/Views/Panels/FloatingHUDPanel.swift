@@ -50,6 +50,12 @@ public final class FloatingHUDPanel: FloatingHostingPanel {
                     onDismissBrowserScopeNotice: { [weak appState] in
                         appState?.dismissBrowserScopeNotice()
                     },
+                    onBrowserScopeNoticeHoverChanged: { [weak appState] hovering in
+                        appState?.setBrowserScopeNoticeHovering(hovering)
+                    },
+                    onToastHoverChanged: { [weak appState] hovering in
+                        appState?.setToastHovering(hovering)
+                    },
                     onRetryFailure: { [weak appState] failure in
                         appState?.retryFailedMacro(failure)
                     },
@@ -229,6 +235,8 @@ private struct FloatingHUDView: View {
     let onOpenAccessibility: @MainActor () -> Void
     let onOpenAutomationSettings: @MainActor () -> Void
     let onDismissBrowserScopeNotice: @MainActor () -> Void
+    let onBrowserScopeNoticeHoverChanged: @MainActor (Bool) -> Void
+    let onToastHoverChanged: @MainActor (Bool) -> Void
     let onRetryFailure: @MainActor (MacroRunFailure) -> Void
     let onInspectFailure: @MainActor (MacroRunFailure) -> Void
     let onDismissFailure: @MainActor () -> Void
@@ -236,6 +244,7 @@ private struct FloatingHUDView: View {
     let onContentSizeChanged: @MainActor (CGSize) -> Void
     let maxPanelHeight: @MainActor () -> CGFloat
     @State private var isHoveringErrorHUD: Bool = false
+    @State private var isHoveringBrowserScopeNotice: Bool = false
     var metrics = KeylooScaledMetrics()
 
     private var isShowingFailure: Bool {
@@ -306,7 +315,30 @@ private struct FloatingHUDView: View {
     }
 
     private func browserScopeNoticeContent(_ notice: BrowserScopeNotice) -> some View {
-        VStack(alignment: .leading, spacing: metrics.controlSpacing) {
+        let hoverHint = Text(isHoveringBrowserScopeNotice ? "Kept open while hovering" : "Hover to keep open")
+            .font(KeylooTypography.caption)
+            .foregroundColor(.secondary)
+            .lineLimit(1)
+
+        let actionButtons = HStack(spacing: metrics.compactSpacing) {
+            if notice.showsOpenSettingsButton {
+                Button("Open Settings") {
+                    onOpenAutomationSettings()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(KeylooTheme.accentFill)
+                .controlSize(.small)
+                .accessibilityLabel("Open macOS Automation Settings")
+            }
+            Button("Dismiss") {
+                onDismissBrowserScopeNotice()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .accessibilityLabel("Dismiss browser scope notice")
+        }
+
+        return VStack(alignment: .leading, spacing: metrics.controlSpacing) {
             HStack(alignment: .top, spacing: metrics.sectionSpacing) {
                 Image(
                     systemName: notice.showsOpenSettingsButton
@@ -335,24 +367,42 @@ private struct FloatingHUDView: View {
                 Spacer(minLength: 0)
             }
 
-            HStack(spacing: metrics.compactSpacing) {
-                Spacer(minLength: 0)
-                if notice.showsOpenSettingsButton {
-                    Button("Open Settings") {
-                        onOpenAutomationSettings()
+            if notice.showsOpenSettingsButton {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: metrics.controlSpacing) {
+                        hoverHint
+                        Spacer(minLength: metrics.compactSpacing)
+                        actionButtons
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(KeylooTheme.accentFill)
-                    .controlSize(.small)
-                    .accessibilityLabel("Open macOS Automation Settings")
+                    VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+                        hoverHint
+                        HStack {
+                            Spacer(minLength: 0)
+                            actionButtons
+                        }
+                    }
                 }
-                Button("Dismiss") {
-                    onDismissBrowserScopeNotice()
+                .padding(.top, 2)
+            } else {
+                HStack(spacing: metrics.compactSpacing) {
+                    Spacer(minLength: 0)
+                    actionButtons
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .accessibilityLabel("Dismiss browser scope notice")
             }
+        }
+        .onHover { hovering in
+            guard notice.showsOpenSettingsButton else { return }
+            isHoveringBrowserScopeNotice = hovering
+            onBrowserScopeNoticeHoverChanged(hovering)
+        }
+        .onChange(of: notice.showsOpenSettingsButton) { showsButton in
+            if !showsButton {
+                isHoveringBrowserScopeNotice = false
+            }
+        }
+        .onDisappear {
+            isHoveringBrowserScopeNotice = false
+            onBrowserScopeNoticeHoverChanged(false)
         }
     }
 
@@ -471,6 +521,23 @@ private struct FloatingHUDView: View {
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
+            if let actionTitle = feedbackStore.statusActionTitle,
+                let action = feedbackStore.statusAction
+            {
+                Button(actionTitle) {
+                    action()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(KeylooTheme.accentFill)
+                .controlSize(.small)
+                .accessibilityLabel(actionTitle)
+            }
+        }
+        .onHover { hovering in
+            onToastHoverChanged(hovering)
+        }
+        .onDisappear {
+            onToastHoverChanged(false)
         }
     }
 
