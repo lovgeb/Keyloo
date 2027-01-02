@@ -25,11 +25,11 @@ extension AppState {
         showAlert(
             title: "Accessibility Permission Required",
             message: message,
-            primaryAction: AlertRecoveryAction(title: "Open Settings") { [weak self] in
-                self?.permissions.openAccessibilitySettings()
-            },
-            secondaryAction: AlertRecoveryAction(title: "Grant Access") { [weak self] in
+            primaryAction: AlertRecoveryAction(title: "Grant Access") { [weak self] in
                 self?.permissions.requestAccessibilityPrompt()
+            },
+            secondaryAction: AlertRecoveryAction(title: "Open Settings") { [weak self] in
+                self?.permissions.openAccessibilitySettings()
             }
         )
     }

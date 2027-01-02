@@ -41,6 +41,9 @@ public final class FloatingHUDPanel: FloatingHostingPanel {
                     onStopRecording: { [weak appState] in
                         appState?.stopRecording()
                     },
+                    onGrantAccessibility: { [weak appState] in
+                        appState?.permissions.requestAccessibilityPrompt()
+                    },
                     onOpenAccessibility: { [weak appState] in
                         appState?.permissions.openAccessibilitySettings()
                     },
@@ -226,6 +229,7 @@ private struct FloatingHUDView: View {
     @ObservedObject var preferencesStore: PreferencesStore
     @ObservedObject var feedbackStore: FeedbackStore
     let onStopRecording: @MainActor () -> Void
+    let onGrantAccessibility: @MainActor () -> Void
     let onOpenAccessibility: @MainActor () -> Void
     let onOpenAutomationSettings: @MainActor () -> Void
     let onDismissBrowserScopeNotice: @MainActor () -> Void
@@ -364,22 +368,36 @@ private struct FloatingHUDView: View {
             .lineLimit(1)
 
         let actionButtons = HStack(spacing: metrics.compactSpacing) {
-            Button("Dismiss") {
-                onDismissFailure()
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .accessibilityLabel("Dismiss macro error")
-
             if failure.errorKind == .accessibilityPermissionMissing {
-                Button("Open Settings") {
-                    onOpenAccessibility()
+                Button("Grant Access") {
+                    onGrantAccessibility()
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(KeylooTheme.accentFill)
                 .controlSize(.small)
+                .accessibilityLabel("Grant Accessibility access")
+
+                Button("Open Settings") {
+                    onOpenAccessibility()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
                 .accessibilityLabel("Open Accessibility Settings")
+
+                Button("Dismiss") {
+                    onDismissFailure()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .accessibilityLabel("Dismiss macro error")
             } else {
+                Button("Dismiss") {
+                    onDismissFailure()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .accessibilityLabel("Dismiss macro error")
+
                 Button("Open Macro") {
                     onInspectFailure(failure)
                 }
