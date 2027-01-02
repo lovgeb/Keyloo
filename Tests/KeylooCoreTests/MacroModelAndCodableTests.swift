@@ -1391,4 +1391,36 @@ final class MacroModelAndCodableTests: XCTestCase {
             "Perf Macro 0 Updated"
         )
     }
+
+    func testMacroIsEnabledDefaultsTrueOnLegacyJSONAndRoundTripsFalse() throws {
+        // 1. Legacy JSON without isEnabled decodes as true
+        let legacyID = UUID()
+        let legacyJSON = """
+            {
+              "id": "\(legacyID.uuidString)",
+              "name": "Legacy Macro",
+              "actions": []
+            }
+            """
+        let legacyDecoded = try JSONDecoder().decode(Macro.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(legacyDecoded.id, legacyID)
+        XCTAssertTrue(legacyDecoded.isEnabled)
+
+        // 2. Round-trip with isEnabled = false preserves disabled state and saved settings
+        let shortcut = Keystroke(key: .k, modifiers: [.control, .option, .command])
+        let disabledMacro = Macro(
+            name: "Paused Macro",
+            actions: [MacroAction(kind: .typedText(text: "Hello"))],
+            keyboardShortcut: shortcut,
+            keyboardShortcutScope: .global,
+            allowURLTrigger: true,
+            isEnabled: false
+        )
+        let data = try JSONEncoder().encode(disabledMacro)
+        let roundTripped = try JSONDecoder().decode(Macro.self, from: data)
+        XCTAssertFalse(roundTripped.isEnabled)
+        XCTAssertEqual(roundTripped.keyboardShortcut, shortcut)
+        XCTAssertTrue(roundTripped.allowURLTrigger)
+        XCTAssertEqual(roundTripped, disabledMacro)
+    }
 }

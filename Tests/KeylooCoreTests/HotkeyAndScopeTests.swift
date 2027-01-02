@@ -1066,6 +1066,76 @@ final class HotkeyAndScopeTests: XCTestCase {
         XCTAssertFalse(appState.shortcutRecognizer.handleKeystroke(escape, now: 50.0))
         XCTAssertFalse(appState.shortcutRecognizer.handleKeystroke(escape, now: 50.1))
     }
+
+    func testDisabledMacrosAreSkippedByRecognizerAndHotkeyValidator() {
+        let shortcut = Keystroke(key: .j, modifiers: [.control, .option, .command])
+        let disabledMacro = Macro(
+            name: "Disabled Macro",
+            keyboardShortcut: shortcut,
+            keyboardShortcutScope: .global,
+            isEnabled: false
+        )
+        let enabledMacro = Macro(
+            name: "Enabled Macro",
+            keyboardShortcut: shortcut,
+            keyboardShortcutScope: .global,
+            isEnabled: true
+        )
+
+        // HotkeyValidator.validate ignores disabled macros
+        let dupAgainstDisabled = HotkeyValidator.validate(
+            shortcut,
+            scope: .global,
+            forMacroID: enabledMacro.id,
+            against: [disabledMacro, enabledMacro],
+            globalActions: []
+        )
+        XCTAssertTrue(dupAgainstDisabled.isEmpty)
+
+        // HotkeyValidator.validateGlobalAction ignores disabled macros
+        let globalConflicts = HotkeyValidator.validateGlobalAction(
+            shortcut,
+            actionName: "Quick Launcher",
+            against: [disabledMacro],
+            globalActions: []
+        )
+        XCTAssertTrue(globalConflicts.isEmpty)
+
+        // HotkeyValidator.resolveMacros skips disabled macros
+        let resolved = HotkeyValidator.resolveMacros(
+            for: shortcut,
+            in: [disabledMacro, enabledMacro],
+            activeAppBundleID: nil,
+            activeWebsiteHost: nil
+        )
+        XCTAssertEqual(resolved.map(\.id), [enabledMacro.id])
+
+        // GlobalShortcutRecognizer does not index disabled macros
+        let recognizer = GlobalShortcutRecognizer(activeAppBundleIDProvider: { nil })
+        var triggeredMacro: Macro?
+        var conflictedMacros: [Macro]?
+        recognizer.onMacroTriggered = { triggeredMacro = $0 }
+        recognizer.onMacroConflictTriggered = { conflictedMacros = $0 }
+
+        recognizer.macros = [disabledMacro]
+        XCTAssertFalse(recognizer.handleKeystroke(shortcut))
+        XCTAssertNil(triggeredMacro)
+        XCTAssertNil(conflictedMacros)
+
+        // With one disabled and one enabled macro sharing the shortcut, only the enabled macro fires
+        recognizer.macros = [disabledMacro, enabledMacro]
+        XCTAssertTrue(recognizer.handleKeystroke(shortcut))
+        XCTAssertEqual(triggeredMacro?.id, enabledMacro.id)
+        XCTAssertNil(conflictedMacros)
+
+        // Re-enabling the disabled macro restores indexing with its saved shortcut intact
+        var reenabled = disabledMacro
+        reenabled.isEnabled = true
+        recognizer.macros = [reenabled]
+        triggeredMacro = nil
+        XCTAssertTrue(recognizer.handleKeystroke(shortcut))
+        XCTAssertEqual(triggeredMacro?.id, disabledMacro.id)
+    }
 }
 
 private struct NoOpMacroExecutor: MacroActionExecutor {

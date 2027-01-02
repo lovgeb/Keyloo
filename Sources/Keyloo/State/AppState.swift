@@ -301,7 +301,8 @@ public final class AppState {
         shortcutRecognizer.onMacroTriggered = { [weak self] macro in
             Task { @MainActor [weak self] in
                 guard let self = self,
-                    let currentMacro = self.macros.first(where: { $0.id == macro.id })
+                    let currentMacro = self.macros.first(where: { $0.id == macro.id }),
+                    currentMacro.isEnabled
                 else {
                     return
                 }
@@ -312,8 +313,13 @@ public final class AppState {
         shortcutRecognizer.onMacroConflictTriggered = { [weak self] matchedMacros in
             Task { @MainActor [weak self] in
                 guard let self = self else { return }
-                let currentMacros = matchedMacros.compactMap { matched in
-                    self.macros.first(where: { $0.id == matched.id })
+                let currentMacros = matchedMacros.compactMap { matched -> Macro? in
+                    guard let current = self.macros.first(where: { $0.id == matched.id }),
+                        current.isEnabled
+                    else {
+                        return nil
+                    }
+                    return current
                 }
                 guard !currentMacros.isEmpty else { return }
                 if currentMacros.count == 1 {
@@ -682,8 +688,10 @@ public final class AppState {
         let scopeChanged = previousMacro.keyboardShortcutScope != updatedMacro.keyboardShortcutScope
         let hadOrHasShortcut = previousMacro.keyboardShortcut != nil || updatedMacro.keyboardShortcut != nil
         let shortcutBearingNameChanged = hadOrHasShortcut && previousMacro.name != updatedMacro.name
-        let needsMacroHotkeySync = shortcutChanged || scopeChanged
-        let needsConflictRevisionBump = shortcutChanged || scopeChanged || shortcutBearingNameChanged
+        let shortcutBearingEnabledChanged = hadOrHasShortcut && previousMacro.isEnabled != updatedMacro.isEnabled
+        let needsMacroHotkeySync = shortcutChanged || scopeChanged || shortcutBearingEnabledChanged
+        let needsConflictRevisionBump =
+            shortcutChanged || scopeChanged || shortcutBearingNameChanged || shortcutBearingEnabledChanged
 
         let previousList = macros
         var nextList = previousList
@@ -953,6 +961,12 @@ public final class AppState {
     public func updateMacro(_ macro: Macro, coalescingKey: String? = nil) {
         mutateMacro(id: macro.id, coalescingKey: coalescingKey) { current in
             current = macro
+        }
+    }
+
+    public func toggleMacroEnabled(id macroID: UUID) {
+        mutateMacro(id: macroID) { macro in
+            macro.isEnabled.toggle()
         }
     }
 
@@ -1511,6 +1525,11 @@ public final class AppState {
 
         guard let macro = macros.first(where: { $0.id == command.macroID }) else {
             showToast("Macro not found for URL")
+            return
+        }
+
+        guard macro.isEnabled else {
+            showToast("Macro \"\(macro.name)\" is disabled")
             return
         }
 
