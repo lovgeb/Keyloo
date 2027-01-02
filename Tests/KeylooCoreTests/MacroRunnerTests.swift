@@ -1391,8 +1391,8 @@ final class MacroRunnerTests: XCTestCase {
         XCTAssertGreaterThan(refreshCount, refreshesBeforeRecord)
         XCTAssertEqual(presentedAlerts.count, 1)
         XCTAssertEqual(presentedAlerts[0].title, "Accessibility Permission Required")
-        XCTAssertEqual(presentedAlerts[0].primaryAction?.title, "Open Settings")
-        XCTAssertEqual(presentedAlerts[0].secondaryAction?.title, "Grant Access")
+        XCTAssertEqual(presentedAlerts[0].primaryAction?.title, "Grant Access")
+        XCTAssertEqual(presentedAlerts[0].secondaryAction?.title, "Open Settings")
 
         let refreshesBeforeRepick = refreshCount
         appState.repickClickElement(actionID: clickAction.id, in: macro.id)
@@ -1401,13 +1401,13 @@ final class MacroRunnerTests: XCTestCase {
         XCTAssertGreaterThan(refreshCount, refreshesBeforeRepick)
         XCTAssertEqual(presentedAlerts.count, 2)
         XCTAssertEqual(presentedAlerts[1].title, "Accessibility Permission Required")
-        XCTAssertEqual(presentedAlerts[1].primaryAction?.title, "Open Settings")
-        XCTAssertEqual(presentedAlerts[1].secondaryAction?.title, "Grant Access")
+        XCTAssertEqual(presentedAlerts[1].primaryAction?.title, "Grant Access")
+        XCTAssertEqual(presentedAlerts[1].secondaryAction?.title, "Open Settings")
 
         presentedAlerts[0].primaryAction?.handler()
-        XCTAssertEqual(openSettingsCount, 1)
-        presentedAlerts[0].secondaryAction?.handler()
         XCTAssertEqual(promptCount, 1)
+        presentedAlerts[0].secondaryAction?.handler()
+        XCTAssertEqual(openSettingsCount, 1)
     }
 
     @MainActor
@@ -1435,9 +1435,13 @@ final class MacroRunnerTests: XCTestCase {
                 break
             }
         }
+        var refreshCount = 0
         let runner = MacroRunner(executor: mock)
         let permissions = PermissionsManager(
-            trustProvider: { false },
+            trustProvider: {
+                refreshCount += 1
+                return false
+            },
             promptTrustProvider: { false },
             openAccessibilitySettingsHandler: {},
             notificationCenter: NotificationCenter()
@@ -1469,14 +1473,14 @@ final class MacroRunnerTests: XCTestCase {
         XCTAssertEqual(showMainWindowCount, 0)
         XCTAssertTrue(presentedAlerts.isEmpty)
 
-        // Input macro triggers main window focus and Accessibility recovery alert.
+        // Input macro refreshes permissions and surfaces failure via HUD only, without main window focus or alert.
+        let refreshesBeforeRun = refreshCount
         let inputLog = await runner.run(macro: inputMacro, allMacros: appState.macros)
         XCTAssertFalse(inputLog.succeeded)
-        XCTAssertEqual(showMainWindowCount, 1)
-        XCTAssertEqual(presentedAlerts.count, 1)
-        XCTAssertEqual(presentedAlerts[0].title, "Accessibility Permission Required")
-        XCTAssertEqual(presentedAlerts[0].primaryAction?.title, "Open Settings")
-        XCTAssertEqual(presentedAlerts[0].secondaryAction?.title, "Grant Access")
+        XCTAssertGreaterThan(refreshCount, refreshesBeforeRun)
+        XCTAssertEqual(runner.lastFailure?.errorKind, .accessibilityPermissionMissing)
+        XCTAssertEqual(showMainWindowCount, 0)
+        XCTAssertTrue(presentedAlerts.isEmpty)
     }
 
     func testFloatingHUDPanelTopAnchoredFrameAndFailureSubtitle() {

@@ -1100,7 +1100,6 @@ public final class AppState {
 
     public func repickClickElement(actionID: UUID, in macroID: UUID) {
         guard permissions.isAccessibilityTrusted else {
-            permissions.requestAccessibilityPrompt()
             showAccessibilityPermissionAlert(
                 message:
                     "Enable Keyloo in System Settings → Privacy & Security → Accessibility "
@@ -1132,7 +1131,6 @@ public final class AppState {
     public func startRecording(into macroID: UUID? = nil) {
         guard !recorder.isRecording else { return }
         guard permissions.isAccessibilityTrusted else {
-            permissions.requestAccessibilityPrompt()
             showAccessibilityPermissionAlert(
                 message:
                     "Enable Keyloo in System Settings → Privacy & Security → Accessibility "
@@ -1713,8 +1711,6 @@ extension AppState {
     private func handleMacroRunError(_ error: MacroRunnerError) {
         guard error == .accessibilityPermissionMissing else { return }
         permissions.refresh()
-        onShowMainWindow?()
-        showAccessibilityPermissionAlert()
     }
 
     public func dismissRunFailure() {
