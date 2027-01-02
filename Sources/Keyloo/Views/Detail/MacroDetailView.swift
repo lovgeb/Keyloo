@@ -71,6 +71,7 @@ public struct MacroDetailView: View {
             .onChange(of: macroID) { _ in
                 focusedActionID = nil
                 appState.focusedActionID = nil
+                appState.clearActionSelection()
             }
             .onDisappear {
                 appState.focusedActionID = nil
@@ -115,7 +116,7 @@ public struct MacroDetailView: View {
                     recorder: appState.recorder,
                     recordingStore: appState.recordingStore
                 ) {
-                    if appState.activeRecordingTarget == .appendToMacro(macro.id) {
+                    if appState.activeRecordingTarget?.macroID == macro.id {
                         appState.stopRecording()
                     } else {
                         appState.startRecording(into: macro.id)
@@ -307,139 +308,250 @@ public struct MacroDetailView: View {
                     return latest
                 }()
 
-                ScrollViewReader { scrollProxy in
-                    List {
-                        ForEach(Array(macro.actions.enumerated()), id: \.element.id) { index, action in
-                            let rowShortcuts: [String] = {
-                                if case .executeAppleShortcut = action.kind {
-                                    return libraryStore.availableShortcuts
-                                }
-                                return []
-                            }()
-                            let rowOtherMacros: [MacroReference] = {
-                                if case .executeMacro = action.kind {
-                                    return otherMacros
-                                }
-                                return []
-                            }()
-                            let stepFailureInfo: ActionStepFailureInfo? = {
-                                guard let failedLog = latestFailedLog,
-                                    failedLog.failedActionID == action.id
-                                else {
-                                    return nil
-                                }
-                                return ActionStepFailureInfo(
-                                    errorKind: failedLog.errorKind ?? .unknown,
-                                    message: failedLog.errorMessage ?? "Step failed"
-                                )
-                            }()
-                            let isHighlighted = selectionStore.highlightedActionID == action.id
+                let selectedInMacro = macro.actions.filter { selectionStore.selectedActionIDs.contains($0.id) }
+                let canPasteSteps: Bool = {
+                    _ = selectionStore.clipboardRevision
+                    return appState.canPasteActions
+                }()
+                let isRecordingActive = recordingStore.activeTarget != nil
 
-                            ActionRowView(
-                                index: index,
-                                totalCount: macro.actions.count,
-                                action: action,
-                                availableShortcuts: rowShortcuts,
-                                otherMacros: rowOtherMacros,
-                                defaultShortcutName: defaultShortcutName,
-                                firstOtherMacroID: firstOtherMacroID,
-                                failureInfo: stepFailureInfo,
-                                isHighlighted: isHighlighted,
-                                onUpdate: { updated in
-                                    appState.updateAction(updated, in: macro.id)
-                                },
-                                onCoalescedUpdate: { updated, coalescingKey in
-                                    appState.updateAction(updated, in: macro.id, coalescingKey: coalescingKey)
-                                },
-                                onDelete: {
-                                    appState.deleteAction(id: action.id, from: macro.id)
-                                },
-                                onDuplicate: {
-                                    appState.duplicateAction(id: action.id, in: macro.id)
-                                },
-                                onToggleEnabled: {
-                                    appState.toggleActionEnabled(id: action.id, in: macro.id)
-                                },
-                                onMoveUp: {
-                                    if appState.moveActionUp(id: action.id, in: macro.id) {
-                                        AccessibilityAnnouncer.shared.announce(
-                                            "Moved step \(index + 1) up", priority: .medium)
-                                    }
-                                },
-                                onMoveDown: {
-                                    if appState.moveActionDown(id: action.id, in: macro.id) {
-                                        AccessibilityAnnouncer.shared.announce(
-                                            "Moved step \(index + 1) down", priority: .medium)
-                                    }
-                                },
-                                onInsertAbove: { kind in
-                                    appState.insertAction(kind, in: macro.id, at: index)
-                                },
-                                onInsertBelow: { kind in
-                                    appState.insertAction(kind, in: macro.id, at: index + 1)
-                                },
-                                onMissingOtherMacro: {
-                                    appState.showToast("Create another macro first")
-                                },
-                                onConvertTypedTextToPaste: {
-                                    appState.convertTypedTextToPaste(actionID: action.id, in: macro.id)
-                                },
-                                onConvertTypedTextToKeystrokes: {
-                                    appState.convertTypedTextToKeystrokes(actionID: action.id, in: macro.id)
-                                },
-                                onRepickClickElement: {
-                                    appState.repickClickElement(actionID: action.id, in: macro.id)
-                                },
-                                onConvertClickToCoordinate: {
-                                    appState.convertClickToCoordinate(actionID: action.id, in: macro.id)
-                                },
-                                hotkeyCaptureCoordinator: appState.hotkeyCaptureCoordinator,
-                                onRefreshShortcuts: {
-                                    appState.refreshShortcutsList()
-                                },
-                                onOpenAccessibility: {
-                                    appState.permissions.openAccessibilitySettings()
-                                },
-                                onRetryMacro: {
-                                    appState.runMacro(macro)
-                                }
-                            )
-                            .equatable()
-                            .id(action.id)
-                            .focused($focusedActionID, equals: action.id)
-                            .listRowSeparator(.hidden)
-                            .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
-                            .listRowBackground(Color.clear)
-                        }
-                        .onMove { source, destination in
-                            appState.moveActions(in: macro.id, from: source, to: destination)
-                        }
+                VStack(spacing: 0) {
+                    if selectedInMacro.count > 1 {
+                        bulkSelectionBar(macro: macro, selectedActions: selectedInMacro)
+                        Divider()
                     }
-                    .listStyle(.plain)
-                    .scrollContentBackground(.hidden)
-                    .padding(.vertical, 6)
-                    .onAppear {
-                        if let targetID = selectionStore.highlightedActionID,
-                            macro.actions.contains(where: { $0.id == targetID })
-                        {
-                            scrollProxy.scrollTo(targetID, anchor: .center)
+
+                    ScrollViewReader { scrollProxy in
+                        List(selection: $selectionStore.selectedActionIDs) {
+                            ForEach(Array(macro.actions.enumerated()), id: \.element.id) { index, action in
+                                let rowShortcuts: [String] = {
+                                    if case .executeAppleShortcut = action.kind {
+                                        return libraryStore.availableShortcuts
+                                    }
+                                    return []
+                                }()
+                                let rowOtherMacros: [MacroReference] = {
+                                    if case .executeMacro = action.kind {
+                                        return otherMacros
+                                    }
+                                    return []
+                                }()
+                                let stepFailureInfo: ActionStepFailureInfo? = {
+                                    guard let failedLog = latestFailedLog,
+                                        failedLog.failedActionID == action.id
+                                    else {
+                                        return nil
+                                    }
+                                    return ActionStepFailureInfo(
+                                        errorKind: failedLog.errorKind ?? .unknown,
+                                        message: failedLog.errorMessage ?? "Step failed"
+                                    )
+                                }()
+                                let isHighlighted = selectionStore.highlightedActionID == action.id
+                                let isSelected = selectionStore.selectedActionIDs.contains(action.id)
+
+                                ActionRowView(
+                                    index: index,
+                                    totalCount: macro.actions.count,
+                                    action: action,
+                                    availableShortcuts: rowShortcuts,
+                                    otherMacros: rowOtherMacros,
+                                    defaultShortcutName: defaultShortcutName,
+                                    firstOtherMacroID: firstOtherMacroID,
+                                    failureInfo: stepFailureInfo,
+                                    isHighlighted: isHighlighted,
+                                    isSelected: isSelected,
+                                    canPaste: canPasteSteps,
+                                    isRecording: isRecordingActive,
+                                    onUpdate: { updated in
+                                        appState.updateAction(updated, in: macro.id)
+                                    },
+                                    onCoalescedUpdate: { updated, coalescingKey in
+                                        appState.updateAction(updated, in: macro.id, coalescingKey: coalescingKey)
+                                    },
+                                    onDelete: {
+                                        appState.deleteAction(id: action.id, from: macro.id)
+                                    },
+                                    onDuplicate: {
+                                        appState.duplicateAction(id: action.id, in: macro.id)
+                                    },
+                                    onToggleEnabled: {
+                                        appState.toggleActionEnabled(id: action.id, in: macro.id)
+                                    },
+                                    onMoveUp: {
+                                        if appState.moveActionUp(id: action.id, in: macro.id) {
+                                            AccessibilityAnnouncer.shared.announce(
+                                                "Moved step \(index + 1) up", priority: .medium)
+                                        }
+                                    },
+                                    onMoveDown: {
+                                        if appState.moveActionDown(id: action.id, in: macro.id) {
+                                            AccessibilityAnnouncer.shared.announce(
+                                                "Moved step \(index + 1) down", priority: .medium)
+                                        }
+                                    },
+                                    onCopy: {
+                                        appState.copyAction(id: action.id, in: macro.id)
+                                    },
+                                    onCut: {
+                                        appState.cutAction(id: action.id, in: macro.id)
+                                    },
+                                    onPasteBelow: {
+                                        appState.pasteActions(into: macro.id, at: index + 1)
+                                    },
+                                    onRecordAbove: {
+                                        appState.startRecording(into: macro.id, at: index)
+                                    },
+                                    onRecordBelow: {
+                                        appState.startRecording(into: macro.id, at: index + 1)
+                                    },
+                                    onInsertAbove: { kind in
+                                        appState.insertAction(kind, in: macro.id, at: index)
+                                    },
+                                    onInsertBelow: { kind in
+                                        appState.insertAction(kind, in: macro.id, at: index + 1)
+                                    },
+                                    onMissingOtherMacro: {
+                                        appState.showToast("Create another macro first")
+                                    },
+                                    onConvertTypedTextToPaste: {
+                                        appState.convertTypedTextToPaste(actionID: action.id, in: macro.id)
+                                    },
+                                    onConvertTypedTextToKeystrokes: {
+                                        appState.convertTypedTextToKeystrokes(actionID: action.id, in: macro.id)
+                                    },
+                                    onRepickClickElement: {
+                                        appState.repickClickElement(actionID: action.id, in: macro.id)
+                                    },
+                                    onConvertClickToCoordinate: {
+                                        appState.convertClickToCoordinate(actionID: action.id, in: macro.id)
+                                    },
+                                    hotkeyCaptureCoordinator: appState.hotkeyCaptureCoordinator,
+                                    onRefreshShortcuts: {
+                                        appState.refreshShortcutsList()
+                                    },
+                                    onOpenAccessibility: {
+                                        appState.permissions.openAccessibilitySettings()
+                                    },
+                                    onRetryMacro: {
+                                        appState.runMacro(macro)
+                                    }
+                                )
+                                .equatable()
+                                .id(action.id)
+                                .tag(action.id)
+                                .focused($focusedActionID, equals: action.id)
+                                .listRowSeparator(.hidden)
+                                .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                                .listRowBackground(Color.clear)
+                            }
+                            .onMove { source, destination in
+                                appState.moveActions(in: macro.id, from: source, to: destination)
+                            }
+                        }
+                        .listStyle(.plain)
+                        .scrollContentBackground(.hidden)
+                        .padding(.vertical, 6)
+                        .onAppear {
+                            if let targetID = selectionStore.highlightedActionID,
+                                macro.actions.contains(where: { $0.id == targetID })
+                            {
+                                scrollProxy.scrollTo(targetID, anchor: .center)
+                                focusedActionID = targetID
+                            }
+                        }
+                        .onChange(of: selectionStore.highlightRevision) { _ in
+                            guard let targetID = selectionStore.highlightedActionID,
+                                macro.actions.contains(where: { $0.id == targetID })
+                            else {
+                                return
+                            }
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                scrollProxy.scrollTo(targetID, anchor: .center)
+                            }
                             focusedActionID = targetID
                         }
-                    }
-                    .onChange(of: selectionStore.highlightRevision) { _ in
-                        guard let targetID = selectionStore.highlightedActionID,
-                            macro.actions.contains(where: { $0.id == targetID })
-                        else {
-                            return
-                        }
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            scrollProxy.scrollTo(targetID, anchor: .center)
-                        }
-                        focusedActionID = targetID
                     }
                 }
             }
         }
+    }
+
+    private func bulkSelectionBar(macro: Macro, selectedActions: [MacroAction]) -> some View {
+        let selectedIDs = Set(selectedActions.map(\.id))
+        let shouldEnable = selectedActions.contains(where: { !$0.isEnabled })
+        let canMoveUp = appState.canMoveSelectedActions(in: macro.id, offset: -1)
+        let canMoveDown = appState.canMoveSelectedActions(in: macro.id, offset: 1)
+
+        let controls = HStack(spacing: 6) {
+            Button(shouldEnable ? "Enable" : "Disable") {
+                appState.setActionsEnabled(shouldEnable, ids: selectedIDs, in: macro.id)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            Button("Duplicate") {
+                appState.duplicateActions(ids: selectedIDs, in: macro.id)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            AccessibleIconButton(
+                systemImage: "arrow.up",
+                label: "Move Selected Steps Up",
+                help: "Move Selected Steps Up (⌥⌘↑)"
+            ) {
+                appState.moveSelectedActions(in: macro.id, offset: -1)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(!canMoveUp)
+
+            AccessibleIconButton(
+                systemImage: "arrow.down",
+                label: "Move Selected Steps Down",
+                help: "Move Selected Steps Down (⌥⌘↓)"
+            ) {
+                appState.moveSelectedActions(in: macro.id, offset: 1)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(!canMoveDown)
+
+            Button("Delete", role: .destructive) {
+                appState.deleteActions(ids: selectedIDs, from: macro.id)
+            }
+            .buttonStyle(.bordered)
+            .tint(KeylooTheme.recordFill)
+            .controlSize(.small)
+
+            Button("Clear") {
+                appState.clearActionSelection()
+            }
+            .buttonStyle(.borderless)
+            .controlSize(.small)
+            .accessibilityLabel("Clear Selection")
+        }
+
+        let countLabel = Text("\(selectedActions.count) steps selected")
+            .font(KeylooTypography.footnoteSemibold)
+            .foregroundColor(KeylooTheme.accentText)
+
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                countLabel
+                Spacer()
+                controls
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                countLabel
+                controls
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(KeylooTheme.accentSubtleFill)
     }
 
     private func footerBar(macro: Macro) -> some View {
@@ -710,11 +822,11 @@ private struct DetailRecordButton: View {
     }
 
     private var isActiveTarget: Bool {
-        isRecording && recordingStore.activeTarget == .appendToMacro(macroID)
+        isRecording && recordingStore.activeTarget?.macroID == macroID
     }
 
     private var isDisabled: Bool {
-        isRecording && recordingStore.activeTarget != .appendToMacro(macroID)
+        isRecording && recordingStore.activeTarget?.macroID != macroID
     }
 
     var body: some View {

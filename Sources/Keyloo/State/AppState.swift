@@ -45,6 +45,7 @@ public final class AppState {
         set {
             if selectionStore.selectedMacroID != newValue {
                 selectionStore.focusedActionID = nil
+                selectionStore.selectedActionIDs = []
                 selectionStore.clearHighlightedAction()
                 undoRedo.breakCoalescing()
             }
@@ -205,6 +206,7 @@ public final class AppState {
     private let userDefaults: UserDefaults
     private let urlTriggerSecretStore: any URLTriggerSecretStore
     private let pasteboard: NSPasteboard
+    internal let actionClipboard: any ActionClipboard
 
     public init(
         persistence: MacroStorePersistence = MacroStorePersistence(),
@@ -213,6 +215,7 @@ public final class AppState {
         userDefaults: UserDefaults = .standard,
         urlTriggerSecretStore: any URLTriggerSecretStore = KeychainURLTriggerSecretStore(),
         pasteboard: NSPasteboard = .general,
+        actionClipboard: (any ActionClipboard)? = nil,
         runner: MacroRunner? = nil,
         permissions: PermissionsManager? = nil,
         eventMonitor: SystemEventMonitor? = nil,
@@ -235,6 +238,7 @@ public final class AppState {
         self.userDefaults = userDefaults
         self.urlTriggerSecretStore = urlTriggerSecretStore
         self.pasteboard = pasteboard
+        self.actionClipboard = actionClipboard ?? SystemActionClipboard(pasteboard: pasteboard)
         self.runner =
             runner
             ?? MacroRunner(
@@ -671,7 +675,7 @@ public final class AppState {
         showToast("Reset macro library to starter defaults")
     }
 
-    private func mutateMacro(id macroID: UUID, coalescingKey: String? = nil, _ block: (inout Macro) -> Void) {
+    func mutateMacro(id macroID: UUID, coalescingKey: String? = nil, _ block: (inout Macro) -> Void) {
         guard let idx = macros.firstIndex(where: { $0.id == macroID }) else { return }
         let previousMacro = macros[idx]
         var updatedMacro = previousMacro
@@ -735,6 +739,9 @@ public final class AppState {
         nextList[macroIndex].actions = updatedActions
         undoRedo.recordUnchecked(previousState: previousList)
         macros = nextList
+        if macroID == selectedMacroID {
+            pruneActionSelection()
+        }
         persistMacros(syncMacroHotkeys: false)
     }
 
@@ -1020,11 +1027,8 @@ public final class AppState {
         guard !isRecordingHotkey, let macroID = selectedMacroID else {
             return false
         }
-        if let actionID = focusedActionID,
-            let macro = macros.first(where: { $0.id == macroID }),
-            macro.actions.contains(where: { $0.id == actionID })
-        {
-            return canMoveAction(id: actionID, in: macroID, offset: offset)
+        if hasSelectedOrFocusedActions(in: macroID) {
+            return canMoveSelectedActions(in: macroID, offset: offset)
         }
         return canMoveMacro(id: macroID, offset: offset)
     }
@@ -1034,16 +1038,8 @@ public final class AppState {
         guard !isRecordingHotkey, let macroID = selectedMacroID else {
             return false
         }
-        if let actionID = focusedActionID,
-            let macro = macros.first(where: { $0.id == macroID }),
-            macro.actions.contains(where: { $0.id == actionID })
-        {
-            let moved = moveAction(id: actionID, in: macroID, offset: offset)
-            if moved {
-                let direction = offset < 0 ? "up" : "down"
-                AccessibilityAnnouncer.shared.announce("Moved step \(direction)", priority: .medium)
-            }
-            return moved
+        if hasSelectedOrFocusedActions(in: macroID) {
+            return moveSelectedActions(in: macroID, offset: offset)
         }
         guard searchStore.searchQuery.isEmpty else {
             return false
@@ -1129,7 +1125,7 @@ public final class AppState {
 
     // MARK: - Recording & Execution
 
-    public func startRecording(into macroID: UUID? = nil) {
+    public func startRecording(into macroID: UUID? = nil, at insertionIndex: Int? = nil) {
         guard !recorder.isRecording else { return }
         guard permissions.isAccessibilityTrusted else {
             permissions.requestAccessibilityPrompt()
@@ -1152,7 +1148,12 @@ public final class AppState {
         if runner.lastFailure != nil {
             dismissRunFailure()
         }
-        recordingStore.activeTarget = macroID.map { .appendToMacro($0) } ?? .newMacro
+        if let macroID {
+            recordingStore.activeTarget =
+                insertionIndex.map { .insertInMacro(macroID, at: $0) } ?? .appendToMacro(macroID)
+        } else {
+            recordingStore.activeTarget = .newMacro
+        }
         recorder.startRecording()
         showToast("Recording started — press Esc × 2 or click Stop when done")
     }
@@ -1163,17 +1164,8 @@ public final class AppState {
         recordingStore.activeTarget = nil
         let result = recorder.stopRecording()
 
-        if case .appendToMacro(let targetID) = target,
-            macros.contains(where: { $0.id == targetID })
-        {
-            mutateMacro(id: targetID) { macro in
-                macro.actions.append(contentsOf: result.actions)
-                macro.startedRecordingAt = result.startedAt
-                macro.stoppedRecordingAt = result.stoppedAt
-            }
-            selectedMacroID = targetID
-            lastRecordedMacroID = targetID
-            showToast("Added \(result.actions.count) recorded step(s)")
+        if let target, applyRecordedActions(result, for: target) {
+            return
         } else {
             let formatter = DateFormatter()
             formatter.dateFormat = "HH:mm:ss"
