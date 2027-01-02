@@ -426,6 +426,209 @@ final class QuickLauncherMatcherTests: XCTestCase {
         XCTAssertEqual(external.activeWebsiteHost, "github.com")
     }
 
+    func testEmptyRunLogsMaintainScoringParity() {
+        let referenceDate = Date(timeIntervalSince1970: 1_750_000_000)
+        let macro = Macro(
+            name: "Deploy Release",
+            keyboardShortcut: Keystroke(key: .d, modifiers: [.command, .shift]),
+            keyboardShortcutScope: .global,
+            runLogs: []
+        )
+
+        XCTAssertEqual(QuickLauncherMatcher.frecencyBonus(for: [], referenceDate: referenceDate), 0)
+
+        let emptyQueryResults = QuickLauncherMatcher.match(
+            query: "",
+            in: [macro],
+            activeAppBundleID: nil,
+            activeWebsiteHost: nil,
+            referenceDate: referenceDate
+        )
+        XCTAssertEqual(emptyQueryResults.first?.score, 10)
+
+        let exactQueryResults = QuickLauncherMatcher.match(
+            query: "deploy release",
+            in: [macro],
+            activeAppBundleID: nil,
+            activeWebsiteHost: nil,
+            referenceDate: referenceDate
+        )
+        XCTAssertEqual(exactQueryResults.first?.score, 200)
+    }
+
+    func testFrecencyRecentRunOutscoresStaleRun() {
+        let referenceDate = Date(timeIntervalSince1970: 1_750_000_000)
+        let oneHourAgo = referenceDate.addingTimeInterval(-3_600)
+        let thirtyDaysAgo = referenceDate.addingTimeInterval(-30 * 24 * 60 * 60)
+
+        let staleMacro = Macro(
+            name: "Alpha Stale Macro",
+            keyboardShortcutScope: .global,
+            runLogs: [
+                MacroRunLog(startedAt: thirtyDaysAgo, durationSeconds: 0.4, succeeded: true, executedActionCount: 2)
+            ]
+        )
+        let recentMacro = Macro(
+            name: "Zeta Recent Macro",
+            keyboardShortcutScope: .global,
+            runLogs: [MacroRunLog(startedAt: oneHourAgo, durationSeconds: 0.4, succeeded: true, executedActionCount: 2)]
+        )
+
+        let recentBonus = QuickLauncherMatcher.frecencyBonus(for: recentMacro.runLogs, referenceDate: referenceDate)
+        let staleBonus = QuickLauncherMatcher.frecencyBonus(for: staleMacro.runLogs, referenceDate: referenceDate)
+        XCTAssertGreaterThan(recentBonus, staleBonus)
+
+        let results = QuickLauncherMatcher.match(
+            query: "",
+            in: [staleMacro, recentMacro],
+            activeAppBundleID: nil,
+            activeWebsiteHost: nil,
+            referenceDate: referenceDate
+        )
+        XCTAssertEqual(results.map(\.macro.id), [recentMacro.id, staleMacro.id])
+    }
+
+    func testFrecencyBreaksTiesAndStaysBelowContextBonus() {
+        let referenceDate = Date(timeIntervalSince1970: 1_750_000_000)
+        let oneRunLogs = [
+            MacroRunLog(
+                startedAt: referenceDate.addingTimeInterval(-60), durationSeconds: 0.2, succeeded: true,
+                executedActionCount: 1)
+        ]
+        let frequentLogs = (0..<25).map { idx in
+            MacroRunLog(
+                startedAt: referenceDate.addingTimeInterval(TimeInterval(-idx * 60)),
+                durationSeconds: 0.2,
+                succeeded: true,
+                executedActionCount: 1
+            )
+        }
+
+        let frequentBonus = QuickLauncherMatcher.frecencyBonus(for: frequentLogs, referenceDate: referenceDate)
+        let singleBonus = QuickLauncherMatcher.frecencyBonus(for: oneRunLogs, referenceDate: referenceDate)
+        XCTAssertGreaterThan(frequentBonus, singleBonus)
+        XCTAssertLessThanOrEqual(frequentBonus, QuickLauncherMatcher.maxFrecencyBonus)
+        XCTAssertLessThan(QuickLauncherMatcher.maxFrecencyBonus, 40)
+
+        let lessFrequent = Macro(
+            name: "Alpha Build",
+            keyboardShortcutScope: .global,
+            runLogs: oneRunLogs
+        )
+        let moreFrequent = Macro(
+            name: "Zeta Build",
+            keyboardShortcut: Keystroke(key: .b, modifiers: [.command, .shift]),
+            keyboardShortcutScope: .global,
+            runLogs: frequentLogs
+        )
+        let activeContextMacro = Macro(
+            name: "Xcode Context Only",
+            keyboardShortcutScope: .app(bundleID: "com.apple.dt.Xcode", appName: "Xcode")
+        )
+
+        // Breaks equal fuzzy text score ties ("build" matches both as word-boundary substring)
+        let tiedText = QuickLauncherMatcher.match(
+            query: "build",
+            in: [lessFrequent, moreFrequent],
+            activeAppBundleID: nil,
+            activeWebsiteHost: nil,
+            referenceDate: referenceDate
+        )
+        XCTAssertEqual(tiedText.map(\.macro.id), [moreFrequent.id, lessFrequent.id])
+
+        // Active context (40) still outranks a frequently used global macro with a shortcut (10 + <=28)
+        let emptyInXcode = QuickLauncherMatcher.match(
+            query: "",
+            in: [moreFrequent, activeContextMacro],
+            activeAppBundleID: "com.apple.dt.Xcode",
+            activeWebsiteHost: nil,
+            referenceDate: referenceDate
+        )
+        XCTAssertEqual(emptyInXcode.first?.macro.id, activeContextMacro.id)
+
+        // Exact text match (200) still outranks a prefix match (150) even with max frecency
+        let exactNoRuns = Macro(name: "Deploy", keyboardShortcutScope: .global)
+        let prefixFrequent = Macro(name: "Deploy Staging", keyboardShortcutScope: .global, runLogs: frequentLogs)
+        let deployResults = QuickLauncherMatcher.match(
+            query: "deploy",
+            in: [prefixFrequent, exactNoRuns],
+            activeAppBundleID: nil,
+            activeWebsiteHost: nil,
+            referenceDate: referenceDate
+        )
+        XCTAssertEqual(deployResults.map(\.macro.id), [exactNoRuns.id, prefixFrequent.id])
+    }
+
+    func testFrecencyClampsFutureTimestamps() {
+        let referenceDate = Date(timeIntervalSince1970: 1_750_000_000)
+        let futureDate = referenceDate.addingTimeInterval(365 * 24 * 60 * 60)
+
+        let nowLog = [
+            MacroRunLog(startedAt: referenceDate, durationSeconds: 0.1, succeeded: true, executedActionCount: 1)
+        ]
+        let futureLog = [
+            MacroRunLog(startedAt: futureDate, durationSeconds: 0.1, succeeded: true, executedActionCount: 1)
+        ]
+
+        let nowBonus = QuickLauncherMatcher.frecencyBonus(for: nowLog, referenceDate: referenceDate)
+        let futureBonus = QuickLauncherMatcher.frecencyBonus(for: futureLog, referenceDate: referenceDate)
+        XCTAssertEqual(futureBonus, nowBonus)
+        XCTAssertLessThanOrEqual(futureBonus, QuickLauncherMatcher.maxFrecencyBonus)
+    }
+
+    func testScopeFiltersAllCurrentContextAndGlobal() {
+        let globalMacro = Macro(name: "Global Date", keyboardShortcutScope: .global)
+        let safariMacro = Macro(
+            name: "Safari Reader",
+            keyboardShortcutScope: .app(bundleID: "com.apple.Safari", appName: "Safari")
+        )
+        let githubMacro = Macro(
+            name: "GitHub Review",
+            keyboardShortcutScope: .website(host: "github.com")
+        )
+        let notesMacro = Macro(
+            name: "Notes Template",
+            keyboardShortcutScope: .app(bundleID: "com.apple.Notes", appName: "Notes")
+        )
+        let corpus = [globalMacro, safariMacro, githubMacro, notesMacro]
+
+        let allResults = QuickLauncherMatcher.match(
+            query: "",
+            in: corpus,
+            activeAppBundleID: "com.apple.Safari",
+            activeWebsiteHost: "github.com",
+            scopeFilter: .all
+        )
+        XCTAssertEqual(allResults.count, 4)
+
+        let currentContextResults = QuickLauncherMatcher.match(
+            query: "",
+            in: corpus,
+            activeAppBundleID: "com.apple.Safari",
+            activeWebsiteHost: "github.com",
+            scopeFilter: .currentContext
+        )
+        XCTAssertEqual(Set(currentContextResults.map(\.macro.id)), Set([safariMacro.id, githubMacro.id]))
+
+        let emptyContextResults = QuickLauncherMatcher.match(
+            query: "",
+            in: corpus,
+            activeAppBundleID: nil,
+            activeWebsiteHost: nil,
+            scopeFilter: .currentContext
+        )
+        XCTAssertTrue(emptyContextResults.isEmpty)
+
+        let globalResults = QuickLauncherMatcher.match(
+            query: "",
+            in: corpus,
+            activeAppBundleID: "com.apple.Safari",
+            activeWebsiteHost: "github.com",
+            scopeFilter: .global
+        )
+        XCTAssertEqual(globalResults.map(\.macro.id), [globalMacro.id])
+    }
+
     func testMatchPerformance500Macros() {
         let macros = Self.makeSyntheticMacros(count: 500)
         measure {
