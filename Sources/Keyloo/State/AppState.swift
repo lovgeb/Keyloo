@@ -6,6 +6,19 @@ import KeylooEngine
 import ServiceManagement
 import UniformTypeIdentifiers
 
+private final class AbortableModeFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Bool = false
+
+    var isActive: Bool {
+        lock.withLock { value }
+    }
+
+    func set(_ newValue: Bool) {
+        lock.withLock { value = newValue }
+    }
+}
+
 @MainActor
 public final class AppState {
     public let libraryStore = MacroLibraryStore()
@@ -176,6 +189,9 @@ public final class AppState {
     }
 
     private var pendingImportContext: PendingImportContext?
+    private let abortableModeFlag = AbortableModeFlag()
+    private let launchServicesIndex: LaunchServicesAppIndex
+    private let runningAppsStore: RunningAppsStore
     internal var cancellables = Set<AnyCancellable>()
     private var errorHUDDismissTask: Task<Void, Never>?
     internal var browserScopeNoticeDismissTask: Task<Void, Never>?
@@ -200,11 +216,15 @@ public final class AppState {
         runner: MacroRunner? = nil,
         permissions: PermissionsManager? = nil,
         eventMonitor: SystemEventMonitor? = nil,
-        hotkeyCaptureCoordinator: HotkeyCaptureCoordinator = .shared
+        hotkeyCaptureCoordinator: HotkeyCaptureCoordinator = .shared,
+        launchServicesIndex: LaunchServicesAppIndex = .shared,
+        runningAppsStore: RunningAppsStore = .shared
     ) {
         self.permissions = permissions ?? PermissionsManager()
         self.eventMonitor = eventMonitor ?? SystemEventMonitor()
         self.hotkeyCaptureCoordinator = hotkeyCaptureCoordinator
+        self.launchServicesIndex = launchServicesIndex
+        self.runningAppsStore = runningAppsStore
         self.persistence = persistence
         self.persistenceWriter = DebouncedMacroPersistence(
             persistence: persistence,
@@ -215,7 +235,14 @@ public final class AppState {
         self.userDefaults = userDefaults
         self.urlTriggerSecretStore = urlTriggerSecretStore
         self.pasteboard = pasteboard
-        self.runner = runner ?? MacroRunner()
+        self.runner =
+            runner
+            ?? MacroRunner(
+                executor: LiveMacroActionExecutor(
+                    enhancedAXManager: enhancedAX,
+                    launchServicesIndex: launchServicesIndex
+                )
+            )
         loadPreferences()
         loadMacros()
         setupPersistenceCallbacks()
@@ -297,6 +324,21 @@ public final class AppState {
                 self.showConflictPalette(for: currentMacros, keystroke: keystroke)
             }
         }
+
+        let abortableFlag = self.abortableModeFlag
+        shortcutRecognizer.shouldConsumeDoubleEscapeAbort = {
+            abortableFlag.isActive
+        }
+
+        Publishers.CombineLatest3(
+            runner.$isRunning,
+            recorder.$isRecording,
+            recorder.$isPickingElement
+        )
+        .sink { [weak self] isRunning, isRecording, isPickingElement in
+            self?.abortableModeFlag.set(isRunning || isRecording || isPickingElement)
+        }
+        .store(in: &cancellables)
 
         shortcutRecognizer.onDoubleEscapeAbort = { [weak self] in
             Task { @MainActor [weak self] in
@@ -1565,6 +1607,10 @@ public final class AppState {
         let existingMacros = self.macros
         let globalActions = self.globalActionDefinitions
         let sourceName = url.lastPathComponent
+        let launchServicesIndex = self.launchServicesIndex
+        let cachedInstalledNormalized = Set(
+            self.runningAppsStore.allInstalledApps.map { $0.bundleID.lowercased() }
+        )
 
         importTask = Task { [weak self] in
             let worker = Task.detached(priority: .userInitiated) {
@@ -1584,13 +1630,17 @@ public final class AppState {
                     var installedIDs = runningIDs
                     for bundleID in referencedIDs.subtracting(runningIDs) {
                         guard !Task.isCancelled else { return nil }
-                        if NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) != nil {
+                        if cachedInstalledNormalized.contains(bundleID.lowercased()) {
+                            installedIDs.insert(bundleID)
+                            continue
+                        }
+                        if launchServicesIndex.applicationURL(forBundleIdentifier: bundleID) != nil {
                             installedIDs.insert(bundleID)
                         }
                     }
                     guard !Task.isCancelled else { return nil }
 
-                    let allowedBrowsers = LiveMacroActionExecutor.registeredWebBrowserBundleIDs()
+                    let allowedBrowsers = launchServicesIndex.registeredWebBrowserBundleIDs()
                     guard !Task.isCancelled else { return nil }
 
                     let plan = MacroImporter.prepareImport(
@@ -1637,7 +1687,10 @@ public final class AppState {
             }
         }
     }
+}
 
+@MainActor
+extension AppState {
     // MARK: - Alerts, Toasts & HUD
 
     public func updateHUDVisibility() {
@@ -1657,10 +1710,6 @@ public final class AppState {
         }
     }
 
-}
-
-@MainActor
-extension AppState {
     private func handleMacroRunError(_ error: MacroRunnerError) {
         guard error == .accessibilityPermissionMissing else { return }
         permissions.refresh()

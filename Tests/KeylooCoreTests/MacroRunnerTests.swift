@@ -1623,4 +1623,130 @@ final class MacroRunnerTests: XCTestCase {
         XCTAssertNil(runner.lastFailure)
         XCTAssertGreaterThan(hideHUDCount, 0)
     }
+
+    @MainActor
+    func testLaunchInBackgroundDuringActiveRunAbortsFirstAndCompletesSecond() async {
+        let mock = MockExecutor()
+        let runner = MacroRunner(executor: mock)
+        var completedLogs: [(UUID, MacroRunLog)] = []
+        runner.onRunCompleted = { id, log, _ in completedLogs.append((id, log)) }
+
+        let first = Macro(
+            name: "First",
+            actions: [
+                MacroAction(kind: .typedText(text: "FirstStep")),
+                MacroAction(kind: .cyborgWait(prompt: "Waiting", continueOnEnter: true)),
+                MacroAction(kind: .typedText(text: "NeverRuns"))
+            ]
+        )
+        let second = Macro(
+            name: "Second",
+            actions: [
+                MacroAction(kind: .typedText(text: "SecondStep1")),
+                MacroAction(kind: .typedText(text: "SecondStep2"))
+            ]
+        )
+
+        runner.launchInBackground(macro: first, allMacros: [first, second])
+        for _ in 0..<50 where !runner.isWaitingForCyborg {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(runner.isWaitingForCyborg)
+
+        runner.launchInBackground(macro: second, allMacros: [first, second])
+        for _ in 0..<80 where completedLogs.count < 2 {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+
+        XCTAssertEqual(completedLogs.count, 2)
+        XCTAssertEqual(completedLogs[0].0, first.id)
+        XCTAssertTrue(completedLogs[0].1.aborted)
+        XCTAssertEqual(completedLogs[1].0, second.id)
+        XCTAssertTrue(completedLogs[1].1.succeeded)
+        XCTAssertFalse(completedLogs[1].1.aborted)
+        XCTAssertEqual(
+            mock.recorded,
+            [.typedText(text: "FirstStep"), .typedText(text: "SecondStep1"), .typedText(text: "SecondStep2")]
+        )
+        XCTAssertFalse(runner.isRunning)
+    }
+
+    @MainActor
+    func testCancellingTaskPausedInCyborgWaitThrowsAbortedOnce() async {
+        let runner = MacroRunner(executor: MockExecutor())
+        let macro = Macro(
+            name: "Cancellable Cyborg",
+            actions: [MacroAction(kind: .cyborgWait(prompt: "Pause", continueOnEnter: true))]
+        )
+
+        let task = Task { @MainActor in
+            await runner.run(macro: macro, allMacros: [macro])
+        }
+        for _ in 0..<50 where !runner.isWaitingForCyborg {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(runner.isWaitingForCyborg)
+
+        task.cancel()
+        let log = await task.value
+        XCTAssertTrue(log.aborted)
+        XCTAssertFalse(log.succeeded)
+        XCTAssertFalse(runner.isWaitingForCyborg)
+        XCTAssertFalse(runner.isRunning)
+        runner.resumeCyborgWait()
+        runner.abort()
+    }
+
+    @MainActor
+    func testStaleRunCleanupDoesNotClobberNewerRunHUDState() async {
+        final class DeferredUnwindExecutor: MacroActionExecutor, @unchecked Sendable {
+            private let lock = NSLock()
+            private var started = false
+            let release = DispatchSemaphore(value: 0)
+            var hasStarted: Bool { lock.withLock { started } }
+            func execute(action: MacroAction, in macro: Macro, isAborted: @Sendable () -> Bool) async throws {
+                lock.withLock { started = true }
+                await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                    DispatchQueue.global().async {
+                        _ = self.release.wait(timeout: .now() + 2.0)
+                        cont.resume()
+                    }
+                }
+                if isAborted() { throw MacroRunnerError.aborted }
+            }
+        }
+
+        let executor = DeferredUnwindExecutor()
+        let runner = MacroRunner(executor: executor)
+        let first = Macro(name: "Old", actions: [MacroAction(kind: .typedText(text: "Slow"))])
+        let second = Macro(
+            name: "New",
+            actions: [MacroAction(kind: .cyborgWait(prompt: "New Prompt", continueOnEnter: true))]
+        )
+
+        let firstTask = Task { @MainActor in await runner.run(macro: first, allMacros: [first, second]) }
+        for _ in 0..<200 where !executor.hasStarted {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(executor.hasStarted)
+
+        let secondTask = Task { @MainActor in await runner.run(macro: second, allMacros: [first, second]) }
+        for _ in 0..<50 where !runner.isWaitingForCyborg {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(runner.cyborgPrompt, "New Prompt")
+
+        executor.release.signal()
+        let firstLog = await firstTask.value
+        XCTAssertTrue(firstLog.aborted)
+        XCTAssertTrue(runner.isRunning)
+        XCTAssertTrue(runner.isWaitingForCyborg)
+        XCTAssertEqual(runner.cyborgPrompt, "New Prompt")
+        XCTAssertFalse(runner.lastRunWasAborted)
+
+        runner.resumeCyborgWait()
+        let secondLog = await secondTask.value
+        XCTAssertTrue(secondLog.succeeded)
+        XCTAssertFalse(runner.isRunning)
+    }
 }

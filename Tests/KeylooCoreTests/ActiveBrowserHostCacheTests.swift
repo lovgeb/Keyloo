@@ -846,6 +846,65 @@ final class ActiveBrowserHostCacheTests: XCTestCase {
         XCTAssertEqual(cache.cachedLookupState(for: "com.apple.Safari"), .host("github.com"))
         XCTAssertEqual(cache.cachedHost(for: "com.apple.Safari"), "github.com")
     }
+
+    func testIsAddressBarElementIssuesZeroFallbackCallsWhenBatchingSucceedsOnAbsentAttributes() {
+        let field = BrowserMockAXNode(
+            attributes: [
+                kAXRoleAttribute: "AXTextField" as NSString,
+                kAXPlaceholderValueAttribute: "Search or enter website address" as NSString
+            ]
+        )
+        let provider = BrowserMockAXProvider(visitedIDs: LockedBox(Set()), supportsBatching: true)
+
+        XCTAssertTrue(ActiveBrowserHostCache.isAddressBarElement(field, provider: provider))
+        XCTAssertEqual(provider.multiAttributeCalls.withLock { $0 }, 1)
+        XCTAssertEqual(provider.singleAttributeCalls.withLock { $0 }, 0)
+
+        let plainField = BrowserMockAXNode(
+            attributes: [kAXRoleAttribute: "AXTextField" as NSString]
+        )
+        let plainProvider = BrowserMockAXProvider(visitedIDs: LockedBox(Set()), supportsBatching: true)
+        XCTAssertFalse(ActiveBrowserHostCache.isAddressBarElement(plainField, provider: plainProvider))
+        XCTAssertEqual(plainProvider.multiAttributeCalls.withLock { $0 }, 1)
+        XCTAssertEqual(plainProvider.singleAttributeCalls.withLock { $0 }, 0)
+    }
+
+    func testExtractHostFromWindowBatchedReducesIPCCallsWithIdenticalHost() {
+        let addressField = BrowserMockAXNode(
+            attributes: [
+                kAXRoleAttribute: "AXTextField" as NSString,
+                kAXValueAttribute: "https://docs.swift.org/swift-book" as NSString,
+                kAXDescriptionAttribute: "Address and Search" as NSString
+            ]
+        )
+        let toolbar = BrowserMockAXNode(
+            attributes: [kAXRoleAttribute: "AXToolbar" as NSString],
+            children: [addressField]
+        )
+        let sidebar = BrowserMockAXNode(
+            attributes: [kAXRoleAttribute: "AXGroup" as NSString],
+            children: [
+                BrowserMockAXNode(attributes: [kAXRoleAttribute: "AXStaticText" as NSString]),
+                BrowserMockAXNode(attributes: [kAXRoleAttribute: "AXButton" as NSString])
+            ]
+        )
+        let window = BrowserMockAXNode(
+            attributes: [kAXRoleAttribute: "AXWindow" as NSString],
+            children: [sidebar, toolbar]
+        )
+
+        let batchedProvider = BrowserMockAXProvider(visitedIDs: LockedBox(Set()), supportsBatching: true)
+        let batchedHost = ActiveBrowserHostCache.extractHostFromWindow(window, provider: batchedProvider)
+
+        let fallbackProvider = BrowserMockAXProvider(visitedIDs: LockedBox(Set()), supportsBatching: false)
+        let fallbackHost = ActiveBrowserHostCache.extractHostFromWindow(window, provider: fallbackProvider)
+
+        XCTAssertEqual(batchedHost, "docs.swift.org")
+        XCTAssertEqual(batchedHost, fallbackHost)
+        XCTAssertEqual(batchedProvider.singleAttributeCalls.withLock { $0 }, 0)
+        XCTAssertEqual(batchedProvider.elementArrayCalls.withLock { $0 }, 0)
+        XCTAssertLessThan(batchedProvider.totalIPCCalls, fallbackProvider.totalIPCCalls)
+    }
 }
 
 private final class BrowserMockAXNode {
@@ -862,6 +921,21 @@ private final class BrowserMockAXNode {
 private struct BrowserMockAXProvider: AXAttributeProvider {
     typealias Element = BrowserMockAXNode
     let visitedIDs: LockedBox<Set<UUID>>
+    let supportsBatching: Bool
+    let singleAttributeCalls = LockedBox(0)
+    let multiAttributeCalls = LockedBox(0)
+    let elementArrayCalls = LockedBox(0)
+
+    init(visitedIDs: LockedBox<Set<UUID>>, supportsBatching: Bool = true) {
+        self.visitedIDs = visitedIDs
+        self.supportsBatching = supportsBatching
+    }
+
+    var totalIPCCalls: Int {
+        singleAttributeCalls.withLock { $0 }
+            + multiAttributeCalls.withLock { $0 }
+            + elementArrayCalls.withLock { $0 }
+    }
 
     func isSameElement(_ lhs: BrowserMockAXNode, _ rhs: BrowserMockAXNode) -> Bool {
         lhs.id == rhs.id
@@ -869,14 +943,21 @@ private struct BrowserMockAXProvider: AXAttributeProvider {
 
     func copyAttribute(_ element: BrowserMockAXNode, _ attribute: String) -> AnyObject? {
         visitedIDs.withLock { _ = $0.insert(element.id) }
+        singleAttributeCalls.withLock { $0 += 1 }
         return element.attributes[attribute]
     }
 
     func copyMultipleAttributes(_ element: BrowserMockAXNode, _ attributes: [String]) -> [String: AnyObject]? {
         visitedIDs.withLock { _ = $0.insert(element.id) }
+        multiAttributeCalls.withLock { $0 += 1 }
+        guard supportsBatching else { return nil }
         var result: [String: AnyObject] = [:]
         for attr in attributes {
-            if let val = element.attributes[attr] {
+            if attr == kAXChildrenAttribute {
+                if !element.children.isEmpty {
+                    result[attr] = element.children as AnyObject
+                }
+            } else if let val = element.attributes[attr] {
                 result[attr] = val
             }
         }
@@ -888,6 +969,7 @@ private struct BrowserMockAXProvider: AXAttributeProvider {
     }
 
     func copyElementArray(_ element: BrowserMockAXNode, _ attribute: String) -> [BrowserMockAXNode]? {
-        attribute == kAXChildrenAttribute ? element.children : nil
+        elementArrayCalls.withLock { $0 += 1 }
+        return attribute == kAXChildrenAttribute ? element.children : nil
     }
 }
