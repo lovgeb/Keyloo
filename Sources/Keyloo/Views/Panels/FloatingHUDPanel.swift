@@ -50,6 +50,9 @@ public final class FloatingHUDPanel: FloatingHostingPanel {
                     onDismissBrowserScopeNotice: { [weak appState] in
                         appState?.dismissBrowserScopeNotice()
                     },
+                    onToastHoverChanged: { [weak appState] hovering in
+                        appState?.setToastHovering(hovering)
+                    },
                     onRetryFailure: { [weak appState] failure in
                         appState?.retryFailedMacro(failure)
                     },
@@ -229,6 +232,7 @@ private struct FloatingHUDView: View {
     let onOpenAccessibility: @MainActor () -> Void
     let onOpenAutomationSettings: @MainActor () -> Void
     let onDismissBrowserScopeNotice: @MainActor () -> Void
+    let onToastHoverChanged: @MainActor (Bool) -> Void
     let onRetryFailure: @MainActor (MacroRunFailure) -> Void
     let onInspectFailure: @MainActor (MacroRunFailure) -> Void
     let onDismissFailure: @MainActor () -> Void
@@ -471,6 +475,23 @@ private struct FloatingHUDView: View {
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
+            if let actionTitle = feedbackStore.statusActionTitle,
+                let action = feedbackStore.statusAction
+            {
+                Button(actionTitle) {
+                    action()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(KeylooTheme.accentFill)
+                .controlSize(.small)
+                .accessibilityLabel(actionTitle)
+            }
+        }
+        .onHover { hovering in
+            onToastHoverChanged(hovering)
+        }
+        .onDisappear {
+            onToastHoverChanged(false)
         }
     }
 

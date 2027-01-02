@@ -666,6 +666,7 @@ public final class AppState {
         libraryStore.incrementShortcutRevision()
         selectedMacroID = macros.first?.id
         undoRedo.clear()
+        dismissStaleUndoToast()
         clearStoreCorruptionState()
         persistMacrosImmediately(syncMacroHotkeys: true)
         showToast("Reset macro library to starter defaults")
@@ -688,7 +689,7 @@ public final class AppState {
         let previousList = macros
         var nextList = previousList
         nextList[idx] = updatedMacro
-        undoRedo.recordUnchecked(previousState: previousList, coalescingKey: coalescingKey)
+        recordUndoMutation(previousState: previousList, coalescingKey: coalescingKey)
         macros = nextList
         if needsConflictRevisionBump {
             libraryStore.incrementShortcutRevision()
@@ -715,7 +716,7 @@ public final class AppState {
         let previousList = macros
         var nextList = previousList
         nextList[macroIndex].actions[actionIndex] = updatedAction
-        undoRedo.recordUnchecked(previousState: previousList, coalescingKey: coalescingKey)
+        recordUndoMutation(previousState: previousList, coalescingKey: coalescingKey)
         macros = nextList
         persistMacros(syncMacroHotkeys: false)
     }
@@ -733,7 +734,7 @@ public final class AppState {
         let previousList = macros
         var nextList = previousList
         nextList[macroIndex].actions = updatedActions
-        undoRedo.recordUnchecked(previousState: previousList)
+        recordUndoMutation(previousState: previousList)
         macros = nextList
         persistMacros(syncMacroHotkeys: false)
     }
@@ -851,7 +852,7 @@ public final class AppState {
         let previous = macros
         var next = previous
         next.insert(macro, at: 0)
-        undoRedo.recordUnchecked(previousState: previous)
+        recordUndoMutation(previousState: previous)
         macros = next
         persistMacros(syncMacroHotkeys: false)
         selectedMacroID = macro.id
@@ -876,7 +877,7 @@ public final class AppState {
         } else {
             next.append(copy)
         }
-        undoRedo.recordUnchecked(previousState: previous)
+        recordUndoMutation(previousState: previous)
         macros = next
         persistMacros(syncMacroHotkeys: false)
         selectedMacroID = copy.id
@@ -888,20 +889,20 @@ public final class AppState {
         var next = previous
         next.removeAll { $0.id == macro.id }
         let didRemove = next.count != previous.count
+        var deleteRevision: UInt64?
         if didRemove {
-            undoRedo.recordUnchecked(previousState: previous)
+            recordUndoMutation(previousState: previous)
+            deleteRevision = undoRedo.revision
             macros = next
             if removedHadShortcut { libraryStore.incrementShortcutRevision() }
             persistMacros(syncMacroHotkeys: removedHadShortcut)
         }
         if selectedMacroID == macro.id { selectedMacroID = macros.first?.id }
         if runner.lastFailure?.macroID == macro.id { dismissRunFailure() }
-        if didRemove {
+        if didRemove, let deleteRevision {
             let trimmed = macro.name.trimmingCharacters(in: .whitespacesAndNewlines)
             let label = trimmed.isEmpty ? "Untitled Macro" : trimmed
-            showToast("Deleted macro \"\(label)\"", actionTitle: "Undo") { [weak self] in
-                self?.performUndo(showConfirmationToast: false, preferredSelectionID: macro.id)
-            }
+            showDeleteUndoToast("Deleted macro \"\(label)\"", preferredSelectionID: macro.id, revision: deleteRevision)
         }
     }
 
@@ -915,7 +916,7 @@ public final class AppState {
         let movedShortcutBearingMacro = source.contains { idx in
             idx < previous.count && previous[idx].keyboardShortcut != nil
         }
-        undoRedo.recordUnchecked(previousState: previous)
+        recordUndoMutation(previousState: previous)
         macros = next
         if movedShortcutBearingMacro {
             libraryStore.incrementShortcutRevision()
@@ -977,9 +978,11 @@ public final class AppState {
             actions.removeAll { $0.id == actionID }
         }
         if focusedActionID == actionID { focusedActionID = nil }
-        showToast("Deleted step \"\(deletedAction.summary)\"", actionTitle: "Undo") { [weak self] in
-            self?.performUndo(showConfirmationToast: false, preferredSelectionID: macroID)
-        }
+        showDeleteUndoToast(
+            "Deleted step \"\(deletedAction.summary)\"",
+            preferredSelectionID: macroID,
+            revision: undoRedo.revision
+        )
     }
 
     public func moveActions(in macroID: UUID, from source: IndexSet, to destination: Int) {
@@ -1192,7 +1195,7 @@ public final class AppState {
             let previous = macros
             var next = previous
             next.insert(macro, at: 0)
-            undoRedo.recordUnchecked(previousState: previous)
+            recordUndoMutation(previousState: previous)
             macros = next
             persistMacros(syncMacroHotkeys: false)
             selectedMacroID = macro.id
@@ -1823,7 +1826,7 @@ extension AppState {
             let shortcutsChanged =
                 plan.importedMacros.contains { $0.keyboardShortcut != nil }
                 || replacedCount > 0
-            undoRedo.recordUnchecked(previousState: previous)
+            recordUndoMutation(previousState: previous)
             macros = next
             if shortcutsChanged {
                 libraryStore.incrementShortcutRevision()

@@ -272,9 +272,18 @@ public final class FeedbackStore: ObservableObject {
     @Published public var statusMessage: String?
     @Published public var statusActionTitle: String?
     public var statusAction: (@MainActor () -> Void)?
+    public private(set) var statusUndoRevision: UInt64?
     @Published public var browserScopeNotice: BrowserScopeNotice?
 
     private var toastTask: Task<Void, Never>?
+    private var activeToastID: UUID?
+    private var activeToastDuration: TimeInterval = defaultToastDurationSeconds
+    private var activeToastOnVisibilityChanged: (@MainActor () -> Void)?
+    private var isHoveringToast: Bool = false
+
+    public var isActionableToast: Bool {
+        statusMessage != nil && statusActionTitle != nil && statusAction != nil
+    }
 
     public init() {}
 
@@ -283,30 +292,79 @@ public final class FeedbackStore: ObservableObject {
         duration: TimeInterval? = nil,
         actionTitle: String? = nil,
         action: (@MainActor () -> Void)? = nil,
+        undoRevision: UInt64? = nil,
         onVisibilityChanged: (@MainActor () -> Void)? = nil
     ) {
         toastTask?.cancel()
+        toastTask = nil
+        let toastID = UUID()
+        activeToastID = toastID
         statusMessage = message
         statusActionTitle = action != nil ? actionTitle : nil
         statusAction = action
-        onVisibilityChanged?()
+        statusUndoRevision = action != nil ? undoRevision : nil
         let effectiveDuration =
             duration ?? (action != nil ? Self.actionToastDurationSeconds : Self.defaultToastDurationSeconds)
-        let delayNanoseconds = UInt64(max(0.1, effectiveDuration) * 1_000_000_000)
-        toastTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: delayNanoseconds)
-            guard let self, !Task.isCancelled else { return }
-            self.dismissToast(onVisibilityChanged: onVisibilityChanged)
+        activeToastDuration = effectiveDuration
+        activeToastOnVisibilityChanged = onVisibilityChanged
+        if !isActionableToast {
+            isHoveringToast = false
         }
+        onVisibilityChanged?()
+        scheduleToastAutoDismiss(for: toastID, delaySeconds: effectiveDuration)
+    }
+
+    public func setToastHovering(_ hovering: Bool) {
+        guard isActionableToast else {
+            isHoveringToast = false
+            return
+        }
+        isHoveringToast = hovering
+        if hovering {
+            toastTask?.cancel()
+            toastTask = nil
+        } else if let toastID = activeToastID {
+            scheduleToastAutoDismiss(for: toastID, delaySeconds: activeToastDuration)
+        }
+    }
+
+    public func dismissUndoToastIfStale(
+        currentRevision: UInt64,
+        onVisibilityChanged: (@MainActor () -> Void)? = nil
+    ) {
+        guard let boundRevision = statusUndoRevision, boundRevision != currentRevision else { return }
+        dismissToast(onVisibilityChanged: onVisibilityChanged)
     }
 
     public func dismissToast(onVisibilityChanged: (@MainActor () -> Void)? = nil) {
         toastTask?.cancel()
         toastTask = nil
+        activeToastID = nil
+        activeToastOnVisibilityChanged = nil
+        isHoveringToast = false
         statusMessage = nil
         statusActionTitle = nil
         statusAction = nil
+        statusUndoRevision = nil
         onVisibilityChanged?()
+    }
+
+    private func scheduleToastAutoDismiss(for toastID: UUID, delaySeconds: TimeInterval) {
+        toastTask?.cancel()
+        guard activeToastID == toastID, !(isHoveringToast && isActionableToast) else { return }
+        let delayNanoseconds = UInt64(max(0.1, delaySeconds) * 1_000_000_000)
+        toastTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: delayNanoseconds)
+            guard let self,
+                !Task.isCancelled,
+                self.activeToastID == toastID,
+                !(self.isHoveringToast && self.isActionableToast)
+            else {
+                return
+            }
+            let callback = self.activeToastOnVisibilityChanged
+            self.dismissToast(onVisibilityChanged: callback)
+        }
     }
 }
 
