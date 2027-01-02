@@ -95,30 +95,12 @@ public struct SearchableAppPickerView: View {
     }
 
     private var searchField: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .font(KeylooTypography.smallIcon)
-                .foregroundColor(.secondary)
-                .accessibilityHidden(true)
-            TextField("Search installed apps…", text: $searchText)
-                .textFieldStyle(.plain)
-                .font(KeylooTypography.callout)
-                .accessibilityLabel("Search applications")
-            if !searchText.isEmpty {
-                AccessibleIconButton(
-                    systemImage: "xmark.circle.fill",
-                    label: "Clear app search",
-                    iconFont: KeylooTypography.smallIcon,
-                    iconColor: .secondary
-                ) {
-                    searchText = ""
-                }
-                .buttonStyle(.interactiveIcon(cornerRadius: 6))
-            }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .keylooInputSurface()
+        AccessibleSearchField(
+            "Search installed apps…",
+            text: $searchText,
+            accessibilityLabel: "Search applications",
+            clearButtonLabel: "Clear app search"
+        )
     }
 
     private func sectionHeader(_ title: String) -> some View {

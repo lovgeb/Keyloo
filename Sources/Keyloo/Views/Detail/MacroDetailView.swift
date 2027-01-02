@@ -662,7 +662,8 @@ public struct MacroDetailView: View {
                                     appState.runMacro(macro)
                                 }
                                 .buttonStyle(.bordered)
-                                .controlSize(.mini)
+                                .controlSize(.regular)
+                                .frame(minHeight: 24)
                                 .accessibilityLabel("Retry \(macro.name)")
                             }
                         }

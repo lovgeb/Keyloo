@@ -217,6 +217,7 @@ private struct InteractiveBorderedSurfaceButtonBody: View {
     let cornerRadius: CGFloat
     let tone: InteractiveControlTone
     let isHighlighted: Bool
+    let minWidth: CGFloat?
     let minHeight: CGFloat
     let isFocusedOverride: Bool?
     let pressedBorderOpacity: Double
@@ -247,7 +248,7 @@ private struct InteractiveBorderedSurfaceButtonBody: View {
             )
 
             configuration.label
-                .frame(minHeight: minHeight)
+                .frame(minWidth: minWidth, minHeight: minHeight)
                 .overlay(shape.fill(fillOverlay).allowsHitTesting(false))
                 .overlay(shape.strokeBorder(borderColor, lineWidth: 1).allowsHitTesting(false))
                 .contentShape(shape)
@@ -260,23 +261,30 @@ private struct InteractiveBorderedSurfaceButtonBody: View {
 
 /// Shared interactive button style for pill triggers (scope picker, date format pill,
 /// app picker, hotkey recorder, and modifier toggles).
+/// Enforces at least a 24×24 pt hit target (WCAG 2.2 SC 2.5.8).
 public struct InteractivePillButtonStyle: ButtonStyle {
+    public static let defaultMinWidth: CGFloat = 24
+    public static let defaultMinHeight: CGFloat = 24
+
     private let cornerRadius: CGFloat
     private let tone: InteractiveControlTone
     private let isHighlighted: Bool
-    private let minHeight: CGFloat
+    let minWidth: CGFloat
+    let minHeight: CGFloat
     private let isFocusedOverride: Bool?
 
     public init(
         cornerRadius: CGFloat = 7,
         tone: InteractiveControlTone = .neutral,
         isHighlighted: Bool = false,
-        minHeight: CGFloat = 24,
+        minWidth: CGFloat = InteractivePillButtonStyle.defaultMinWidth,
+        minHeight: CGFloat = InteractivePillButtonStyle.defaultMinHeight,
         isFocused: Bool? = nil
     ) {
         self.cornerRadius = cornerRadius
         self.tone = tone
         self.isHighlighted = isHighlighted
+        self.minWidth = minWidth
         self.minHeight = minHeight
         self.isFocusedOverride = isFocused
     }
@@ -287,6 +295,7 @@ public struct InteractivePillButtonStyle: ButtonStyle {
             cornerRadius: cornerRadius,
             tone: tone,
             isHighlighted: isHighlighted,
+            minWidth: minWidth,
             minHeight: minHeight,
             isFocusedOverride: isFocusedOverride,
             pressedBorderOpacity: InteractiveButtonVisuals.pillPressedBorderOpacity,
@@ -420,6 +429,7 @@ public struct InteractiveChipButtonStyle: ButtonStyle {
             cornerRadius: cornerRadius,
             tone: .neutral,
             isHighlighted: false,
+            minWidth: nil,
             minHeight: minHeight,
             isFocusedOverride: isFocusedOverride,
             pressedBorderOpacity: InteractiveButtonVisuals.chipPressedBorderOpacity,
@@ -431,22 +441,28 @@ public struct InteractiveChipButtonStyle: ButtonStyle {
 // MARK: - Selectable Row Button Style
 
 /// Shared interactive button style for selectable rows in popovers and floating panels.
-/// Guarantees a full rectangular hit target, hover/pressed highlights, and high-contrast focus rings.
+/// Guarantees a full rectangular hit target at least 24 pt tall (WCAG 2.2 SC 2.5.8),
+/// hover/pressed highlights, and high-contrast focus rings.
 public struct InteractiveRowButtonStyle: ButtonStyle {
+    public static let defaultMinHeight: CGFloat = 24
+
     private let isSelected: Bool
     private let cornerRadius: CGFloat
     private let prominence: InteractiveRowProminence
+    let minHeight: CGFloat
     private let isFocusedOverride: Bool?
 
     public init(
         isSelected: Bool = false,
         cornerRadius: CGFloat = 6,
         prominence: InteractiveRowProminence = .standard,
+        minHeight: CGFloat = InteractiveRowButtonStyle.defaultMinHeight,
         isFocused: Bool? = nil
     ) {
         self.isSelected = isSelected
         self.cornerRadius = cornerRadius
         self.prominence = prominence
+        self.minHeight = minHeight
         self.isFocusedOverride = isFocused
     }
 
@@ -475,7 +491,7 @@ public struct InteractiveRowButtonStyle: ButtonStyle {
             )
 
             configuration.label
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
                 .background(shape.fill(bgFill))
                 .overlay(shape.fill(filledOverlay).allowsHitTesting(false))
                 .contentShape(Rectangle())
@@ -494,13 +510,15 @@ extension ButtonStyle where Self == InteractivePillButtonStyle {
         cornerRadius: CGFloat = 7,
         tone: InteractiveControlTone = .neutral,
         isHighlighted: Bool = false,
-        minHeight: CGFloat = 24,
+        minWidth: CGFloat = InteractivePillButtonStyle.defaultMinWidth,
+        minHeight: CGFloat = InteractivePillButtonStyle.defaultMinHeight,
         isFocused: Bool? = nil
     ) -> InteractivePillButtonStyle {
         InteractivePillButtonStyle(
             cornerRadius: cornerRadius,
             tone: tone,
             isHighlighted: isHighlighted,
+            minWidth: minWidth,
             minHeight: minHeight,
             isFocused: isFocused
         )
@@ -580,12 +598,14 @@ extension ButtonStyle where Self == InteractiveRowButtonStyle {
         isSelected: Bool = false,
         cornerRadius: CGFloat = 6,
         prominence: InteractiveRowProminence = .standard,
+        minHeight: CGFloat = InteractiveRowButtonStyle.defaultMinHeight,
         isFocused: Bool? = nil
     ) -> InteractiveRowButtonStyle {
         InteractiveRowButtonStyle(
             isSelected: isSelected,
             cornerRadius: cornerRadius,
             prominence: prominence,
+            minHeight: minHeight,
             isFocused: isFocused
         )
     }

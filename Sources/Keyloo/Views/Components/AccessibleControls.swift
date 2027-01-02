@@ -338,3 +338,90 @@ public struct AccessibleTokenChipButton: View {
         .buttonStyle(.interactiveChip(cornerRadius: 5))
     }
 }
+
+/// Accessible single-line search field wrapping native SwiftUI `TextField`
+/// with a hidden decorative magnifying glass icon, a 24×24 pt clear button when non-empty,
+/// highlighted input surface border, and high-contrast focus ring on keyboard focus.
+public struct AccessibleSearchField: View {
+    public static let defaultMinHeight: CGFloat = 24
+
+    public let placeholder: String
+    @Binding private var text: String
+    public let accessibilityLabel: String
+    public let clearButtonLabel: String
+    private let clearButtonHelp: String?
+    private let iconFont: Font
+    private let font: Font
+    private let cornerRadius: CGFloat
+    let minHeight: CGFloat
+    @FocusState private var isFocused: Bool
+
+    public init(
+        _ placeholder: String,
+        text: Binding<String>,
+        accessibilityLabel: String,
+        clearButtonLabel: String = "Clear search",
+        clearButtonHelp: String? = nil,
+        iconFont: Font = KeylooTypography.smallIcon,
+        font: Font = KeylooTypography.callout,
+        cornerRadius: CGFloat = KeylooTheme.CornerRadius.control,
+        minHeight: CGFloat = AccessibleSearchField.defaultMinHeight
+    ) {
+        assert(
+            !accessibilityLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            "AccessibleSearchField requires a non-empty accessibilityLabel."
+        )
+        assert(
+            !clearButtonLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            "AccessibleSearchField requires a non-empty clearButtonLabel."
+        )
+        self.placeholder = placeholder
+        self._text = text
+        self.accessibilityLabel = accessibilityLabel
+        self.clearButtonLabel = clearButtonLabel
+        self.clearButtonHelp = clearButtonHelp
+        self.iconFont = iconFont
+        self.font = font
+        self.cornerRadius = cornerRadius
+        self.minHeight = minHeight
+    }
+
+    public var shouldShowClearButton: Bool {
+        !text.isEmpty
+    }
+
+    public func clear() {
+        text = ""
+    }
+
+    public var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(iconFont)
+                .foregroundColor(.secondary)
+                .accessibilityHidden(true)
+            TextField(placeholder, text: $text)
+                .textFieldStyle(.plain)
+                .font(font)
+                .focused($isFocused)
+                .accessibilityLabel(accessibilityLabel)
+            if shouldShowClearButton {
+                AccessibleIconButton(
+                    systemImage: "xmark.circle.fill",
+                    label: clearButtonLabel,
+                    help: clearButtonHelp,
+                    iconFont: KeylooTypography.smallIcon,
+                    iconColor: .secondary
+                ) {
+                    clear()
+                }
+                .buttonStyle(.interactiveIcon(cornerRadius: 6))
+            }
+        }
+        .frame(minHeight: minHeight)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .keylooInputSurface(cornerRadius: cornerRadius, isHighlighted: isFocused)
+        .accessibleFocusRing(isFocused: isFocused, cornerRadius: cornerRadius)
+    }
+}

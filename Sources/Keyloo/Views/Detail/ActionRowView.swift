@@ -1448,6 +1448,7 @@ public struct ActionRowView: View, Equatable {
                             .foregroundColor(isSelected ? KeylooTheme.accentText : .secondary)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
+                            .frame(minWidth: 24, minHeight: 24)
                             .keylooInputSurface(
                                 cornerRadius: KeylooTheme.CornerRadius.pill,
                                 fill: isSelected

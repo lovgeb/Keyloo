@@ -93,11 +93,15 @@ public struct DateFormatEditorPopover: View {
                             level: .h2
                         )
                         Spacer()
-                        Button("Clear") {
+                        Button {
                             spec = DateFormatSpec(parts: [])
+                        } label: {
+                            Text("Clear")
+                                .font(KeylooTypography.footnote)
+                                .foregroundColor(spec.parts.isEmpty ? .secondary : KeylooTheme.accentText)
+                                .padding(.horizontal, 6)
                         }
-                        .buttonStyle(.link)
-                        .font(KeylooTypography.footnote)
+                        .buttonStyle(.interactiveSubtle(minHeight: 24))
                         .disabled(spec.parts.isEmpty)
                     }
 
