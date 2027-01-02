@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
 public final class AppState {
     public let libraryStore = MacroLibraryStore()
     public let selectionStore = MacroSelectionStore()
+    public let actionFocusStore = ActionFocusStore()
     public let searchStore = MacroSearchStore()
     public let preferencesStore = PreferencesStore()
     public let feedbackStore = FeedbackStore()
@@ -31,8 +32,8 @@ public final class AppState {
         get { selectionStore.selectedMacroID }
         set {
             if selectionStore.selectedMacroID != newValue {
-                selectionStore.focusedActionID = nil
-                selectionStore.clearHighlightedAction()
+                actionFocusStore.focusedActionID = nil
+                actionFocusStore.clearHighlightedAction()
                 undoRedo.breakCoalescing()
             }
             selectionStore.selectedMacroID = newValue
@@ -40,8 +41,8 @@ public final class AppState {
     }
 
     public var focusedActionID: UUID? {
-        get { selectionStore.focusedActionID }
-        set { selectionStore.focusedActionID = newValue }
+        get { actionFocusStore.focusedActionID }
+        set { actionFocusStore.focusedActionID = newValue }
     }
 
     public var lastRecordedMacroID: UUID? {
@@ -1706,7 +1707,7 @@ extension AppState {
     public func inspectFailure(_ failure: MacroRunFailure) {
         selectedMacroID = failure.macroID
         if let actionID = failure.failedActionID {
-            selectionStore.highlightAction(actionID)
+            actionFocusStore.highlightAction(actionID)
         }
         onShowMainWindow?()
     }
@@ -1715,7 +1716,7 @@ extension AppState {
         if selectedMacroID != macroID {
             selectedMacroID = macroID
         }
-        selectionStore.highlightAction(actionID)
+        actionFocusStore.highlightAction(actionID)
     }
 
     public func retryFailedMacro(_ failure: MacroRunFailure) {

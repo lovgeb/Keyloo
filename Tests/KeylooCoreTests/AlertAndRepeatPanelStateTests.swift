@@ -102,13 +102,13 @@ final class AlertAndRepeatPanelStateTests: XCTestCase {
         XCTAssertTrue(appState.selectionStore.isRepeatSheetVisible)
         XCTAssertEqual(shownMacroIDs, [macro.id])
         XCTAssertEqual(hideCallCount, 0)
-        XCTAssertEqual(selectionChangeCount, 1)
+        XCTAssertEqual(selectionChangeCount, 0)
 
         appState.hideRepeatPanel(restorePreviousApp: false)
 
         XCTAssertFalse(appState.isRepeatSheetVisible)
         XCTAssertFalse(appState.selectionStore.isRepeatSheetVisible)
         XCTAssertEqual(hideCallCount, 1)
-        XCTAssertEqual(selectionChangeCount, 2)
+        XCTAssertEqual(selectionChangeCount, 0)
     }
 }

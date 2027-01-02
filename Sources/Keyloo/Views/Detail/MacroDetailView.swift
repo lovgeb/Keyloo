@@ -7,9 +7,8 @@ import SwiftUI
 public struct MacroDetailView: View {
     private let appState: AppState
     @ObservedObject private var libraryStore: MacroLibraryStore
-    @ObservedObject private var selectionStore: MacroSelectionStore
+    @ObservedObject private var actionFocusStore: ActionFocusStore
     @ObservedObject private var preferencesStore: PreferencesStore
-    @ObservedObject private var searchStore: MacroSearchStore
     @ObservedObject private var recordingStore: RecordingStore
     public let macroID: UUID
 
@@ -21,9 +20,8 @@ public struct MacroDetailView: View {
     public init(appState: AppState, macroID: UUID) {
         self.appState = appState
         self._libraryStore = ObservedObject(wrappedValue: appState.libraryStore)
-        self._selectionStore = ObservedObject(wrappedValue: appState.selectionStore)
+        self._actionFocusStore = ObservedObject(wrappedValue: appState.actionFocusStore)
         self._preferencesStore = ObservedObject(wrappedValue: appState.preferencesStore)
-        self._searchStore = ObservedObject(wrappedValue: appState.searchStore)
         self._recordingStore = ObservedObject(wrappedValue: appState.recordingStore)
         self.macroID = macroID
     }
@@ -333,7 +331,7 @@ public struct MacroDetailView: View {
                                     message: failedLog.errorMessage ?? "Step failed"
                                 )
                             }()
-                            let isHighlighted = selectionStore.highlightedActionID == action.id
+                            let isHighlighted = actionFocusStore.highlightedActionID == action.id
 
                             ActionRowView(
                                 index: index,
@@ -419,15 +417,15 @@ public struct MacroDetailView: View {
                     .scrollContentBackground(.hidden)
                     .padding(.vertical, 6)
                     .onAppear {
-                        if let targetID = selectionStore.highlightedActionID,
+                        if let targetID = actionFocusStore.highlightedActionID,
                             macro.actions.contains(where: { $0.id == targetID })
                         {
                             scrollProxy.scrollTo(targetID, anchor: .center)
                             focusedActionID = targetID
                         }
                     }
-                    .onChange(of: selectionStore.highlightRevision) { _ in
-                        guard let targetID = selectionStore.highlightedActionID,
+                    .onChange(of: actionFocusStore.highlightRevision) { _ in
+                        guard let targetID = actionFocusStore.highlightedActionID,
                             macro.actions.contains(where: { $0.id == targetID })
                         else {
                             return

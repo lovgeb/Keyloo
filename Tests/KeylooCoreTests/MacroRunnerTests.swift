@@ -1605,7 +1605,7 @@ final class MacroRunnerTests: XCTestCase {
         // Open Macro (inspectFailure) selects macro, highlights failing step, and shows main window
         appState.inspectFailure(failure)
         XCTAssertEqual(appState.selectedMacroID, macro.id)
-        XCTAssertEqual(appState.selectionStore.highlightedActionID, failingStep.id)
+        XCTAssertEqual(appState.actionFocusStore.highlightedActionID, failingStep.id)
         XCTAssertEqual(showMainWindowCount, 1)
 
         // Starting recording clears the active failure state immediately

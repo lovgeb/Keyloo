@@ -32,10 +32,17 @@ public final class MacroLibraryStore: ObservableObject {
 @MainActor
 public final class MacroSelectionStore: ObservableObject {
     @Published public var selectedMacroID: UUID?
-    @Published public var focusedActionID: UUID?
+    public var isRepeatSheetVisible: Bool = false
+
+    public init() {}
+}
+
+/// Domain store for macro step focus and highlight state so action navigation does not invalidate the sidebar.
+@MainActor
+public final class ActionFocusStore: ObservableObject {
+    public var focusedActionID: UUID?
     @Published public var highlightedActionID: UUID?
     @Published public private(set) var highlightRevision: UInt64 = 0
-    @Published public var isRepeatSheetVisible: Bool = false
 
     public init() {}
 
