@@ -70,7 +70,7 @@ public final class AppIconCache: ObservableObject {
 
     public init(
         iconLoader: @escaping IconLoader = { AppIconCache.defaultIconLoader(bundleID: $0) },
-        webBrowsersProvider: @escaping WebBrowsersProvider = { AppIconCache.defaultInstalledWebBrowsers() },
+        webBrowsersProvider: WebBrowsersProvider? = nil,
         notificationCenter: NotificationCenter? = nil,
         workerQueue: DispatchQueue = DispatchQueue(
             label: "app.keyloo.app-icon-cache",
@@ -82,7 +82,7 @@ public final class AppIconCache: ObservableObject {
         icon.isTemplate = true
         self.fallbackIcon = icon
         self.iconLoader = iconLoader
-        self.webBrowsersProvider = webBrowsersProvider
+        self.webBrowsersProvider = webBrowsersProvider ?? { AppIconCache.rawInstalledWebBrowsers() }
         self.workerQueue = workerQueue
 
         let center = notificationCenter ?? NSWorkspace.shared.notificationCenter
@@ -370,26 +370,20 @@ public final class AppIconCache: ObservableObject {
     }
 
     public nonisolated static func defaultInstalledWebBrowsers() -> [(bundleID: String, name: String)] {
-        guard let probeURL = URL(string: "https://example.com") else { return [] }
-        let urls = NSWorkspace.shared.urlsForApplications(toOpen: probeURL)
-        var seen = Set<String>()
-        var browsers: [(bundleID: String, name: String)] = []
-        browsers.reserveCapacity(urls.count)
-        for url in urls {
-            guard let bundle = Bundle(url: url),
-                let bundleID = bundle.bundleIdentifier,
-                !bundleID.isEmpty,
-                seen.insert(bundleID.lowercased()).inserted
-            else {
-                continue
+        Self.normalizeWebBrowsers(Self.rawInstalledWebBrowsers())
+    }
+
+    nonisolated static func rawInstalledWebBrowsers() -> [(bundleID: String, name: String)] {
+        rawInstalledWebBrowsers(from: LiveMacroActionExecutor.registeredWebBrowserURLs())
+    }
+
+    nonisolated static func rawInstalledWebBrowsers(from urls: [URL]) -> [(bundleID: String, name: String)] {
+        urls.compactMap { url in
+            guard let info = RunningAppsStore.appInfo(fromAppBundleURL: url) else {
+                return nil
             }
-            let displayName =
-                (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
-                ?? (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
-                ?? FileManager.default.displayName(atPath: url.path)
-            browsers.append((bundleID: bundleID, name: displayName))
+            return (bundleID: info.bundleID, name: info.name)
         }
-        return browsers.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     private nonisolated static func normalizedBundleKey(_ bundleID: String) -> String {
