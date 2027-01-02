@@ -20,6 +20,7 @@ extension AppState {
         } else if selectedMacroID == nil || !macros.contains(where: { $0.id == selectedMacroID }) {
             selectedMacroID = macros.first?.id
         }
+        pruneActionSelection()
         persistMacros(syncMacroHotkeys: true)
         if showConfirmationToast {
             showToast("Undid last change")
@@ -36,6 +37,7 @@ extension AppState {
         if selectedMacroID == nil || !macros.contains(where: { $0.id == selectedMacroID }) {
             selectedMacroID = macros.first?.id
         }
+        pruneActionSelection()
         persistMacros(syncMacroHotkeys: true)
         showToast("Redid change")
     }

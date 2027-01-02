@@ -33,8 +33,10 @@ public final class MacroLibraryStore: ObservableObject {
 public final class MacroSelectionStore: ObservableObject {
     @Published public var selectedMacroID: UUID?
     @Published public var focusedActionID: UUID?
+    @Published public var selectedActionIDs: Set<UUID> = []
     @Published public var highlightedActionID: UUID?
     @Published public private(set) var highlightRevision: UInt64 = 0
+    @Published public private(set) var clipboardRevision: UInt64 = 0
     @Published public var isRepeatSheetVisible: Bool = false
 
     public init() {}
@@ -46,6 +48,10 @@ public final class MacroSelectionStore: ObservableObject {
 
     public func clearHighlightedAction() {
         highlightedActionID = nil
+    }
+
+    public func incrementClipboardRevision() {
+        clipboardRevision &+= 1
     }
 }
 
@@ -335,6 +341,16 @@ public final class ConflictPaletteStore: ObservableObject {
 public enum RecordingTarget: Equatable, Sendable {
     case newMacro
     case appendToMacro(UUID)
+    case insertInMacro(UUID, at: Int)
+
+    public var macroID: UUID? {
+        switch self {
+        case .newMacro:
+            return nil
+        case .appendToMacro(let id), .insertInMacro(let id, _):
+            return id
+        }
+    }
 }
 
 /// Domain store for active recording target state so recording buttons reflect ownership.

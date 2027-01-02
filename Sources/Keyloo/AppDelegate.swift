@@ -5,7 +5,12 @@ import SwiftUI
 @MainActor
 public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate, NSMenuItemValidation
 {
-    public let appState = AppState()
+    public let appState: AppState
+
+    public init(appState: AppState = AppState()) {
+        self.appState = appState
+        super.init()
+    }
 
     private var statusItem: NSStatusItem?
     private var statusMenu: NSMenu?
@@ -305,10 +310,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         redoItem.target = self
         editMenu.addItem(redoItem)
         editMenu.addItem(.separator())
-        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let cutItem = NSMenuItem(title: "Cut", action: #selector(menuCut), keyEquivalent: "x")
+        cutItem.target = self
+        editMenu.addItem(cutItem)
+        let copyItem = NSMenuItem(title: "Copy", action: #selector(menuCopy), keyEquivalent: "c")
+        copyItem.target = self
+        editMenu.addItem(copyItem)
+        let pasteItem = NSMenuItem(title: "Paste", action: #selector(menuPaste), keyEquivalent: "v")
+        pasteItem.target = self
+        editMenu.addItem(pasteItem)
+        let selectAllItem = NSMenuItem(title: "Select All", action: #selector(menuSelectAll), keyEquivalent: "a")
+        selectAllItem.target = self
+        editMenu.addItem(selectAllItem)
         editMenuItem.submenu = editMenu
         mainMenu.addItem(editMenuItem)
 
@@ -444,6 +457,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             return (activeTextUndoManager()?.canUndo ?? false) || appState.canUndo
         case #selector(menuRedo):
             return (activeTextUndoManager()?.canRedo ?? false) || appState.canRedo
+        case #selector(menuCut):
+            return canPerformCut(firstResponder: NSApp.keyWindow?.firstResponder)
+        case #selector(menuCopy):
+            return canPerformCopy(firstResponder: NSApp.keyWindow?.firstResponder)
+        case #selector(menuPaste):
+            return canPerformPaste(firstResponder: NSApp.keyWindow?.firstResponder)
+        case #selector(menuSelectAll):
+            return canPerformSelectAll(firstResponder: NSApp.keyWindow?.firstResponder)
         case #selector(menuContinueCyborgWait):
             return appState.runner.isWaitingForCyborg
         case #selector(menuAbortMacro):
@@ -618,12 +639,99 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         appState.redo()
     }
 
+    private func activeEditableTextView(
+        firstResponder: NSResponder? = NSApp.keyWindow?.firstResponder
+    ) -> NSTextView? {
+        guard let textView = firstResponder as? NSTextView,
+            textView.isEditable
+        else {
+            return nil
+        }
+        return textView
+    }
+
+    public func canPerformCut(firstResponder: NSResponder?) -> Bool {
+        if let textView = activeEditableTextView(firstResponder: firstResponder) {
+            return textView.selectedRange().length > 0
+        }
+        return appState.canCutSelectedActions
+    }
+
+    public func canPerformCopy(firstResponder: NSResponder?) -> Bool {
+        if let textView = activeEditableTextView(firstResponder: firstResponder) {
+            return textView.selectedRange().length > 0
+        }
+        return appState.canCopySelectedActions
+    }
+
+    public func canPerformPaste(firstResponder: NSResponder?) -> Bool {
+        if activeEditableTextView(firstResponder: firstResponder) != nil {
+            return true
+        }
+        return appState.canPasteActions
+    }
+
+    public func canPerformSelectAll(firstResponder: NSResponder?) -> Bool {
+        if activeEditableTextView(firstResponder: firstResponder) != nil {
+            return true
+        }
+        return appState.canSelectAllActions
+    }
+
+    public func performCut(firstResponder: NSResponder?) {
+        if let textView = activeEditableTextView(firstResponder: firstResponder) {
+            textView.cut(nil)
+            return
+        }
+        appState.cutSelectedActions()
+    }
+
+    public func performCopy(firstResponder: NSResponder?) {
+        if let textView = activeEditableTextView(firstResponder: firstResponder) {
+            textView.copy(nil)
+            return
+        }
+        appState.copySelectedActions()
+    }
+
+    public func performPaste(firstResponder: NSResponder?) {
+        if let textView = activeEditableTextView(firstResponder: firstResponder) {
+            textView.paste(nil)
+            return
+        }
+        appState.pasteActions()
+    }
+
+    public func performSelectAll(firstResponder: NSResponder?) {
+        if let textView = activeEditableTextView(firstResponder: firstResponder) {
+            textView.selectAll(nil)
+            return
+        }
+        appState.selectAllActions()
+    }
+
     @objc private func menuUndo() {
         performUndo(firstResponder: NSApp.keyWindow?.firstResponder)
     }
 
     @objc private func menuRedo() {
         performRedo(firstResponder: NSApp.keyWindow?.firstResponder)
+    }
+
+    @objc private func menuCut() {
+        performCut(firstResponder: NSApp.keyWindow?.firstResponder)
+    }
+
+    @objc private func menuCopy() {
+        performCopy(firstResponder: NSApp.keyWindow?.firstResponder)
+    }
+
+    @objc private func menuPaste() {
+        performPaste(firstResponder: NSApp.keyWindow?.firstResponder)
+    }
+
+    @objc private func menuSelectAll() {
+        performSelectAll(firstResponder: NSApp.keyWindow?.firstResponder)
     }
     @objc private func menuNewMacro() { appState.createMacro() }
     @objc private func menuMoveUp() { appState.moveSelectedItem(offset: -1) }
