@@ -59,9 +59,9 @@ public struct MacroListSidebar: View {
                 }
             } else {
                 List(selection: $selectionStore.selectedMacroID) {
-                    ForEach(filteredMacros) { macro in
-                        let canMoveUp = appState.canMoveMacro(id: macro.id, offset: -1)
-                        let canMoveDown = appState.canMoveMacro(id: macro.id, offset: 1)
+                    ForEach(Array(filteredMacros.enumerated()), id: \.element.id) { index, macro in
+                        let canMoveUp = appState.canMoveMacro(at: index, offset: -1)
+                        let canMoveDown = appState.canMoveMacro(at: index, offset: 1)
                         let conflicts = macro.keyboardShortcut != nil ? appState.hotkeyConflicts(for: macro) : []
 
                         MacroSidebarRow(
