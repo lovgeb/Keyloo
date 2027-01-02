@@ -135,7 +135,9 @@ public struct MacroDetailView: View {
                             ? "Copy Run URL"
                             : "Copy Run URL (URL Triggers Off)"
                     ) {
-                        appState.copyRunURL(for: macro)
+                        Task {
+                            _ = await appState.copyRunURL(for: macro)
+                        }
                     }
                     Toggle(
                         preferencesStore.preferences.enableURLTriggers

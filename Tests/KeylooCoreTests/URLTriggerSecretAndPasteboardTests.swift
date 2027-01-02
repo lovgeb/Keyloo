@@ -6,29 +6,53 @@ import KeylooEngine
 import Security
 import XCTest
 
-private final class InMemoryURLTriggerSecretStore: URLTriggerSecretStore {
-    var storedSecret: String?
-    var loadError: Error?
-    var saveError: Error?
-    private(set) var saveHistory: [String] = []
+private final class InMemoryURLTriggerSecretStore: URLTriggerSecretStore, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _storedSecret: String?
+    private var _loadError: Error?
+    private var _saveError: Error?
+    private var _saveHistory: [String] = []
+
+    var storedSecret: String? {
+        get { lock.withLock { _storedSecret } }
+        set { lock.withLock { _storedSecret = newValue } }
+    }
+
+    var loadError: Error? {
+        get { lock.withLock { _loadError } }
+        set { lock.withLock { _loadError = newValue } }
+    }
+
+    var saveError: Error? {
+        get { lock.withLock { _saveError } }
+        set { lock.withLock { _saveError = newValue } }
+    }
+
+    var saveHistory: [String] {
+        lock.withLock { _saveHistory }
+    }
 
     init(initialSecret: String? = nil) {
-        self.storedSecret = initialSecret
+        self._storedSecret = initialSecret
     }
 
     func loadSecret() throws -> String? {
-        if let loadError {
-            throw loadError
+        try lock.withLock {
+            if let loadError = _loadError {
+                throw loadError
+            }
+            return _storedSecret
         }
-        return storedSecret
     }
 
     func saveSecret(_ secret: String) throws {
-        if let saveError {
-            throw saveError
+        try lock.withLock {
+            if let saveError = _saveError {
+                throw saveError
+            }
+            _storedSecret = secret
+            _saveHistory.append(secret)
         }
-        storedSecret = secret
-        saveHistory.append(secret)
     }
 }
 
@@ -40,7 +64,7 @@ final class URLTriggerSecretAndPasteboardTests: XCTestCase {
         macros: [Macro] = [],
         initialLegacyPreferencesJSON: String? = nil,
         secretStore: InMemoryURLTriggerSecretStore = InMemoryURLTriggerSecretStore()
-    ) throws -> (
+    ) async throws -> (
         appState: AppState,
         userDefaults: UserDefaults,
         secretStore: InMemoryURLTriggerSecretStore,
@@ -67,6 +91,7 @@ final class URLTriggerSecretAndPasteboardTests: XCTestCase {
             urlTriggerSecretStore: secretStore,
             pasteboard: pasteboard
         )
+        await appState.waitForInitialLoad()
         appState.undoRedo.clear()
         appState.persistenceWriter.cancelPendingSave()
 
@@ -81,7 +106,7 @@ final class URLTriggerSecretAndPasteboardTests: XCTestCase {
         return (appState, userDefaults, secretStore, pasteboard)
     }
 
-    func testLegacyPreferencesMigrationMovesSecretToStoreAndScrubsUserDefaults() throws {
+    func testLegacyPreferencesMigrationMovesSecretToStoreAndScrubsUserDefaults() async throws {
         let legacyToken = MacroURLParser.generateSecretToken()
         let macro = Macro(name: "Existing URL Macro")
         let legacyJSON = """
@@ -92,7 +117,7 @@ final class URLTriggerSecretAndPasteboardTests: XCTestCase {
             }
             """
 
-        let env = try makeTestEnvironment(
+        let env = try await makeTestEnvironment(
             macros: [macro],
             initialLegacyPreferencesJSON: legacyJSON
         )
@@ -112,13 +137,14 @@ final class URLTriggerSecretAndPasteboardTests: XCTestCase {
         // Previously copied keyloo:// URL continues to authenticate after migration
         let existingURL = MacroURLParser.makeRunURL(for: macro, token: legacyToken)
         env.appState.handleIncomingURL(existingURL)
+        await env.appState.waitForPendingURLTriggers()
         XCTAssertEqual(
             env.appState.statusMessage,
             "URL triggers are disabled for \"\(macro.name)\""
         )
     }
 
-    func testMigrationDoesNotOverwriteExistingKeychainSecret() throws {
+    func testMigrationDoesNotOverwriteExistingKeychainSecret() async throws {
         let existingKeychainToken = MacroURLParser.generateSecretToken()
         let legacyUserDefaultsToken = MacroURLParser.generateSecretToken()
         let legacyJSON = """
@@ -129,7 +155,7 @@ final class URLTriggerSecretAndPasteboardTests: XCTestCase {
             """
 
         let secretStore = InMemoryURLTriggerSecretStore(initialSecret: existingKeychainToken)
-        let env = try makeTestEnvironment(
+        let env = try await makeTestEnvironment(
             initialLegacyPreferencesJSON: legacyJSON,
             secretStore: secretStore
         )
@@ -143,9 +169,10 @@ final class URLTriggerSecretAndPasteboardTests: XCTestCase {
         XCTAssertFalse(savedJSON.contains("urlTriggerSecret"))
     }
 
-    func testPreferencesEncodingNeverWritesSecretToUserDefaults() throws {
-        let env = try makeTestEnvironment()
+    func testPreferencesEncodingNeverWritesSecretToUserDefaults() async throws {
+        let env = try await makeTestEnvironment()
         env.appState.preferences.enableURLTriggers = true
+        await env.appState.waitForPendingURLTriggers()
 
         let storedSecret = try XCTUnwrap(env.secretStore.storedSecret)
         XCTAssertEqual(storedSecret.count, 64)
@@ -156,19 +183,21 @@ final class URLTriggerSecretAndPasteboardTests: XCTestCase {
         XCTAssertFalse(savedJSON.contains("urlTriggerSecret"))
     }
 
-    func testRegenerateURLTriggerSecretUpdatesStoreAndHandlesFailure() throws {
+    func testRegenerateURLTriggerSecretUpdatesStoreAndHandlesFailure() async throws {
         let initialToken = MacroURLParser.generateSecretToken()
         let secretStore = InMemoryURLTriggerSecretStore(initialSecret: initialToken)
-        let env = try makeTestEnvironment(secretStore: secretStore)
+        let env = try await makeTestEnvironment(secretStore: secretStore)
 
-        XCTAssertTrue(env.appState.regenerateURLTriggerSecret())
+        let regeneratedOK = await env.appState.regenerateURLTriggerSecret()
+        XCTAssertTrue(regeneratedOK)
         let regenerated = try XCTUnwrap(env.secretStore.storedSecret)
         XCTAssertEqual(regenerated.count, 64)
         XCTAssertNotEqual(regenerated, initialToken)
 
         // Failure shows error toast and does not fall back to UserDefaults
         env.secretStore.saveError = URLTriggerSecretStoreError.keychainError(errSecInteractionNotAllowed)
-        XCTAssertFalse(env.appState.regenerateURLTriggerSecret())
+        let failedRegen = await env.appState.regenerateURLTriggerSecret()
+        XCTAssertFalse(failedRegen)
         XCTAssertEqual(env.secretStore.storedSecret, regenerated)
         XCTAssertTrue(env.appState.statusMessage?.contains("Keychain") ?? false)
         if let savedData = env.userDefaults.data(forKey: preferencesKey),
@@ -178,12 +207,14 @@ final class URLTriggerSecretAndPasteboardTests: XCTestCase {
         }
     }
 
-    func testCopyRunURLSetsConcealedAndTransientPasteboardMarkers() throws {
+    func testCopyRunURLSetsConcealedAndTransientPasteboardMarkers() async throws {
         let macro = Macro(name: "Secret Trigger")
-        let env = try makeTestEnvironment(macros: [macro])
+        let env = try await makeTestEnvironment(macros: [macro])
         env.appState.preferences.enableURLTriggers = true
+        await env.appState.waitForPendingURLTriggers()
 
-        XCTAssertTrue(env.appState.copyRunURL(for: macro))
+        let copied = await env.appState.copyRunURL(for: macro)
+        XCTAssertTrue(copied)
 
         let copiedString = try XCTUnwrap(env.pasteboard.string(forType: .string))
         let copiedURL = try XCTUnwrap(URL(string: copiedString))
@@ -199,27 +230,33 @@ final class URLTriggerSecretAndPasteboardTests: XCTestCase {
         XCTAssertEqual(env.pasteboard.data(forType: AppState.transientPasteboardType), Data())
     }
 
-    func testCopyRunURLAndIncomingURLFailClosedOnKeychainError() throws {
+    func testCopyRunURLAndIncomingURLFailClosedOnKeychainError() async throws {
         let macro = Macro(name: "Protected Macro")
         let secretStore = InMemoryURLTriggerSecretStore()
-        let env = try makeTestEnvironment(macros: [macro], secretStore: secretStore)
-        env.appState.preferences.enableURLTriggers = true
-
+        let env = try await makeTestEnvironment(
+            macros: [macro],
+            initialLegacyPreferencesJSON: "{\"enableURLTriggers\": true}",
+            secretStore: secretStore
+        )
         env.secretStore.loadError = URLTriggerSecretStoreError.keychainError(errSecAuthFailed)
 
-        XCTAssertFalse(env.appState.copyRunURL(for: macro))
+        let copied = await env.appState.copyRunURL(for: macro)
+        XCTAssertFalse(copied)
         XCTAssertNil(env.pasteboard.string(forType: .string))
         XCTAssertTrue(env.appState.statusMessage?.contains("Keychain") ?? false)
+        XCTAssertNotNil(env.appState.preferencesStore.urlTriggerKeychainError)
 
-        let launcherOutcome = env.appState.copyRunURLFromLauncher(macro)
+        let launcherOutcome = await env.appState.copyRunURLFromLauncher(macro)
         XCTAssertFalse(launcherOutcome.success)
 
         let url = MacroURLParser.makeRunURL(for: macro, token: MacroURLParser.generateSecretToken())
         env.appState.handleIncomingURL(url)
+        await env.appState.waitForPendingURLTriggers()
         XCTAssertTrue(env.appState.statusMessage?.contains("Keychain") ?? false)
+        XCTAssertNotNil(env.appState.preferencesStore.urlTriggerKeychainError)
     }
 
-    func testLegacyMigrationFailureShowsToastAndPreservesLegacyEntry() throws {
+    func testLegacyMigrationFailureShowsToastAndPreservesLegacyEntry() async throws {
         let legacyToken = MacroURLParser.generateSecretToken()
         let legacyJSON = """
             {
@@ -231,25 +268,27 @@ final class URLTriggerSecretAndPasteboardTests: XCTestCase {
         let secretStore = InMemoryURLTriggerSecretStore()
         secretStore.saveError = URLTriggerSecretStoreError.keychainError(errSecInteractionNotAllowed)
 
-        let env = try makeTestEnvironment(
+        let env = try await makeTestEnvironment(
             initialLegacyPreferencesJSON: legacyJSON,
             secretStore: secretStore
         )
 
         XCTAssertNil(env.secretStore.storedSecret)
         XCTAssertTrue(env.appState.statusMessage?.contains("Keychain") ?? false)
+        XCTAssertNotNil(env.appState.preferencesStore.urlTriggerKeychainError)
         // Legacy entry is not prematurely scrubbed when Keychain migration fails
         let savedData = try XCTUnwrap(env.userDefaults.data(forKey: preferencesKey))
         let savedJSON = try XCTUnwrap(String(data: savedData, encoding: .utf8))
         XCTAssertTrue(savedJSON.contains(legacyToken))
     }
 
-    func testSetEnableURLTriggersRevertsAndPersistsError() throws {
+    func testSetEnableURLTriggersRevertsAndPersistsError() async throws {
         let secretStore = InMemoryURLTriggerSecretStore()
         secretStore.saveError = URLTriggerSecretStoreError.keychainError(errSecInteractionNotAllowed)
-        let env = try makeTestEnvironment(secretStore: secretStore)
+        let env = try await makeTestEnvironment(secretStore: secretStore)
 
-        XCTAssertFalse(env.appState.setEnableURLTriggers(true))
+        let enabledOnFailure = await env.appState.setEnableURLTriggers(true)
+        XCTAssertFalse(enabledOnFailure)
         XCTAssertFalse(env.appState.preferences.enableURLTriggers)
         let keychainError = try XCTUnwrap(env.appState.preferencesStore.urlTriggerKeychainError)
         XCTAssertTrue(keychainError.contains("Keychain"))
@@ -258,23 +297,26 @@ final class URLTriggerSecretAndPasteboardTests: XCTestCase {
 
         // Clearing Keychain failure and retrying enables triggers and clears the inline notice
         secretStore.saveError = nil
-        XCTAssertTrue(env.appState.retryURLTriggerKeychainAccess())
+        let retried = await env.appState.retryURLTriggerKeychainAccess()
+        XCTAssertTrue(retried)
         XCTAssertTrue(env.appState.preferences.enableURLTriggers)
         XCTAssertNil(env.appState.preferencesStore.urlTriggerKeychainError)
         XCTAssertNotNil(env.secretStore.storedSecret)
 
         // Turning off clears any error state cleanly
-        XCTAssertTrue(env.appState.setEnableURLTriggers(false))
+        let disabled = await env.appState.setEnableURLTriggers(false)
+        XCTAssertTrue(disabled)
         XCTAssertFalse(env.appState.preferences.enableURLTriggers)
         XCTAssertNil(env.appState.preferencesStore.urlTriggerKeychainError)
     }
 
-    func testDirectEnableURLTriggersRevertsOnKeychainFailure() throws {
+    func testDirectEnableURLTriggersRevertsOnKeychainFailure() async throws {
         let secretStore = InMemoryURLTriggerSecretStore()
         secretStore.saveError = URLTriggerSecretStoreError.keychainError(errSecAuthFailed)
-        let env = try makeTestEnvironment(secretStore: secretStore)
+        let env = try await makeTestEnvironment(secretStore: secretStore)
 
         env.appState.preferences.enableURLTriggers = true
+        await env.appState.waitForPendingURLTriggers()
 
         XCTAssertFalse(env.appState.preferences.enableURLTriggers)
         XCTAssertNotNil(env.appState.preferencesStore.urlTriggerKeychainError)
@@ -308,15 +350,16 @@ final class URLTriggerSecretAndPasteboardTests: XCTestCase {
         XCTAssertTrue(invalidDataMessage.contains("URL trigger token"))
     }
 
-    func testCopyRunURLDisabledProvidesOpenSettingsAction() throws {
+    func testCopyRunURLDisabledProvidesOpenSettingsAction() async throws {
         let macro = Macro(name: "Disabled Global Trigger")
-        let env = try makeTestEnvironment(macros: [macro])
+        let env = try await makeTestEnvironment(macros: [macro])
         var didOpenPreferences = false
         env.appState.onShowPreferences = {
             didOpenPreferences = true
         }
 
-        XCTAssertFalse(env.appState.copyRunURL(for: macro))
+        let copied = await env.appState.copyRunURL(for: macro)
+        XCTAssertFalse(copied)
         XCTAssertEqual(env.appState.feedbackStore.statusActionTitle, "Open Settings")
         let action = try XCTUnwrap(env.appState.feedbackStore.statusAction)
 
@@ -327,34 +370,41 @@ final class URLTriggerSecretAndPasteboardTests: XCTestCase {
         XCTAssertNil(env.appState.feedbackStore.statusActionTitle)
     }
 
-    func testCopyRunURLReportsWhenEnablingMacroTrigger() throws {
+    func testCopyRunURLReportsWhenEnablingMacroTrigger() async throws {
         let macro = Macro(name: "Auto Enable Macro", allowURLTrigger: false)
-        let env = try makeTestEnvironment(macros: [macro])
-        XCTAssertTrue(env.appState.setEnableURLTriggers(true))
+        let env = try await makeTestEnvironment(macros: [macro])
+        let enabled = await env.appState.setEnableURLTriggers(true)
+        XCTAssertTrue(enabled)
 
-        XCTAssertTrue(env.appState.copyRunURL(for: macro))
+        let firstCopied = await env.appState.copyRunURL(for: macro)
+        XCTAssertTrue(firstCopied)
         XCTAssertTrue(env.appState.macros[0].allowURLTrigger)
         let firstToast = try XCTUnwrap(env.appState.statusMessage)
         XCTAssertTrue(firstToast.contains("Enabled URL trigger"))
         XCTAssertTrue(firstToast.contains(macro.name))
 
         let enabledMacro = env.appState.macros[0]
-        XCTAssertTrue(env.appState.copyRunURL(for: enabledMacro))
+        let secondCopied = await env.appState.copyRunURL(for: enabledMacro)
+        XCTAssertTrue(secondCopied)
         let secondToast = try XCTUnwrap(env.appState.statusMessage)
         XCTAssertFalse(secondToast.contains("Enabled URL trigger"))
         XCTAssertTrue(secondToast.contains("Copied run URL"))
     }
 
-    func testRegenerateTokenToastUsesConsistentTerminology() throws {
-        let env = try makeTestEnvironment(secretStore: InMemoryURLTriggerSecretStore(initialSecret: "initial"))
+    func testRegenerateTokenToastUsesConsistentTerminology() async throws {
+        let env = try await makeTestEnvironment(
+            secretStore: InMemoryURLTriggerSecretStore(initialSecret: "initial")
+        )
 
-        XCTAssertTrue(env.appState.regenerateURLTriggerSecret())
+        let regenerated = await env.appState.regenerateURLTriggerSecret()
+        XCTAssertTrue(regenerated)
         let successToast = try XCTUnwrap(env.appState.statusMessage)
         XCTAssertTrue(successToast.contains("URL trigger token"))
         XCTAssertFalse(successToast.contains("URL trigger secret"))
 
         env.secretStore.saveError = URLTriggerSecretStoreError.keychainError(errSecReadOnly)
-        XCTAssertFalse(env.appState.regenerateURLTriggerSecret())
+        let failedRegen = await env.appState.regenerateURLTriggerSecret()
+        XCTAssertFalse(failedRegen)
         let failureToast = try XCTUnwrap(env.appState.statusMessage)
         XCTAssertTrue(failureToast.contains("URL trigger token"))
         XCTAssertFalse(failureToast.contains("URL trigger secret"))

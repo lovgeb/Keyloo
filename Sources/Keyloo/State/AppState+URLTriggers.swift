@@ -4,76 +4,260 @@ import KeylooCore
 
 @MainActor
 extension AppState {
-    // MARK: - URL Triggers & Secret Token
+    func migrateLegacyURLTriggerSecretIfNeeded(_ trimmedSecret: String) {
+        let coordinator = self.urlTriggerSecretCoordinator
+        let startGeneration = coordinator.currentGeneration
+
+        legacySecretMigrationTask?.cancel()
+        legacySecretMigrationTask = Task { @MainActor [weak self] in
+            let outcome = await coordinator.migrateLegacySecret(
+                trimmedSecret,
+                expectedGeneration: startGeneration
+            )
+            guard let self else { return }
+            if coordinator.currentGeneration == startGeneration {
+                self.legacySecretMigrationTask = nil
+            }
+            guard !Task.isCancelled, coordinator.currentGeneration == startGeneration else {
+                return
+            }
+
+            switch outcome {
+            case .success(let effectiveSecret):
+                self.cachedURLTriggerSecret = effectiveSecret
+                self.preferencesStore.urlTriggerKeychainError = nil
+                self.savePreferences(self.preferences)
+            case .superseded:
+                return
+            case .failure(let error):
+                let guidance = URLTriggerSecretStoreError.userFacingMessage(for: error)
+                self.preferencesStore.urlTriggerKeychainError = guidance
+                self.showToast("Could not migrate URL trigger token to Keychain. \(guidance)")
+            }
+        }
+    }
 
     @discardableResult
-    public func setEnableURLTriggers(_ enabled: Bool) -> Bool {
+    public func setEnableURLTriggers(_ enabled: Bool) async -> Bool {
         if !enabled {
+            preferencesEnsureSecretTask?.cancel()
+            preferencesEnsureSecretTask = nil
             preferencesStore.urlTriggerKeychainError = nil
             if preferences.enableURLTriggers {
+                isApplyingURLTriggerPreference = true
+                defer { isApplyingURLTriggerPreference = false }
                 preferences.enableURLTriggers = false
             }
             return true
         }
 
-        guard ensureURLTriggerSecret() != nil else {
+        guard await ensureURLTriggerSecret() != nil else {
             if preferences.enableURLTriggers {
+                isApplyingURLTriggerPreference = true
+                defer { isApplyingURLTriggerPreference = false }
                 preferences.enableURLTriggers = false
             }
             return false
         }
 
-        isApplyingURLTriggerPreference = true
-        defer { isApplyingURLTriggerPreference = false }
+        preferencesStore.urlTriggerKeychainError = nil
         if !preferences.enableURLTriggers {
+            isApplyingURLTriggerPreference = true
+            defer { isApplyingURLTriggerPreference = false }
             preferences.enableURLTriggers = true
         }
         return true
     }
 
     @discardableResult
-    public func retryURLTriggerKeychainAccess() -> Bool {
+    public func retryURLTriggerKeychainAccess() async -> Bool {
         if !preferences.enableURLTriggers {
-            return setEnableURLTriggers(true)
+            return await setEnableURLTriggers(true)
         }
-        return ensureURLTriggerSecret() != nil
-    }
-
-    @discardableResult
-    public func regenerateURLTriggerSecret() -> Bool {
-        let newSecret = MacroURLParser.generateSecretToken()
-        do {
-            try urlTriggerSecretStore.saveSecret(newSecret)
-            preferencesStore.urlTriggerKeychainError = nil
-            showToast("Regenerated URL trigger token; existing links must be re-copied")
-            return true
-        } catch {
-            let guidance = URLTriggerSecretStoreError.userFacingMessage(for: error)
-            preferencesStore.urlTriggerKeychainError = guidance
-            showToast("Could not save URL trigger token to Keychain. \(guidance)")
+        guard await ensureURLTriggerSecret() != nil else {
             return false
         }
+        preferencesStore.urlTriggerKeychainError = nil
+        showToast("Connected to Keychain for URL trigger token")
+        return true
     }
 
     @discardableResult
-    func ensureURLTriggerSecret() -> String? {
-        do {
-            if let existing = try urlTriggerSecretStore.loadSecret(),
-                !existing.isEmpty
-            {
-                preferencesStore.urlTriggerKeychainError = nil
-                return existing
+    public func regenerateURLTriggerSecret() async -> Bool {
+        let coordinator = self.urlTriggerSecretCoordinator
+        let targetGeneration = coordinator.advanceGeneration()
+        cachedURLTriggerSecret = nil
+
+        let previousMigration = legacySecretMigrationTask
+        legacySecretMigrationTask?.cancel()
+        legacySecretMigrationTask = nil
+
+        let previousPrefsEnsure = preferencesEnsureSecretTask
+        preferencesEnsureSecretTask?.cancel()
+        preferencesEnsureSecretTask = nil
+
+        let previousEnsure = inFlightEnsureSecretTask
+        inFlightEnsureSecretTask?.cancel()
+        inFlightEnsureSecretTask = nil
+
+        let previousLoad = inFlightLoadSecretTask
+        inFlightLoadSecretTask?.cancel()
+        inFlightLoadSecretTask = nil
+
+        let previousRegenerate = inFlightRegenerateSecretTask
+        inFlightRegenerateSecretTask?.cancel()
+        inFlightRegenerateSecretTask = nil
+
+        let hadPendingMigration = previousMigration != nil
+        let newSecret = MacroURLParser.generateSecretToken()
+
+        let task = Task<Bool, Never> { @MainActor [weak self] in
+            if let previousMigration {
+                await previousMigration.value
             }
-            let generated = MacroURLParser.generateSecretToken()
-            try urlTriggerSecretStore.saveSecret(generated)
-            preferencesStore.urlTriggerKeychainError = nil
-            return generated
-        } catch {
-            let guidance = URLTriggerSecretStoreError.userFacingMessage(for: error)
-            preferencesStore.urlTriggerKeychainError = guidance
-            showToast("Could not access URL trigger token in Keychain. \(guidance)")
-            return nil
+            if let previousPrefsEnsure {
+                await previousPrefsEnsure.value
+            }
+            if let previousEnsure {
+                _ = await previousEnsure.value
+            }
+            if let previousLoad {
+                _ = await previousLoad.value
+            }
+            if let previousRegenerate {
+                _ = await previousRegenerate.value
+            }
+
+            guard let self else { return false }
+            guard !Task.isCancelled, coordinator.currentGeneration == targetGeneration else {
+                return false
+            }
+
+            let outcome = await coordinator.saveRegeneratedSecret(
+                newSecret,
+                expectedGeneration: targetGeneration
+            )
+
+            if coordinator.currentGeneration == targetGeneration {
+                self.inFlightRegenerateSecretTask = nil
+            }
+
+            guard !Task.isCancelled, coordinator.currentGeneration == targetGeneration else {
+                return false
+            }
+
+            switch outcome {
+            case .success(let savedSecret):
+                self.cachedURLTriggerSecret = savedSecret
+                self.preferencesStore.urlTriggerKeychainError = nil
+                if hadPendingMigration {
+                    self.savePreferences(self.preferences)
+                }
+                self.showToast("Regenerated URL trigger token; existing links must be re-copied")
+                return true
+            case .superseded:
+                return false
+            case .failure(let error):
+                let guidance = URLTriggerSecretStoreError.userFacingMessage(for: error)
+                self.preferencesStore.urlTriggerKeychainError = guidance
+                self.showToast("Could not save URL trigger token to Keychain. \(guidance)")
+                return false
+            }
         }
+        inFlightRegenerateSecretTask = task
+        return await task.value
+    }
+
+    @discardableResult
+    func ensureURLTriggerSecret() async -> String? {
+        if let migrationTask = legacySecretMigrationTask {
+            await migrationTask.value
+        }
+
+        if let cached = cachedURLTriggerSecret, !cached.isEmpty {
+            preferencesStore.urlTriggerKeychainError = nil
+            return cached
+        }
+
+        if let inFlight = inFlightEnsureSecretTask {
+            return await inFlight.value
+        }
+
+        let coordinator = self.urlTriggerSecretCoordinator
+        let startGeneration = coordinator.currentGeneration
+
+        let task = Task<String?, Never> { @MainActor [weak self] in
+            let outcome = await coordinator.ensureSecret(expectedGeneration: startGeneration)
+
+            guard let self else { return nil }
+            if coordinator.currentGeneration == startGeneration {
+                self.inFlightEnsureSecretTask = nil
+            }
+            guard !Task.isCancelled, coordinator.currentGeneration == startGeneration else {
+                return nil
+            }
+
+            switch outcome {
+            case .success(let secret):
+                self.cachedURLTriggerSecret = secret
+                self.preferencesStore.urlTriggerKeychainError = nil
+                return secret
+            case .superseded:
+                return nil
+            case .failure(let error):
+                let guidance = URLTriggerSecretStoreError.userFacingMessage(for: error)
+                self.preferencesStore.urlTriggerKeychainError = guidance
+                self.showToast("Could not access URL trigger token in Keychain. \(guidance)")
+                return nil
+            }
+        }
+        inFlightEnsureSecretTask = task
+        return await task.value
+    }
+
+    private func loadURLTriggerSecretOffMainThread() async -> Result<String?, Error> {
+        if let migrationTask = legacySecretMigrationTask {
+            await migrationTask.value
+        }
+
+        if let cached = cachedURLTriggerSecret, !cached.isEmpty {
+            preferencesStore.urlTriggerKeychainError = nil
+            return .success(cached)
+        }
+
+        if let inFlight = inFlightLoadSecretTask {
+            return await inFlight.value
+        }
+
+        let coordinator = self.urlTriggerSecretCoordinator
+        let startGeneration = coordinator.currentGeneration
+
+        let task = Task<Result<String?, Error>, Never> { @MainActor [weak self] in
+            let outcome = await coordinator.loadSecret(expectedGeneration: startGeneration)
+
+            guard let self else { return .success(nil) }
+            if coordinator.currentGeneration == startGeneration {
+                self.inFlightLoadSecretTask = nil
+            }
+            guard !Task.isCancelled, coordinator.currentGeneration == startGeneration else {
+                return .success(nil)
+            }
+
+            switch outcome {
+            case .success(let stored):
+                if let stored, !stored.isEmpty {
+                    self.cachedURLTriggerSecret = stored
+                }
+                self.preferencesStore.urlTriggerKeychainError = nil
+                return .success(stored)
+            case .superseded:
+                return .success(nil)
+            case .failure(let error):
+                return .failure(error)
+            }
+        }
+        inFlightLoadSecretTask = task
+        return await task.value
     }
 
     public func handleIncomingURL(_ url: URL) {
@@ -86,13 +270,7 @@ extension AppState {
         }
 
         guard preferences.enableURLTriggers else {
-            showToast(
-                "Blocked keyloo:// URL — enable URL triggers in Settings first",
-                actionTitle: "Open Settings"
-            ) { [weak self] in
-                self?.dismissToast()
-                self?.onShowPreferences?()
-            }
+            showToast("Blocked keyloo:// URL — enable URL triggers in Settings first")
             return
         }
 
@@ -101,21 +279,41 @@ extension AppState {
             return
         }
 
-        let storedSecret: String?
-        do {
-            storedSecret = try urlTriggerSecretStore.loadSecret()
-            preferencesStore.urlTriggerKeychainError = nil
-        } catch {
-            let guidance = URLTriggerSecretStoreError.userFacingMessage(for: error)
-            preferencesStore.urlTriggerKeychainError = guidance
-            showToast("Could not read URL trigger token from Keychain. \(guidance)")
+        guard hasCompletedInitialMacroLoad else {
+            pendingIncomingURLs.append(url)
             return
         }
 
-        guard let storedSecret,
-            !storedSecret.isEmpty,
-            MacroURLParser.constantTimeEquals(command.token, storedSecret)
-        else {
+        if let cachedSecret = cachedURLTriggerSecret, !cachedSecret.isEmpty {
+            preferencesStore.urlTriggerKeychainError = nil
+            completeIncomingURLCommand(command, storedSecret: cachedSecret)
+            return
+        }
+
+        let taskID = UUID()
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.pendingURLTriggerTasks.removeValue(forKey: taskID) }
+
+            let outcome = await self.loadURLTriggerSecretOffMainThread()
+            switch outcome {
+            case .failure(let error):
+                let guidance = URLTriggerSecretStoreError.userFacingMessage(for: error)
+                self.preferencesStore.urlTriggerKeychainError = guidance
+                self.showToast("Could not read URL trigger token from Keychain. \(guidance)")
+            case .success(let storedSecret):
+                guard let storedSecret, !storedSecret.isEmpty else {
+                    self.showToast("Rejected keyloo:// URL with invalid token")
+                    return
+                }
+                self.completeIncomingURLCommand(command, storedSecret: storedSecret)
+            }
+        }
+        pendingURLTriggerTasks[taskID] = task
+    }
+
+    private func completeIncomingURLCommand(_ command: MacroURLCommand, storedSecret: String) {
+        guard MacroURLParser.constantTimeEquals(command.token, storedSecret) else {
             showToast("Rejected keyloo:// URL with invalid token")
             return
         }
@@ -152,7 +350,7 @@ extension AppState {
     }
 
     @discardableResult
-    public func copyRunURL(for macro: Macro) -> Bool {
+    public func copyRunURL(for macro: Macro) async -> Bool {
         guard preferences.enableURLTriggers else {
             showToast(
                 "URL triggers are off. Enable them in Settings to copy a run URL.",
@@ -163,8 +361,14 @@ extension AppState {
             }
             return false
         }
-        guard let secret = ensureURLTriggerSecret() else {
+        guard let secret = await ensureURLTriggerSecret() else {
             return false
+        }
+        let enabledMacroTrigger = !macro.allowURLTrigger
+        if enabledMacroTrigger {
+            mutateMacro(id: macro.id) { current in
+                current.allowURLTrigger = true
+            }
         }
         let url = MacroURLParser.makeRunURL(for: macro, token: secret)
         let item = NSPasteboardItem()
@@ -176,13 +380,7 @@ extension AppState {
             showToast("Failed to copy run URL to clipboard")
             return false
         }
-        let didEnableMacroURLTrigger = !macro.allowURLTrigger
-        if didEnableMacroURLTrigger {
-            mutateMacro(id: macro.id) { current in
-                current.allowURLTrigger = true
-            }
-        }
-        if didEnableMacroURLTrigger {
+        if enabledMacroTrigger {
             showToast("Enabled URL trigger for \"\(macro.name)\" and copied run URL")
         } else {
             showToast("Copied run URL for \"\(macro.name)\"")
@@ -191,19 +389,45 @@ extension AppState {
     }
 
     @discardableResult
-    public func copyRunURLFromLauncher(_ macro: Macro) -> (success: Bool, message: String) {
+    public func copyRunURLFromLauncher(_ macro: Macro) async -> (success: Bool, message: String) {
         guard preferences.enableURLTriggers else {
-            let message = "Enable URL triggers in Settings → General first"
+            let message = "URL triggers are off. Enable them in Settings → General first."
             AccessibilityAnnouncer.shared.announce(message, priority: .medium)
             return (false, message)
         }
-        let didEnableMacroURLTrigger = !macro.allowURLTrigger
-        guard copyRunURL(for: macro) else {
+        let wasEnabled = macro.allowURLTrigger
+        guard await copyRunURL(for: macro) else {
             return (false, statusMessage ?? "Failed to copy run URL")
         }
-        if didEnableMacroURLTrigger {
-            return (true, "Enabled URL trigger for \"\(macro.name)\" and copied run URL")
+        let message =
+            wasEnabled
+            ? "Copied run URL for \"\(macro.name)\""
+            : "Enabled URL trigger for \"\(macro.name)\" and copied run URL"
+        return (true, message)
+    }
+
+    /// Awaits completion of any in-flight URL trigger secret or cache-miss incoming URL tasks.
+    public func waitForPendingURLTriggers() async {
+        if let migrationTask = legacySecretMigrationTask {
+            await migrationTask.value
         }
-        return (true, "Copied run URL for \"\(macro.name)\"")
+        if let prefsTask = preferencesEnsureSecretTask {
+            await prefsTask.value
+        }
+        if let regenerateTask = inFlightRegenerateSecretTask {
+            _ = await regenerateTask.value
+        }
+        if let ensureTask = inFlightEnsureSecretTask {
+            _ = await ensureTask.value
+        }
+        if let loadTask = inFlightLoadSecretTask {
+            _ = await loadTask.value
+        }
+        while !pendingURLTriggerTasks.isEmpty {
+            let tasks = Array(pendingURLTriggerTasks.values)
+            for task in tasks {
+                await task.value
+            }
+        }
     }
 }

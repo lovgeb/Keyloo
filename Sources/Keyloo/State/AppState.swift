@@ -170,8 +170,10 @@ public final class AppState {
     public var onPresentAlert: ((AlertPresentation) -> Void)?
     public var onStatusIconStateChanged: (() -> Void)?
     public var isMainWindowKey: (() -> Bool)?
+    public var exportDestinationURLProvider: ((_ suggestedName: String) -> URL?)?
 
     public private(set) var activeAppWhenRepeatOpened: AppReference?
+    public private(set) var hasCompletedInitialMacroLoad: Bool = false
 
     public static let concealedPasteboardType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
     public static let transientPasteboardType = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
@@ -181,14 +183,14 @@ public final class AppState {
         let urlTriggerSecret: String?
     }
 
-    private struct PendingImportContext: Sendable {
+    internal struct PendingImportContext: Sendable {
         let loadedBundle: LoadedMacroBundle
         let installedBundleIDs: Set<String>
         let allowedBrowserBundleIDs: Set<String>
         let sourceName: String
     }
 
-    private var pendingImportContext: PendingImportContext?
+    internal var pendingImportContext: PendingImportContext?
     private let abortableModeFlag = AbortableModeFlag()
     private let launchServicesIndex: LaunchServicesAppIndex
     private let runningAppsStore: RunningAppsStore
@@ -196,16 +198,32 @@ public final class AppState {
     private var errorHUDDismissTask: Task<Void, Never>?
     internal var browserScopeNoticeDismissTask: Task<Void, Never>?
     private var isHoveringErrorHUD: Bool = false
-    private var importTask: Task<Void, Never>?
+    internal var importTask: Task<Void, Never>?
+    internal var macroLoadTask: Task<Void, Never>?
+    internal var macroLoadGeneration: UInt64 = 0
+    internal var pendingIncomingURLs: [URL] = []
+    internal var pendingStartupCreatedMacros: [Macro] = []
+    internal var exportTask: Task<Void, Never>?
+    internal var exportGeneration: UInt64 = 0
+    internal var cachedURLTriggerSecret: String?
+    internal var legacySecretMigrationTask: Task<Void, Never>?
+    internal var preferencesEnsureSecretTask: Task<Void, Never>?
+    internal var inFlightEnsureSecretTask: Task<String?, Never>?
+    internal var inFlightLoadSecretTask: Task<Result<String?, Error>, Never>?
+    internal var inFlightRegenerateSecretTask: Task<Bool, Never>?
+    internal var pendingURLTriggerTasks: [UUID: Task<Void, Never>] = [:]
     private var wasRecording: Bool = false
     private var wasRunning: Bool = false
     private var wasWaitingForCyborg: Bool = false
     private var lastSyncedGlobalHotkeyRevision: UInt64 = 0
     private let preferencesKey = "app.keyloo.preferences.v1"
     private let userDefaults: UserDefaults
-    let urlTriggerSecretStore: any URLTriggerSecretStore
-    let pasteboard: NSPasteboard
-    var isApplyingURLTriggerPreference: Bool = false
+    internal let urlTriggerSecretStore: any URLTriggerSecretStore
+    internal let urlTriggerSecretCoordinator: URLTriggerSecretCoordinator
+    internal let pasteboard: NSPasteboard
+    internal var isApplyingURLTriggerPreference: Bool = false
+    internal let macroLoadHandler: @Sendable () -> MacroStoreLoadResult
+    internal let bundleExportHandler: @Sendable (MacroExportBundle, URL) throws -> Void
 
     public init(
         persistence: MacroStorePersistence = MacroStorePersistence(),
@@ -219,7 +237,9 @@ public final class AppState {
         eventMonitor: SystemEventMonitor? = nil,
         hotkeyCaptureCoordinator: HotkeyCaptureCoordinator = .shared,
         launchServicesIndex: LaunchServicesAppIndex = .shared,
-        runningAppsStore: RunningAppsStore = .shared
+        runningAppsStore: RunningAppsStore = .shared,
+        macroLoadHandler: (@Sendable () -> MacroStoreLoadResult)? = nil,
+        bundleExportHandler: (@Sendable (MacroExportBundle, URL) throws -> Void)? = nil
     ) {
         self.permissions = permissions ?? PermissionsManager()
         self.eventMonitor = eventMonitor ?? SystemEventMonitor()
@@ -235,6 +255,7 @@ public final class AppState {
         self.shortcutRecognizer = GlobalShortcutRecognizer(browserHostCache: browserHostCache)
         self.userDefaults = userDefaults
         self.urlTriggerSecretStore = urlTriggerSecretStore
+        self.urlTriggerSecretCoordinator = URLTriggerSecretCoordinator(secretStore: urlTriggerSecretStore)
         self.pasteboard = pasteboard
         self.runner =
             runner
@@ -244,6 +265,8 @@ public final class AppState {
                     launchServicesIndex: launchServicesIndex
                 )
             )
+        self.macroLoadHandler = macroLoadHandler ?? { persistence.loadWithRecovery() }
+        self.bundleExportHandler = bundleExportHandler ?? { try persistence.exportBundle($0, to: $1) }
         loadPreferences()
         loadMacros()
         setupPersistenceCallbacks()
@@ -365,7 +388,7 @@ public final class AppState {
         setupBrowserScopeObservers()
 
         runner.onRunLogAppended = { [weak self] macroID, log in
-            guard let self = self else { return }
+            guard let self = self, self.hasCompletedInitialMacroLoad else { return }
             if let idx = self.macros.firstIndex(where: { $0.id == macroID }) {
                 self.macros[idx].appendRunLog(log)
                 self.persistMacros(syncMacroHotkeys: false)
@@ -498,9 +521,23 @@ public final class AppState {
                     return
                 }
                 if prefs.enableURLTriggers && !self.isApplyingURLTriggerPreference {
-                    if self.ensureURLTriggerSecret() == nil {
-                        self.preferences.enableURLTriggers = false
-                        return
+                    self.preferencesEnsureSecretTask?.cancel()
+                    self.preferencesEnsureSecretTask = Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        let secret = await self.ensureURLTriggerSecret()
+                        guard !Task.isCancelled else { return }
+                        self.preferencesEnsureSecretTask = nil
+                        if secret == nil && self.preferences.enableURLTriggers {
+                            self.isApplyingURLTriggerPreference = true
+                            defer { self.isApplyingURLTriggerPreference = false }
+                            self.preferences.enableURLTriggers = false
+                        }
+                    }
+                } else if !prefs.enableURLTriggers {
+                    self.preferencesEnsureSecretTask?.cancel()
+                    self.preferencesEnsureSecretTask = nil
+                    if !self.isApplyingURLTriggerPreference {
+                        self.preferencesStore.urlTriggerKeychainError = nil
                     }
                 }
                 self.savePreferences(prefs)
@@ -594,27 +631,12 @@ public final class AppState {
         }
     }
 
-    private func loadMacros() {
-        let result = persistence.loadWithRecovery()
-        macros = result.macros
-        libraryStore.incrementShortcutRevision()
-        selectedMacroID = macros.first?.id
-        if result.hadCorruption {
-            persistenceWriter.cancelPendingSave()
-            libraryStore.isPersistenceBlocked = true
-            storeCorruptionBackupURL = result.quarantineBackupURL
-            storeSkippedEntryCount = result.skippedEntryCount
-        } else {
-            clearStoreCorruptionState()
-        }
-    }
-
     public func persistMacros(syncMacroHotkeys: Bool = false) {
         if syncMacroHotkeys {
             self.syncMacroHotkeys()
         }
         onStatusIconStateChanged?()
-        guard !isPersistenceBlocked else {
+        guard hasCompletedInitialMacroLoad, !isPersistenceBlocked else {
             return
         }
         persistenceWriter.scheduleSave(macros)
@@ -625,14 +647,14 @@ public final class AppState {
             self.syncMacroHotkeys()
         }
         onStatusIconStateChanged?()
-        guard !isPersistenceBlocked else {
+        guard hasCompletedInitialMacroLoad, !isPersistenceBlocked else {
             return
         }
-        persistenceWriter.saveImmediately(macros)
+        persistenceWriter.saveImmediatelyAsync(macros)
     }
 
     public func flushPendingPersistence() {
-        guard !isPersistenceBlocked else {
+        guard hasCompletedInitialMacroLoad, !isPersistenceBlocked else {
             persistenceWriter.cancelPendingSave()
             return
         }
@@ -644,28 +666,29 @@ public final class AppState {
         NSWorkspace.shared.activateFileViewerSelecting([targetURL])
     }
 
-    public func retryLoadMacros() {
-        loadMacros()
-        syncMacroHotkeys()
-        onStatusIconStateChanged?()
-        if !isPersistenceBlocked {
-            showToast("Reloaded macro library successfully")
-        }
-    }
-
-    private func clearStoreCorruptionState() {
+    func clearStoreCorruptionState() {
         libraryStore.isPersistenceBlocked = false
         storeCorruptionBackupURL = nil
         storeSkippedEntryCount = 0
     }
 
     public func acceptRecoveryAndResumeSaving() {
+        macroLoadTask?.cancel()
+        macroLoadTask = nil
+        macroLoadGeneration &+= 1
+        pendingStartupCreatedMacros.removeAll()
+        hasCompletedInitialMacroLoad = true
         clearStoreCorruptionState()
         persistMacrosImmediately(syncMacroHotkeys: false)
         showToast("Resumed saving macro library")
     }
 
     public func resetStoreToStarterDefaults() {
+        macroLoadTask?.cancel()
+        macroLoadTask = nil
+        macroLoadGeneration &+= 1
+        pendingStartupCreatedMacros.removeAll()
+        hasCompletedInitialMacroLoad = true
         macros = StarterMacros.defaults()
         libraryStore.incrementShortcutRevision()
         selectedMacroID = macros.first?.id
@@ -676,6 +699,7 @@ public final class AppState {
     }
 
     func mutateMacro(id macroID: UUID, coalescingKey: String? = nil, _ block: (inout Macro) -> Void) {
+        guard hasCompletedInitialMacroLoad else { return }
         guard let idx = macros.firstIndex(where: { $0.id == macroID }) else { return }
         let previousMacro = macros[idx]
         var updatedMacro = previousMacro
@@ -706,6 +730,7 @@ public final class AppState {
         coalescingKey: String? = nil,
         _ block: (inout MacroAction) -> Void
     ) {
+        guard hasCompletedInitialMacroLoad else { return }
         guard let macroIndex = macros.firstIndex(where: { $0.id == macroID }),
             let actionIndex = macros[macroIndex].actions.firstIndex(where: { $0.id == actionID })
         else {
@@ -728,6 +753,7 @@ public final class AppState {
         in macroID: UUID,
         _ block: (inout [MacroAction]) -> Void
     ) {
+        guard hasCompletedInitialMacroLoad else { return }
         guard let macroIndex = macros.firstIndex(where: { $0.id == macroID }) else { return }
         let previousActions = macros[macroIndex].actions
         var updatedActions = previousActions
@@ -755,25 +781,14 @@ public final class AppState {
         {
             let trimmed = legacySecret.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
-                do {
-                    let existingSecret = try urlTriggerSecretStore.loadSecret()
-                    if existingSecret?.isEmpty ?? true {
-                        try urlTriggerSecretStore.saveSecret(trimmed)
-                    }
-                    preferencesStore.urlTriggerKeychainError = nil
-                    savePreferences(decoded)
-                } catch {
-                    let guidance = URLTriggerSecretStoreError.userFacingMessage(for: error)
-                    preferencesStore.urlTriggerKeychainError = guidance
-                    showToast("Could not migrate URL trigger token to Keychain. \(guidance)")
-                }
+                migrateLegacyURLTriggerSecretIfNeeded(trimmed)
             } else {
                 savePreferences(decoded)
             }
         }
     }
 
-    private func savePreferences(_ prefs: KeylooPreferences) {
+    func savePreferences(_ prefs: KeylooPreferences) {
         if let data = try? JSONEncoder().encode(prefs) {
             userDefaults.set(data, forKey: preferencesKey)
         }
@@ -858,7 +873,11 @@ public final class AppState {
         let previous = macros
         var next = previous
         next.insert(macro, at: 0)
-        undoRedo.recordUnchecked(previousState: previous)
+        if hasCompletedInitialMacroLoad {
+            undoRedo.recordUnchecked(previousState: previous)
+        } else {
+            pendingStartupCreatedMacros.insert(macro, at: 0)
+        }
         macros = next
         persistMacros(syncMacroHotkeys: false)
         selectedMacroID = macro.id
@@ -866,6 +885,7 @@ public final class AppState {
     }
 
     public func duplicateMacro(_ macro: Macro) {
+        guard hasCompletedInitialMacroLoad else { return }
         var copy = macro
         copy.id = UUID()
         copy.name = "\(macro.name) Copy"
@@ -890,6 +910,7 @@ public final class AppState {
     }
 
     public func deleteMacro(_ macro: Macro) {
+        guard hasCompletedInitialMacroLoad else { return }
         let removedHadShortcut = macros.contains { $0.id == macro.id && $0.keyboardShortcut != nil }
         let previous = macros
         var next = previous
@@ -913,6 +934,7 @@ public final class AppState {
     }
 
     public func moveMacros(from source: IndexSet, to destination: Int) {
+        guard hasCompletedInitialMacroLoad else { return }
         let previous = macros
         var next = previous
         next.move(fromOffsets: source, toOffset: destination)
@@ -1199,7 +1221,11 @@ public final class AppState {
             let previous = macros
             var next = previous
             next.insert(macro, at: 0)
-            undoRedo.recordUnchecked(previousState: previous)
+            if hasCompletedInitialMacroLoad {
+                undoRedo.recordUnchecked(previousState: previous)
+            } else {
+                pendingStartupCreatedMacros.insert(macro, at: 0)
+            }
             macros = next
             persistMacros(syncMacroHotkeys: false)
             selectedMacroID = macro.id
@@ -1436,23 +1462,7 @@ public final class AppState {
         return running.activate(options: [.activateIgnoringOtherApps])
     }
 
-    // MARK: - Import/Export
-
-    public func exportMacros(_ list: [Macro], suggestedName: String) {
-        let panel = NSSavePanel()
-        panel.nameFieldStringValue = "\(suggestedName).keyloo"
-        if let utType = UTType(filenameExtension: "keyloo") {
-            panel.allowedContentTypes = [utType]
-        }
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        flushPendingPersistence()
-        do {
-            try persistence.exportBundle(MacroExportBundle(macros: list), to: url)
-            showToast("Exported \(list.count) macro(s)")
-        } catch {
-            showAlert(title: "Export Failed", message: error.localizedDescription)
-        }
-    }
+    // MARK: - Import
 
     public func promptImportBundle() {
         let panel = NSOpenPanel()
@@ -1646,87 +1656,5 @@ extension AppState {
         errorHUDDismissTask?.cancel()
         errorHUDDismissTask = nil
         runMacro(macro)
-    }
-}
-
-@MainActor
-extension AppState {
-    public func updatePendingImportOptions(
-        mode: MacroImportMode,
-        duplicateResolutions: [Int: MacroDuplicateResolution],
-        restoreURLTriggerFlags: Bool
-    ) {
-        guard let context = pendingImportContext else { return }
-        let effectiveMode: MacroImportMode = (context.loadedBundle.sourceFormat == .keyloo) ? mode : .importAsCopies
-        let effectiveRestoreURL =
-            (effectiveMode == .restoreBackup && context.loadedBundle.sourceFormat == .keyloo)
-            ? restoreURLTriggerFlags
-            : false
-        let updatedPlan = MacroImporter.prepareImport(
-            bundle: context.loadedBundle.bundle,
-            existingMacros: macros,
-            installedBundleIDs: context.installedBundleIDs,
-            globalActions: globalActionDefinitions,
-            allowedBrowserBundleIDs: context.allowedBrowserBundleIDs,
-            mode: effectiveMode,
-            sourceFormat: context.loadedBundle.sourceFormat,
-            duplicateResolutions: duplicateResolutions,
-            restoreURLTriggerFlags: effectiveRestoreURL,
-            unsupportedActionWarnings: context.loadedBundle.unsupportedActionWarnings
-        )
-        pendingImportPlan = updatedPlan
-    }
-
-    public func confirmPendingImport(keepSafeHotkeys: Bool = true) {
-        guard let plan = pendingImportPlan else { return }
-        pendingImportPlan = nil
-        pendingImportSourceName = nil
-        pendingImportContext = nil
-
-        let previous = macros
-        let next = MacroImporter.applyImportPlan(plan, to: previous, keepSafeHotkeys: keepSafeHotkeys)
-        let activeCount = plan.activeImportCount
-        let replacedCount = plan.replaceCount
-        let skippedCount = plan.skipCount
-
-        if next != previous {
-            let shortcutsChanged =
-                plan.importedMacros.contains { $0.keyboardShortcut != nil }
-                || replacedCount > 0
-            undoRedo.recordUnchecked(previousState: previous)
-            macros = next
-            if shortcutsChanged {
-                libraryStore.incrementShortcutRevision()
-            }
-            persistMacros(syncMacroHotkeys: shortcutsChanged)
-        }
-
-        if let firstActiveID = plan.items.first(where: { $0.resolution != .skip })?.macro.id
-            ?? plan.importedMacros.first?.id
-        {
-            selectedMacroID = firstActiveID
-        }
-
-        if activeCount == 0 {
-            showToast("Skipped all \(skippedCount) macro(s)")
-        } else if replacedCount > 0 || skippedCount > 0 {
-            let addedCount = max(0, activeCount - replacedCount)
-            var parts: [String] = []
-            if addedCount > 0 { parts.append("imported \(addedCount)") }
-            if replacedCount > 0 { parts.append("replaced \(replacedCount)") }
-            if skippedCount > 0 { parts.append("skipped \(skippedCount)") }
-            let summary = parts.joined(separator: ", ")
-            showToast(summary.prefix(1).uppercased() + summary.dropFirst())
-        } else {
-            showToast("Imported \(activeCount) macro(s)")
-        }
-    }
-
-    public func cancelPendingImport() {
-        importTask?.cancel()
-        pendingImportPlan = nil
-        pendingImportSourceName = nil
-        pendingImportContext = nil
-        showToast("Import cancelled")
     }
 }

@@ -463,8 +463,10 @@ private struct QuickLauncherView: View {
     }
 
     private func copyRunURL(for macro: Macro) {
-        let outcome = appState.copyRunURLFromLauncher(macro)
-        showInlineStatus(outcome.message, isError: !outcome.success)
+        Task { @MainActor in
+            let outcome = await appState.copyRunURLFromLauncher(macro)
+            showInlineStatus(outcome.message, isError: !outcome.success)
+        }
     }
 
     private func showInlineStatus(_ message: String, isError: Bool) {

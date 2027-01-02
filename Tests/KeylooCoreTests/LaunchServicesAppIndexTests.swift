@@ -19,10 +19,11 @@ private final class LockedValue<T>: @unchecked Sendable {
     }
 }
 
-private final class TestURLTriggerSecretStore: URLTriggerSecretStore {
+private final class TestURLTriggerSecretStore: URLTriggerSecretStore, @unchecked Sendable {
+    private let lock = NSLock()
     private var secret: String?
-    func loadSecret() throws -> String? { secret }
-    func saveSecret(_ secret: String) throws { self.secret = secret }
+    func loadSecret() throws -> String? { lock.withLock { secret } }
+    func saveSecret(_ secret: String) throws { lock.withLock { self.secret = secret } }
 }
 
 final class LaunchServicesAppIndexTests: XCTestCase {

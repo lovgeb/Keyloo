@@ -126,7 +126,11 @@ public struct PreferencesView: View {
                     "Allow external keyloo:// URL triggers",
                     isOn: Binding(
                         get: { preferencesStore.preferences.enableURLTriggers },
-                        set: { appState.setEnableURLTriggers($0) }
+                        set: { enabled in
+                            Task {
+                                _ = await appState.setEnableURLTriggers(enabled)
+                            }
+                        }
                     )
                 )
                 urlTriggerKeychainNotice
@@ -154,7 +158,9 @@ public struct PreferencesView: View {
             titleVisibility: .visible
         ) {
             Button("Regenerate Token", role: .destructive) {
-                appState.regenerateURLTriggerSecret()
+                Task {
+                    _ = await appState.regenerateURLTriggerSecret()
+                }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -179,7 +185,9 @@ public struct PreferencesView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button("Retry") {
-                    appState.retryURLTriggerKeychainAccess()
+                    Task {
+                        _ = await appState.retryURLTriggerKeychainAccess()
+                    }
                 }
                 .controlSize(.small)
             }
