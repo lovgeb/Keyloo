@@ -1,6 +1,63 @@
+import Foundation
 import KeylooCore
 import KeylooEngine
 import SwiftUI
+
+extension Notification.Name {
+    public static let keylooFlushInlineEditors = Notification.Name("com.keyloo.flushInlineEditors")
+}
+
+/// Pure helpers for inline step editor draft caching and validation.
+public enum InlineEditorDraftPolicy {
+    /// Caches non-empty custom paste text when switching to `.currentClipboard` and restores
+    /// the cached string when switching back to `.customText` if the model string is empty.
+    public static func resolvePasteStrategyChange(
+        currentText: String,
+        newStrategy: PasteStrategy,
+        cachedCustomText: inout String
+    ) -> MacroActionKind {
+        switch newStrategy {
+        case .currentClipboard:
+            if !currentText.isEmpty {
+                cachedCustomText = currentText
+            }
+            return .pasteText(text: "", strategy: .currentClipboard)
+        case .customText:
+            let restoredText = currentText.isEmpty ? cachedCustomText : currentText
+            return .pasteText(text: restoredText, strategy: .customText)
+        }
+    }
+}
+
+/// Tracks a buffered text field's draft alongside the last model value synced with the field
+/// so external model updates (such as Undo/Redo) always refresh the visible text, even while focused.
+public struct BufferedDraftSync<Value: Equatable & Sendable>: Equatable, Sendable {
+    public var draft: String
+    public private(set) var lastSyncedValue: Value
+
+    public init(draft: String, syncedValue: Value) {
+        self.draft = draft
+        self.lastSyncedValue = syncedValue
+    }
+
+    public mutating func recordCommit(normalizedDraft: String, committedValue: Value) {
+        if draft != normalizedDraft {
+            draft = normalizedDraft
+        }
+        lastSyncedValue = committedValue
+    }
+
+    @discardableResult
+    public mutating func syncModelValue(_ newValue: Value, format: (Value) -> String) -> Bool {
+        guard newValue != lastSyncedValue else { return false }
+        lastSyncedValue = newValue
+        let formatted = format(newValue)
+        if draft != formatted {
+            draft = formatted
+        }
+        return true
+    }
+}
 
 /// Buffered text field for `>`-delimited menu paths that preserves raw spaces and delimiters
 /// while typing and commits parsed segments as a single edit on submit, focus loss, or disappear.
@@ -11,7 +68,7 @@ public struct BufferedMenuPathField: View {
     private let accessibilityLabel: String
     private let onCommit: @MainActor ([String]) -> Void
 
-    @State private var draftText: String
+    @State private var draftSync: BufferedDraftSync<[String]>
     @FocusState private var isFocused: Bool
 
     public init(
@@ -24,11 +81,16 @@ public struct BufferedMenuPathField: View {
         self.path = path
         self.accessibilityLabel = accessibilityLabel
         self.onCommit = onCommit
-        self._draftText = State(initialValue: MacroActionKind.formatMenuPath(path))
+        self._draftSync = State(
+            initialValue: BufferedDraftSync(
+                draft: MacroActionKind.formatMenuPath(path),
+                syncedValue: path
+            )
+        )
     }
 
     public var body: some View {
-        TextField(placeholder, text: $draftText)
+        TextField(placeholder, text: $draftSync.draft)
             .textFieldStyle(.roundedBorder)
             .font(KeylooTypography.callout)
             .focused($isFocused)
@@ -42,12 +104,10 @@ public struct BufferedMenuPathField: View {
                 }
             }
             .onChange(of: path) { newPath in
-                if !isFocused {
-                    let formatted = MacroActionKind.formatMenuPath(newPath)
-                    if draftText != formatted {
-                        draftText = formatted
-                    }
-                }
+                draftSync.syncModelValue(newPath, format: MacroActionKind.formatMenuPath)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .keylooFlushInlineEditors)) { _ in
+                commitDraft()
             }
             .onDisappear {
                 commitDraft()
@@ -55,11 +115,9 @@ public struct BufferedMenuPathField: View {
     }
 
     private func commitDraft() {
-        let parsed = MacroActionKind.parseMenuPath(draftText)
+        let parsed = MacroActionKind.parseMenuPath(draftSync.draft)
         let normalized = MacroActionKind.formatMenuPath(parsed)
-        if draftText != normalized {
-            draftText = normalized
-        }
+        draftSync.recordCommit(normalizedDraft: normalized, committedValue: parsed)
         if parsed != path {
             onCommit(parsed)
         }
@@ -128,7 +186,7 @@ struct DockItemPickerView: View {
     let itemName: String
     let targetBundleID: String?
     let onChange: @MainActor (String, String?) -> Void
-    @State private var draftCustomName: String
+    @State private var draftSync: BufferedDraftSync<String>
     @FocusState private var isCustomNameFocused: Bool
     private var metrics = KeylooScaledMetrics()
 
@@ -142,7 +200,7 @@ struct DockItemPickerView: View {
         self.targetBundleID = targetBundleID
         self._runningAppsStore = ObservedObject(wrappedValue: runningAppsStore ?? .shared)
         self.onChange = onChange
-        self._draftCustomName = State(initialValue: itemName)
+        self._draftSync = State(initialValue: BufferedDraftSync(draft: itemName, syncedValue: itemName))
     }
 
     var body: some View {
@@ -205,7 +263,7 @@ struct DockItemPickerView: View {
                 ) {
                     TextField(
                         "Dock item name (e.g. Downloads)",
-                        text: $draftCustomName
+                        text: $draftSync.draft
                     )
                     .textFieldStyle(.roundedBorder)
                     .font(KeylooTypography.callout)
@@ -218,10 +276,8 @@ struct DockItemPickerView: View {
                             commitCustomName(apps: apps)
                         }
                     }
-                    .onChange(of: itemName) { newName in
-                        if !isCustomNameFocused && draftCustomName != newName {
-                            draftCustomName = newName
-                        }
+                    .onReceive(NotificationCenter.default.publisher(for: .keylooFlushInlineEditors)) { _ in
+                        commitCustomName(apps: apps)
                     }
                     .onDisappear {
                         commitCustomName(apps: apps)
@@ -229,17 +285,22 @@ struct DockItemPickerView: View {
                 }
             }
         }
+        .onChange(of: itemName) { newName in
+            draftSync.syncModelValue(newName) { $0 }
+        }
     }
 
     private func commitCustomName(apps: [RunningAppInfo]) {
         let installedRefs = apps.map { AppReference(bundleID: $0.bundleID, name: $0.name) }
         let resolved = MacroActionKind.dockItemCustom(name: itemName)
-            .updatingDockItemName(draftCustomName, installedApps: installedRefs)
-        if case .dockItemClick(let resolvedName, let resolvedBundleID) = resolved,
-            resolvedName != itemName || resolvedBundleID != targetBundleID
-        {
-            draftCustomName = resolvedName
-            onChange(resolvedName, resolvedBundleID)
+            .updatingDockItemName(draftSync.draft, installedApps: installedRefs)
+        if case .dockItemClick(let resolvedName, let resolvedBundleID) = resolved {
+            if resolvedName != itemName || resolvedBundleID != targetBundleID {
+                draftSync.recordCommit(normalizedDraft: resolvedName, committedValue: resolvedName)
+                onChange(resolvedName, resolvedBundleID)
+            } else if draftSync.draft != resolvedName {
+                draftSync.recordCommit(normalizedDraft: resolvedName, committedValue: itemName)
+            }
         }
     }
 }
