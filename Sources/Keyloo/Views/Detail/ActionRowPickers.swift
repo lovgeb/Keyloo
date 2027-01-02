@@ -41,7 +41,7 @@ struct ActivateAppPickerView: View {
             .frame(maxWidth: metrics.wideControlMaxWidth, alignment: .leading)
             .keylooInputSurface()
         }
-        .buttonStyle(.interactivePill(cornerRadius: 7))
+        .buttonStyle(.interactivePill)
         .accessibilityLabel("Application to activate")
         .accessibilityValue(app.name)
         .popover(isPresented: $showAppPicker, arrowEdge: .bottom) {

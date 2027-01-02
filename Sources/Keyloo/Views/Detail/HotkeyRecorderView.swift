@@ -107,7 +107,6 @@ public struct HotkeyRecorderView: View {
             }
             .buttonStyle(
                 InteractivePillButtonStyle(
-                    cornerRadius: 7,
                     isHighlighted: isCapturing,
                     isFocused: focusedControl == .recorder
                 )
@@ -128,7 +127,7 @@ public struct HotkeyRecorderView: View {
                 ) {
                     clearHotkey()
                 }
-                .buttonStyle(.interactiveIcon(cornerRadius: 12, isFocused: focusedControl == .clear))
+                .buttonStyle(.interactiveIcon(cornerRadius: .capsule, isFocused: focusedControl == .clear))
                 .focused($focusedControl, equals: .clear)
             }
         }

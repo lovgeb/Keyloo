@@ -6,15 +6,15 @@ public struct AccessibleFocusRingModifier: ViewModifier {
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
     private let isFocused: Bool
-    private let cornerRadius: CGFloat
-    private let lineWidth: CGFloat
+    private let cornerRadius: KeylooTheme.CornerRadiusToken
+    private let lineWidth: KeylooTheme.FocusRingWidthToken
     private let padding: CGFloat
     private let color: Color
 
     public init(
         isFocused: Bool,
-        cornerRadius: CGFloat = KeylooTheme.CornerRadius.control,
-        lineWidth: CGFloat = 2,
+        cornerRadius: KeylooTheme.CornerRadiusToken = .control,
+        lineWidth: KeylooTheme.FocusRingWidthToken = .standard,
         padding: CGFloat = 0,
         color: Color = KeylooTheme.focusRing
     ) {
@@ -28,12 +28,12 @@ public struct AccessibleFocusRingModifier: ViewModifier {
     public func body(content: Content) -> some View {
         let effectiveLineWidth =
             colorSchemeContrast == .increased
-            ? max(lineWidth, 2.5)
-            : lineWidth
+            ? max(lineWidth.points, KeylooTheme.FocusRingWidth.increasedContrast)
+            : lineWidth.points
 
         content
             .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                cornerRadius.shape
                     .strokeBorder(color, lineWidth: effectiveLineWidth)
                     .padding(-padding)
                     .opacity(isFocused ? 1 : 0)
@@ -45,8 +45,8 @@ public struct AccessibleFocusRingModifier: ViewModifier {
 extension View {
     public func accessibleFocusRing(
         isFocused: Bool,
-        cornerRadius: CGFloat = KeylooTheme.CornerRadius.control,
-        lineWidth: CGFloat = 2,
+        cornerRadius: KeylooTheme.CornerRadiusToken = .control,
+        lineWidth: KeylooTheme.FocusRingWidthToken = .standard,
         padding: CGFloat = 0,
         color: Color = KeylooTheme.focusRing
     ) -> some View {

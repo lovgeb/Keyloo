@@ -207,7 +207,7 @@ public struct MacroDetailView: View {
                         .padding(.vertical, 5)
                         .keylooInputSurface()
                     }
-                    .buttonStyle(.interactivePill(cornerRadius: 7))
+                    .buttonStyle(.interactivePill)
                     .accessibilityLabel("Hotkey scope")
                     .accessibilityValue(macro.keyboardShortcutScope.displayName)
                     .popover(isPresented: $showScopePicker, arrowEdge: .bottom) {
@@ -254,7 +254,7 @@ public struct MacroDetailView: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 16)
-        .background(Color(nsColor: NSColor.controlBackgroundColor).opacity(0.45))
+        .background(KeylooTheme.subtleSurfaceFill)
     }
 
     private func actionsListView(macro: Macro) -> some View {
@@ -511,7 +511,7 @@ public struct MacroDetailView: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 10)
-        .background(Color(nsColor: NSColor.controlBackgroundColor).opacity(0.45))
+        .background(KeylooTheme.subtleSurfaceFill)
     }
 
     private func addStepMenu(macroID: UUID) -> some View {
@@ -549,7 +549,7 @@ public struct MacroDetailView: View {
             .foregroundColor(.secondary)
             .padding(.horizontal, 6)
         }
-        .buttonStyle(.interactiveSubtle(cornerRadius: 6))
+        .buttonStyle(.interactiveSubtle)
         .popover(isPresented: $showRunHistory, arrowEdge: .bottom) {
             runHistoryPopover(logs: logs, macro: macro)
         }
@@ -647,7 +647,7 @@ public struct MacroDetailView: View {
                                 } label: {
                                     logSummary
                                 }
-                                .buttonStyle(.interactiveRow(cornerRadius: 6))
+                                .buttonStyle(.interactiveRow)
                                 .help("Highlight failing step")
                                 .accessibilityLabel(
                                     log.failedStepIndex.map { "Inspect failed step \($0)" } ?? "Inspect failed step"

@@ -28,6 +28,85 @@ public enum KeylooTheme {
         public static let active: CGFloat = 1.5
     }
 
+    /// Canonical keyboard focus ring stroke widths.
+    public enum FocusRingWidth {
+        /// Standard keyboard focus ring stroke width (2pt).
+        public static let standard: CGFloat = 2
+        /// Emphasized keyboard focus ring stroke width for Increased Contrast (2.5pt).
+        public static let increasedContrast: CGFloat = 2.5
+    }
+
+    /// Typed corner radius token for shared controls, surfaces, and focus rings.
+    public enum CornerRadiusToken: CaseIterable, Equatable, Hashable, Sendable {
+        /// Compact badges, shortcut keycaps, and inline pills (5pt).
+        case pill
+        /// Form controls, input containers, interactive chips, and row highlights (7pt).
+        case control
+        /// Action cards, empty-state tiles, and grouped containers (10pt).
+        case card
+        /// Floating material panels such as HUD, Quick Launcher, and palettes (14pt).
+        case floatingPanel
+        /// Continuous capsule or circular corners for round icon triggers (e.g. clear buttons).
+        case capsule
+
+        /// Canonical point radius for finite rectangular surfaces, or `nil` for `.capsule`.
+        public var points: CGFloat? {
+            switch self {
+            case .pill:
+                return CornerRadius.pill
+            case .control:
+                return CornerRadius.control
+            case .card:
+                return CornerRadius.card
+            case .floatingPanel:
+                return CornerRadius.floatingPanel
+            case .capsule:
+                return nil
+            }
+        }
+
+        /// Continuous `InsettableShape` backed by this corner radius token.
+        public var shape: KeylooCornerShape {
+            KeylooCornerShape(self)
+        }
+    }
+
+    /// Typed border stroke width token for shared controls and surfaces.
+    public enum BorderWidthToken: CaseIterable, Equatable, Hashable, Sendable {
+        /// Subtle hairline border for cards, pills, inputs, and floating panels (1pt).
+        case hairline
+        /// Emphasized border for active, recording, highlighted, or error states (1.5pt).
+        case active
+
+        /// Canonical point width for this border token.
+        public var points: CGFloat {
+            switch self {
+            case .hairline:
+                return BorderWidth.hairline
+            case .active:
+                return BorderWidth.active
+            }
+        }
+    }
+
+    /// Typed focus ring stroke width token for keyboard focus indicators.
+    public enum FocusRingWidthToken: CaseIterable, Equatable, Hashable, Sendable {
+        /// Standard keyboard focus ring width (2pt, expanding to 2.5pt in Increased Contrast).
+        case standard
+        /// Prominent keyboard focus ring width (2.5pt).
+        case prominent
+
+        /// Canonical point width for this focus ring token.
+        public var points: CGFloat {
+            switch self {
+            case .standard:
+                return FocusRingWidth.standard
+            case .prominent:
+                return FocusRingWidth.increasedContrast
+            }
+        }
+    }
+
     // MARK: - Typography
 
     /// Semantic SwiftUI typography tokens backed by native macOS text styles.
@@ -85,6 +164,14 @@ public enum KeylooTheme {
     public static let inactiveSelectedRowSubtitle = dynamicColor(for: KeylooColorPalette.inactiveSelectedRowSubtitle)
     public static let inactiveSelectedRowPillFill = dynamicColor(for: KeylooColorPalette.inactiveSelectedRowPillFill)
 
+    public static let onAccentHoverOverlay = dynamicColor(for: KeylooColorPalette.onAccentHoverOverlay)
+    public static let onAccentPressedOverlay = dynamicColor(for: KeylooColorPalette.onAccentPressedOverlay)
+    public static let onAccentBadgeBorder = dynamicColor(for: KeylooColorPalette.onAccentBadgeBorder)
+
+    public static let subtleSurfaceFill = dynamicColor(for: KeylooColorPalette.subtleSurfaceFill)
+    public static let subtleSeparatorFill = dynamicColor(for: KeylooColorPalette.subtleSeparatorFill)
+    public static let subtleSeparator = dynamicColor(for: KeylooColorPalette.subtleSeparator)
+
     public static func dynamicNSColor(for token: DynamicSRGBColor) -> NSColor {
         NSColor(name: nil) { appearance in
             let variant = appearanceVariant(for: appearance)
@@ -119,5 +206,33 @@ public enum KeylooTheme {
         default:
             return .light
         }
+    }
+}
+
+/// Continuous-corner `InsettableShape` backed by a typed `KeylooTheme.CornerRadiusToken`.
+public struct KeylooCornerShape: InsettableShape, Equatable, Sendable {
+    public let token: KeylooTheme.CornerRadiusToken
+    private var insetAmount: CGFloat = 0
+
+    public init(_ token: KeylooTheme.CornerRadiusToken) {
+        self.token = token
+    }
+
+    public func path(in rect: CGRect) -> Path {
+        let insetRect = rect.insetBy(dx: insetAmount, dy: insetAmount)
+        guard insetRect.width > 0, insetRect.height > 0 else {
+            return Path()
+        }
+        if let points = token.points {
+            let adjustedRadius = max(0, points - insetAmount)
+            return RoundedRectangle(cornerRadius: adjustedRadius, style: .continuous).path(in: insetRect)
+        }
+        return Capsule(style: .continuous).path(in: insetRect)
+    }
+
+    public func inset(by amount: CGFloat) -> KeylooCornerShape {
+        var copy = self
+        copy.insetAmount += amount
+        return copy
     }
 }

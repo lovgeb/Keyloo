@@ -116,16 +116,16 @@ enum InteractiveButtonVisuals {
             return .clear
         }
         if isPressed {
-            return Color.black.opacity(0.16)
+            return KeylooTheme.onAccentPressedOverlay
         }
-        return isHovered ? Color.white.opacity(0.08) : .clear
+        return isHovered ? KeylooTheme.onAccentHoverOverlay : .clear
     }
 
     static func rowFocusRingColor(
         prominence: InteractiveRowProminence,
         isSelected: Bool
     ) -> Color {
-        prominence == .filled && isSelected ? KeylooTheme.onAccentText : KeylooTheme.focusRing
+        prominence == .filled && isSelected ? KeylooTheme.focusRingOnAccent : KeylooTheme.focusRing
     }
 
     static func borderedOverlayFill(
@@ -164,7 +164,7 @@ private struct InteractiveButtonStateContainer<Content: View>: View {
     @State private var isHovered = false
 
     let isPressed: Bool
-    let cornerRadius: CGFloat
+    let cornerRadius: KeylooTheme.CornerRadiusToken
     let isFocusedOverride: Bool?
     let focusRingPadding: CGFloat
     let focusRingColor: Color
@@ -172,7 +172,7 @@ private struct InteractiveButtonStateContainer<Content: View>: View {
 
     init(
         isPressed: Bool,
-        cornerRadius: CGFloat,
+        cornerRadius: KeylooTheme.CornerRadiusToken,
         isFocusedOverride: Bool?,
         focusRingPadding: CGFloat = 0,
         focusRingColor: Color = KeylooTheme.focusRing,
@@ -200,7 +200,6 @@ private struct InteractiveButtonStateContainer<Content: View>: View {
             .accessibleFocusRing(
                 isFocused: state.isFocused,
                 cornerRadius: cornerRadius,
-                lineWidth: 2,
                 padding: focusRingPadding,
                 color: focusRingColor
             )
@@ -214,7 +213,7 @@ private struct InteractiveButtonStateContainer<Content: View>: View {
 
 private struct InteractiveBorderedSurfaceButtonBody: View {
     let configuration: ButtonStyle.Configuration
-    let cornerRadius: CGFloat
+    let cornerRadius: KeylooTheme.CornerRadiusToken
     let tone: InteractiveControlTone
     let isHighlighted: Bool
     let minHeight: CGFloat
@@ -228,7 +227,7 @@ private struct InteractiveBorderedSurfaceButtonBody: View {
             cornerRadius: cornerRadius,
             isFocusedOverride: isFocusedOverride
         ) { state in
-            let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            let shape = cornerRadius.shape
             let fillOverlay = InteractiveButtonVisuals.borderedOverlayFill(
                 tone: tone,
                 isHighlighted: isHighlighted,
@@ -249,7 +248,10 @@ private struct InteractiveBorderedSurfaceButtonBody: View {
             configuration.label
                 .frame(minHeight: minHeight)
                 .overlay(shape.fill(fillOverlay).allowsHitTesting(false))
-                .overlay(shape.strokeBorder(borderColor, lineWidth: 1).allowsHitTesting(false))
+                .overlay(
+                    shape.strokeBorder(borderColor, lineWidth: KeylooTheme.BorderWidth.hairline)
+                        .allowsHitTesting(false)
+                )
                 .contentShape(shape)
                 .scaleEffect(scale)
         }
@@ -261,14 +263,14 @@ private struct InteractiveBorderedSurfaceButtonBody: View {
 /// Shared interactive button style for pill triggers (scope picker, date format pill,
 /// app picker, hotkey recorder, and modifier toggles).
 public struct InteractivePillButtonStyle: ButtonStyle {
-    private let cornerRadius: CGFloat
+    private let cornerRadius: KeylooTheme.CornerRadiusToken
     private let tone: InteractiveControlTone
     private let isHighlighted: Bool
     private let minHeight: CGFloat
     private let isFocusedOverride: Bool?
 
     public init(
-        cornerRadius: CGFloat = 7,
+        cornerRadius: KeylooTheme.CornerRadiusToken = .control,
         tone: InteractiveControlTone = .neutral,
         isHighlighted: Bool = false,
         minHeight: CGFloat = 24,
@@ -300,7 +302,7 @@ public struct InteractivePillButtonStyle: ButtonStyle {
 /// Shared interactive button style for subtle text triggers, segmented options,
 /// keycap close triggers, and inline action links.
 public struct InteractiveSubtleButtonStyle: ButtonStyle {
-    private let cornerRadius: CGFloat
+    private let cornerRadius: KeylooTheme.CornerRadiusToken
     private let isSelected: Bool
     private let minWidth: CGFloat?
     private let minHeight: CGFloat
@@ -308,7 +310,7 @@ public struct InteractiveSubtleButtonStyle: ButtonStyle {
     private let focusRingColor: Color
 
     public init(
-        cornerRadius: CGFloat = 6,
+        cornerRadius: KeylooTheme.CornerRadiusToken = .control,
         isSelected: Bool = false,
         minWidth: CGFloat? = nil,
         minHeight: CGFloat = 24,
@@ -330,7 +332,7 @@ public struct InteractiveSubtleButtonStyle: ButtonStyle {
             isFocusedOverride: isFocusedOverride,
             focusRingColor: focusRingColor
         ) { state in
-            let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            let shape = cornerRadius.shape
             let bgFill = InteractiveButtonVisuals.standardBackgroundFill(
                 isSelected: isSelected,
                 isHovered: state.activeHover,
@@ -353,14 +355,14 @@ public struct InteractiveSubtleButtonStyle: ButtonStyle {
 /// Shared interactive button style for compact icon buttons (search clear, hotkey clear).
 /// Enforces at least a 24×24 pt rectangular hit target (WCAG 2.2 SC 2.5.8).
 public struct InteractiveIconButtonStyle: ButtonStyle {
-    private let cornerRadius: CGFloat
+    private let cornerRadius: KeylooTheme.CornerRadiusToken
     private let minWidth: CGFloat
     private let minHeight: CGFloat
     private let ringPadding: CGFloat
     private let isFocusedOverride: Bool?
 
     public init(
-        cornerRadius: CGFloat = 6,
+        cornerRadius: KeylooTheme.CornerRadiusToken = .control,
         minWidth: CGFloat = 24,
         minHeight: CGFloat = 24,
         ringPadding: CGFloat = 0,
@@ -380,7 +382,7 @@ public struct InteractiveIconButtonStyle: ButtonStyle {
             isFocusedOverride: isFocusedOverride,
             focusRingPadding: ringPadding
         ) { state in
-            let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            let shape = cornerRadius.shape
             let bgFill = InteractiveButtonVisuals.standardBackgroundFill(
                 isSelected: false,
                 isHovered: state.activeHover,
@@ -400,12 +402,12 @@ public struct InteractiveIconButtonStyle: ButtonStyle {
 
 /// Shared interactive button style for removable token chips (e.g. date format tokens).
 public struct InteractiveChipButtonStyle: ButtonStyle {
-    private let cornerRadius: CGFloat
+    private let cornerRadius: KeylooTheme.CornerRadiusToken
     private let minHeight: CGFloat
     private let isFocusedOverride: Bool?
 
     public init(
-        cornerRadius: CGFloat = 5,
+        cornerRadius: KeylooTheme.CornerRadiusToken = .pill,
         minHeight: CGFloat = 24,
         isFocused: Bool? = nil
     ) {
@@ -434,13 +436,13 @@ public struct InteractiveChipButtonStyle: ButtonStyle {
 /// Guarantees a full rectangular hit target, hover/pressed highlights, and high-contrast focus rings.
 public struct InteractiveRowButtonStyle: ButtonStyle {
     private let isSelected: Bool
-    private let cornerRadius: CGFloat
+    private let cornerRadius: KeylooTheme.CornerRadiusToken
     private let prominence: InteractiveRowProminence
     private let isFocusedOverride: Bool?
 
     public init(
         isSelected: Bool = false,
-        cornerRadius: CGFloat = 6,
+        cornerRadius: KeylooTheme.CornerRadiusToken = .control,
         prominence: InteractiveRowProminence = .standard,
         isFocused: Bool? = nil
     ) {
@@ -460,7 +462,7 @@ public struct InteractiveRowButtonStyle: ButtonStyle {
                 isSelected: isSelected
             )
         ) { state in
-            let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            let shape = cornerRadius.shape
             let bgFill = InteractiveButtonVisuals.rowBackgroundFill(
                 prominence: prominence,
                 isSelected: isSelected,
@@ -491,7 +493,7 @@ extension ButtonStyle where Self == InteractivePillButtonStyle {
     }
 
     public static func interactivePill(
-        cornerRadius: CGFloat = 7,
+        cornerRadius: KeylooTheme.CornerRadiusToken = .control,
         tone: InteractiveControlTone = .neutral,
         isHighlighted: Bool = false,
         minHeight: CGFloat = 24,
@@ -513,7 +515,7 @@ extension ButtonStyle where Self == InteractiveSubtleButtonStyle {
     }
 
     public static func interactiveSubtle(
-        cornerRadius: CGFloat = 6,
+        cornerRadius: KeylooTheme.CornerRadiusToken = .control,
         isSelected: Bool = false,
         minWidth: CGFloat? = nil,
         minHeight: CGFloat = 24,
@@ -537,7 +539,7 @@ extension ButtonStyle where Self == InteractiveIconButtonStyle {
     }
 
     public static func interactiveIcon(
-        cornerRadius: CGFloat = 6,
+        cornerRadius: KeylooTheme.CornerRadiusToken = .control,
         minWidth: CGFloat = 24,
         minHeight: CGFloat = 24,
         ringPadding: CGFloat = 0,
@@ -559,7 +561,7 @@ extension ButtonStyle where Self == InteractiveChipButtonStyle {
     }
 
     public static func interactiveChip(
-        cornerRadius: CGFloat = 5,
+        cornerRadius: KeylooTheme.CornerRadiusToken = .pill,
         minHeight: CGFloat = 24,
         isFocused: Bool? = nil
     ) -> InteractiveChipButtonStyle {
@@ -578,7 +580,7 @@ extension ButtonStyle where Self == InteractiveRowButtonStyle {
 
     public static func interactiveRow(
         isSelected: Bool = false,
-        cornerRadius: CGFloat = 6,
+        cornerRadius: KeylooTheme.CornerRadiusToken = .control,
         prominence: InteractiveRowProminence = .standard,
         isFocused: Bool? = nil
     ) -> InteractiveRowButtonStyle {

@@ -302,7 +302,12 @@ private struct ToastOverlayView: View {
                         Button(actionTitle) {
                             action()
                         }
-                        .buttonStyle(.interactiveSubtle(cornerRadius: 5, focusRingColor: KeylooTheme.onAccentText))
+                        .buttonStyle(
+                            .interactiveSubtle(
+                                cornerRadius: .pill,
+                                focusRingColor: KeylooTheme.focusRingOnAccent
+                            )
+                        )
                         .font(KeylooTypography.calloutSemibold)
                         .foregroundColor(KeylooTheme.toastActionText)
                         .accessibilityLabel(actionTitle)
@@ -485,7 +490,13 @@ private struct ImportConfirmationSheet: View {
                                     }
                                     .padding(8)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(RoundedRectangle(cornerRadius: 6).fill(KeylooTheme.warningSubtleFill))
+                                    .background(
+                                        RoundedRectangle(
+                                            cornerRadius: KeylooTheme.CornerRadius.control,
+                                            style: .continuous
+                                        )
+                                        .fill(KeylooTheme.warningSubtleFill)
+                                    )
                                 }
                             }
                         }
@@ -512,7 +523,13 @@ private struct ImportConfirmationSheet: View {
                                     }
                                     .padding(8)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(RoundedRectangle(cornerRadius: 6).fill(KeylooTheme.warningSubtleFill))
+                                    .background(
+                                        RoundedRectangle(
+                                            cornerRadius: KeylooTheme.CornerRadius.control,
+                                            style: .continuous
+                                        )
+                                        .fill(KeylooTheme.warningSubtleFill)
+                                    )
                                 }
                             }
                         }
@@ -676,8 +693,7 @@ private struct ImportConfirmationSheet: View {
         content()
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: NSColor.controlBackgroundColor)))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(nsColor: NSColor.separatorColor), lineWidth: 0.6))
+            .keylooCardSurface()
     }
 
     @ViewBuilder

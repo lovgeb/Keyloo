@@ -90,7 +90,7 @@ public struct SearchableAppPickerView: View {
                 .padding(.horizontal, 6)
                 .padding(.vertical, 4)
             }
-            .buttonStyle(.interactiveRow(cornerRadius: 6))
+            .buttonStyle(.interactiveRow)
         }
     }
 
@@ -113,7 +113,7 @@ public struct SearchableAppPickerView: View {
                 ) {
                     searchText = ""
                 }
-                .buttonStyle(.interactiveIcon(cornerRadius: 6))
+                .buttonStyle(.interactiveIcon)
             }
         }
         .padding(.horizontal, 8)
@@ -153,7 +153,7 @@ public struct SearchableAppPickerView: View {
             .padding(.horizontal, 6)
             .padding(.vertical, 4)
         }
-        .buttonStyle(.interactiveRow(isSelected: isSelected, cornerRadius: 6))
+        .buttonStyle(.interactiveRow(isSelected: isSelected))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 

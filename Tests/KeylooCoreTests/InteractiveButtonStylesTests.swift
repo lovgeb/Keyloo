@@ -214,7 +214,7 @@ final class InteractiveButtonStylesTests: XCTestCase {
                 isHovered: true,
                 isPressed: false
             ),
-            Color.white.opacity(0.08)
+            KeylooTheme.onAccentHoverOverlay
         )
         XCTAssertEqual(
             InteractiveButtonVisuals.rowSelectedFilledOverlay(
@@ -223,7 +223,7 @@ final class InteractiveButtonStylesTests: XCTestCase {
                 isHovered: true,
                 isPressed: true
             ),
-            Color.black.opacity(0.16)
+            KeylooTheme.onAccentPressedOverlay
         )
         XCTAssertEqual(
             InteractiveButtonVisuals.rowSelectedFilledOverlay(
@@ -235,10 +235,10 @@ final class InteractiveButtonStylesTests: XCTestCase {
             .clear
         )
 
-        // Focus ring uses onAccentText only on selected .filled rows
+        // Focus ring uses focusRingOnAccent only on selected .filled rows
         XCTAssertEqual(
             InteractiveButtonVisuals.rowFocusRingColor(prominence: .filled, isSelected: true),
-            KeylooTheme.onAccentText
+            KeylooTheme.focusRingOnAccent
         )
         XCTAssertEqual(
             InteractiveButtonVisuals.rowFocusRingColor(prominence: .filled, isSelected: false),
@@ -429,7 +429,7 @@ final class InteractiveButtonStylesTests: XCTestCase {
     func testPublicButtonStyleAPIsRemainConstructible() {
         _ = InteractivePillButtonStyle()
         _ = InteractivePillButtonStyle(
-            cornerRadius: 8,
+            cornerRadius: .control,
             tone: .accent,
             isHighlighted: true,
             minHeight: 28,
@@ -437,18 +437,31 @@ final class InteractiveButtonStylesTests: XCTestCase {
         )
         _ = InteractiveSubtleButtonStyle()
         _ = InteractiveSubtleButtonStyle(
-            cornerRadius: 6,
+            cornerRadius: .pill,
             isSelected: true,
             minWidth: 40,
             minHeight: 24,
             isFocused: false,
-            focusRingColor: KeylooTheme.onAccentText
+            focusRingColor: KeylooTheme.focusRingOnAccent
         )
         _ = InteractiveIconButtonStyle()
-        _ = InteractiveIconButtonStyle(cornerRadius: 6, minWidth: 24, minHeight: 24, ringPadding: 2, isFocused: nil)
+        _ = InteractiveIconButtonStyle(
+            cornerRadius: .capsule,
+            minWidth: 24,
+            minHeight: 24,
+            ringPadding: 2,
+            isFocused: nil
+        )
         _ = InteractiveChipButtonStyle()
-        _ = InteractiveChipButtonStyle(cornerRadius: 5, minHeight: 24, isFocused: true)
+        _ = InteractiveChipButtonStyle(cornerRadius: .pill, minHeight: 24, isFocused: true)
         _ = InteractiveRowButtonStyle()
-        _ = InteractiveRowButtonStyle(isSelected: true, cornerRadius: 6, prominence: .filled, isFocused: false)
+        _ = InteractiveRowButtonStyle(isSelected: true, cornerRadius: .control, prominence: .filled, isFocused: false)
+
+        _ = KeylooInputSurfaceModifier()
+        _ = KeylooInputSurfaceModifier(cornerRadius: .pill, isHighlighted: true)
+        _ = KeylooFloatingPanelSurfaceModifier()
+        _ = KeylooFloatingPanelSurfaceModifier(cornerRadius: .floatingPanel, isEmphasized: true, lineWidth: .active)
+        _ = AccessibleFocusRingModifier(isFocused: true)
+        _ = AccessibleFocusRingModifier(isFocused: true, cornerRadius: .capsule, lineWidth: .prominent)
     }
 }

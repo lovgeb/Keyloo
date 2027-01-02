@@ -408,4 +408,55 @@ public enum KeylooColorPalette {
         lightHighContrast: SRGBColor(hex: 0xFFFFFF, alpha: 0.92),
         darkHighContrast: SRGBColor(hex: 0x000000, alpha: 0.50)
     )
+
+    // MARK: - On-Accent Interactive & Badge Tokens
+
+    /// Subtle highlight overlay when hovering a selected `.filled` accent row.
+    /// Preserves WCAG 2.2 AA (>= 4.5:1) in standard mode and AAA (>= 7.0:1) in High Contrast
+    /// for both `onAccentText` and `selectedRowSubtitle` over `accentFill`.
+    public static let onAccentHoverOverlay = DynamicSRGBColor(
+        standard: SRGBColor(hex: 0xFFFFFF, alpha: 0.08),
+        highContrast: SRGBColor(hex: 0xFFFFFF, alpha: 0.07)
+    )
+
+    /// Subtle darkening overlay when pressing a selected `.filled` accent row.
+    /// Deepens contrast for `onAccentText` and `selectedRowSubtitle` over `accentFill`.
+    public static let onAccentPressedOverlay = DynamicSRGBColor(
+        standard: SRGBColor(hex: 0x000000, alpha: 0.16),
+        highContrast: SRGBColor(hex: 0x000000, alpha: 0.22)
+    )
+
+    /// Unified adaptive border stroke for keycap and status badges rendered on `accentFill` surfaces.
+    /// - Standard: 32% white over `accentFill` / `selectedRowPillFill`
+    /// - High Contrast: 85% white (7.51:1 on `accentFill` HC, 9.31:1 on `selectedRowPillFill` HC)
+    public static let onAccentBadgeBorder = DynamicSRGBColor(
+        standard: SRGBColor(hex: 0xFFFFFF, alpha: 0.32),
+        highContrast: SRGBColor(hex: 0xFFFFFF, alpha: 0.85)
+    )
+
+    // MARK: - Subtle Neutral Chrome & Separator Tokens
+
+    /// Subtle neutral surface fill for header/footer chrome bars in windows and floating panels.
+    public static let subtleSurfaceFill = DynamicSRGBColor(
+        light: SRGBColor(hex: 0xFFFFFF, alpha: 0.50),
+        dark: SRGBColor(hex: 0xFFFFFF, alpha: 0.04),
+        lightHighContrast: SRGBColor(hex: 0xFFFFFF, alpha: 0.65),
+        darkHighContrast: SRGBColor(hex: 0xFFFFFF, alpha: 0.06)
+    )
+
+    /// Subtle neutral pill/capsule fill for inline step indices and app scope badges.
+    public static let subtleSeparatorFill = DynamicSRGBColor(
+        light: SRGBColor(hex: 0x000000, alpha: 0.07),
+        dark: SRGBColor(hex: 0xFFFFFF, alpha: 0.10),
+        lightHighContrast: SRGBColor(hex: 0x000000, alpha: 0.11),
+        darkHighContrast: SRGBColor(hex: 0xFFFFFF, alpha: 0.14)
+    )
+
+    /// Subtle neutral hairline stroke for standard-contrast card borders.
+    public static let subtleSeparator = DynamicSRGBColor(
+        light: SRGBColor(hex: 0x000000, alpha: 0.12),
+        dark: SRGBColor(hex: 0xFFFFFF, alpha: 0.14),
+        lightHighContrast: SRGBColor(hex: 0x000000, alpha: 0.20),
+        darkHighContrast: SRGBColor(hex: 0xFFFFFF, alpha: 0.24)
+    )
 }
