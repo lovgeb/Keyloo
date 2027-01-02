@@ -9,6 +9,8 @@ public final class MacroLibraryStore: ObservableObject {
     @Published public var lastRecordedMacroID: UUID?
     @Published public var availableShortcuts: [String] = []
 
+    @Published public var isPreparingImport: Bool = false
+    @Published public var preparingImportSourceName: String?
     @Published public var pendingImportPlan: MacroImportPlan?
     @Published public var pendingImportSourceName: String?
 

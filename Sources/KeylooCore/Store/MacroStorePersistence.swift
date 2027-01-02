@@ -10,17 +10,36 @@ public enum MacroStoreError: LocalizedError, Equatable {
     case bundleTooLarge(sizeBytes: Int, maxBytes: Int)
     case tooManyMacrosInBundle(count: Int, maxCount: Int)
     case unsupportedBundleFileType
+    case invalidBundleFormat(reason: String)
+    case unreadableBundleFile(reason: String)
 
     public var errorDescription: String? {
         switch self {
         case .bundleTooLarge(let sizeBytes, let maxBytes):
-            let maxMB = max(1, maxBytes / (1024 * 1024))
-            return "Macro bundle is too large (\(sizeBytes) bytes; maximum allowed is \(maxMB) MB)."
+            let actualSize = Self.formatMegabyteSize(sizeBytes)
+            let maxSize = Self.formatMegabyteSize(maxBytes)
+            return "This macro bundle is too large (\(actualSize); maximum allowed is \(maxSize)). "
+                + "Export fewer macros per file and try again."
         case .tooManyMacrosInBundle(let count, let maxCount):
-            return "Macro bundle contains too many macros (\(count); maximum allowed is \(maxCount))."
+            return "This macro bundle contains \(count) macros (maximum allowed is \(maxCount)). "
+                + "Split your macros into smaller bundles and try again."
         case .unsupportedBundleFileType:
-            return "Macro bundle must be a regular file (symlinks, directories, and special files are not supported)."
+            return "This item cannot be imported because it is not a regular file. "
+                + "Choose a saved .keyloo, .keysmith, or .json file."
+        case .invalidBundleFormat(let reason):
+            return "\(reason) Export a fresh .keyloo or .keysmith bundle and try importing again."
+        case .unreadableBundleFile(let reason):
+            return "\(reason) Check that the file exists and you have permission to read it, then try again."
         }
+    }
+
+    private static func formatMegabyteSize(_ bytes: Int) -> String {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = .binary
+        formatter.allowedUnits = [.useMB, .useGB]
+        formatter.includesUnit = true
+        formatter.isAdaptive = true
+        return formatter.string(fromByteCount: Int64(max(0, bytes)))
     }
 }
 
@@ -201,7 +220,15 @@ public struct MacroStorePersistence: Sendable {
     /// Loads either a native `.keyloo` bundle or a `.keysmith` macro library, enforcing regular-file,
     /// bundle size (`MacroLimits.maxBundleFileSizeBytes`), and macro count (`MacroLimits.maxMacrosPerBundle`) limits.
     public func loadImportBundle(from url: URL) throws -> LoadedMacroBundle {
-        let data = try Self.readBoundedBundleData(from: url)
+        let data: Data
+        do {
+            data = try Self.readBoundedBundleData(from: url)
+        } catch let storeError as MacroStoreError {
+            throw storeError
+        } catch {
+            throw Self.mapImportReadError(error)
+        }
+
         let ext = url.pathExtension.lowercased()
 
         if ext == "keysmith" {
@@ -238,7 +265,47 @@ public struct MacroStorePersistence: Sendable {
                     unsupportedActionWarnings: keysmithResult.unsupportedActionWarnings
                 )
             }
-            throw keylooError
+            throw Self.mapImportDecodeError(keylooError)
+        }
+    }
+
+    private static func mapImportReadError(_ error: Error) -> MacroStoreError {
+        let nsError = error as NSError
+        if nsError.domain == NSPOSIXErrorDomain {
+            switch Int32(nsError.code) {
+            case ENOENT:
+                return .unreadableBundleFile(reason: "The selected macro file could not be found.")
+            case EACCES, EPERM:
+                return .unreadableBundleFile(reason: "Keyloo does not have permission to read the selected file.")
+            default:
+                break
+            }
+        }
+        return .unreadableBundleFile(reason: "Keyloo could not read the selected macro file.")
+    }
+
+    private static func mapImportDecodeError(_ error: Error) -> MacroStoreError {
+        guard let decodingError = error as? DecodingError else {
+            return .invalidBundleFormat(reason: "This file is not a valid Keyloo macro bundle.")
+        }
+        switch decodingError {
+        case .dataCorrupted:
+            return .invalidBundleFormat(reason: "This file is damaged or not valid JSON.")
+        case .keyNotFound(let key, _):
+            return .invalidBundleFormat(
+                reason: "This file is missing required macro data (\"\(key.stringValue)\") "
+                    + "and is not a valid Keyloo bundle."
+            )
+        case .typeMismatch:
+            return .invalidBundleFormat(
+                reason: "This file has an unexpected structure and is not a valid Keyloo bundle."
+            )
+        case .valueNotFound:
+            return .invalidBundleFormat(
+                reason: "This file is missing required values and is not a valid Keyloo bundle."
+            )
+        @unknown default:
+            return .invalidBundleFormat(reason: "This file is not a valid Keyloo macro bundle.")
         }
     }
 

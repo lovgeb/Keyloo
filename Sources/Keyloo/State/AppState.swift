@@ -181,22 +181,23 @@ public final class AppState {
         let urlTriggerSecret: String?
     }
 
-    private struct PendingImportContext: Sendable {
+    internal struct PendingImportContext: Sendable {
         let loadedBundle: LoadedMacroBundle
         let installedBundleIDs: Set<String>
         let allowedBrowserBundleIDs: Set<String>
         let sourceName: String
     }
 
-    private var pendingImportContext: PendingImportContext?
+    internal var pendingImportContext: PendingImportContext?
     private let abortableModeFlag = AbortableModeFlag()
-    private let launchServicesIndex: LaunchServicesAppIndex
-    private let runningAppsStore: RunningAppsStore
+    internal let launchServicesIndex: LaunchServicesAppIndex
+    internal let runningAppsStore: RunningAppsStore
     internal var cancellables = Set<AnyCancellable>()
     private var errorHUDDismissTask: Task<Void, Never>?
     internal var browserScopeNoticeDismissTask: Task<Void, Never>?
     private var isHoveringErrorHUD: Bool = false
-    private var importTask: Task<Void, Never>?
+    internal var importTask: Task<Void, Never>?
+    internal var activeImportRequestID: UUID?
     private var wasRecording: Bool = false
     private var wasRunning: Bool = false
     private var wasWaitingForCyborg: Bool = false
@@ -1583,110 +1584,6 @@ public final class AppState {
             showAlert(title: "Export Failed", message: error.localizedDescription)
         }
     }
-
-    public func promptImportBundle() {
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        var allowedTypes: [UTType] = []
-        if let keylooType = UTType(filenameExtension: "keyloo") {
-            allowedTypes.append(keylooType)
-        }
-        if let keysmithType = UTType(filenameExtension: "keysmith") {
-            allowedTypes.append(keysmithType)
-        }
-        allowedTypes.append(.json)
-        panel.allowedContentTypes = allowedTypes
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        importBundle(from: url)
-    }
-
-    public func importBundle(from url: URL) {
-        importTask?.cancel()
-        let persistence = self.persistence
-        let existingMacros = self.macros
-        let globalActions = self.globalActionDefinitions
-        let sourceName = url.lastPathComponent
-        let launchServicesIndex = self.launchServicesIndex
-        let cachedInstalledNormalized = Set(
-            self.runningAppsStore.allInstalledApps.map { $0.bundleID.lowercased() }
-        )
-
-        importTask = Task { [weak self] in
-            let worker = Task.detached(priority: .userInitiated) {
-                () -> Result<(MacroImportPlan, PendingImportContext), Error>? in
-                do {
-                    let loaded = try persistence.loadImportBundle(from: url)
-                    guard !Task.isCancelled else { return nil }
-
-                    let runningIDs = Set(
-                        NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)
-                    )
-                    var referencedIDs = Set<String>()
-                    for macro in loaded.bundle.macros {
-                        referencedIDs.formUnion(macro.referencedAppBundleIDs)
-                    }
-
-                    var installedIDs = runningIDs
-                    for bundleID in referencedIDs.subtracting(runningIDs) {
-                        guard !Task.isCancelled else { return nil }
-                        if cachedInstalledNormalized.contains(bundleID.lowercased()) {
-                            installedIDs.insert(bundleID)
-                            continue
-                        }
-                        if launchServicesIndex.applicationURL(forBundleIdentifier: bundleID) != nil {
-                            installedIDs.insert(bundleID)
-                        }
-                    }
-                    guard !Task.isCancelled else { return nil }
-
-                    let allowedBrowsers = launchServicesIndex.registeredWebBrowserBundleIDs()
-                    guard !Task.isCancelled else { return nil }
-
-                    let plan = MacroImporter.prepareImport(
-                        bundle: loaded.bundle,
-                        existingMacros: existingMacros,
-                        installedBundleIDs: installedIDs,
-                        globalActions: globalActions,
-                        allowedBrowserBundleIDs: allowedBrowsers,
-                        mode: .importAsCopies,
-                        sourceFormat: loaded.sourceFormat,
-                        duplicateResolutions: [:],
-                        restoreURLTriggerFlags: false,
-                        unsupportedActionWarnings: loaded.unsupportedActionWarnings
-                    )
-                    guard !Task.isCancelled else { return nil }
-                    let context = PendingImportContext(
-                        loadedBundle: loaded,
-                        installedBundleIDs: installedIDs,
-                        allowedBrowserBundleIDs: allowedBrowsers,
-                        sourceName: sourceName
-                    )
-                    return .success((plan, context))
-                } catch {
-                    guard !Task.isCancelled else { return nil }
-                    return .failure(error)
-                }
-            }
-
-            let outcome = await withTaskCancellationHandler {
-                await worker.value
-            } onCancel: {
-                worker.cancel()
-            }
-
-            guard let self, !Task.isCancelled, let outcome else { return }
-            switch outcome {
-            case .success((let plan, let context)):
-                self.pendingImportContext = context
-                self.pendingImportPlan = plan
-                self.pendingImportSourceName = sourceName
-                self.onShowMainWindow?()
-            case .failure(let error):
-                self.showAlert(title: "Import Failed", message: error.localizedDescription)
-            }
-        }
-    }
 }
 
 @MainActor
@@ -1776,87 +1673,5 @@ extension AppState {
         errorHUDDismissTask?.cancel()
         errorHUDDismissTask = nil
         runMacro(macro)
-    }
-}
-
-@MainActor
-extension AppState {
-    public func updatePendingImportOptions(
-        mode: MacroImportMode,
-        duplicateResolutions: [Int: MacroDuplicateResolution],
-        restoreURLTriggerFlags: Bool
-    ) {
-        guard let context = pendingImportContext else { return }
-        let effectiveMode: MacroImportMode = (context.loadedBundle.sourceFormat == .keyloo) ? mode : .importAsCopies
-        let effectiveRestoreURL =
-            (effectiveMode == .restoreBackup && context.loadedBundle.sourceFormat == .keyloo)
-            ? restoreURLTriggerFlags
-            : false
-        let updatedPlan = MacroImporter.prepareImport(
-            bundle: context.loadedBundle.bundle,
-            existingMacros: macros,
-            installedBundleIDs: context.installedBundleIDs,
-            globalActions: globalActionDefinitions,
-            allowedBrowserBundleIDs: context.allowedBrowserBundleIDs,
-            mode: effectiveMode,
-            sourceFormat: context.loadedBundle.sourceFormat,
-            duplicateResolutions: duplicateResolutions,
-            restoreURLTriggerFlags: effectiveRestoreURL,
-            unsupportedActionWarnings: context.loadedBundle.unsupportedActionWarnings
-        )
-        pendingImportPlan = updatedPlan
-    }
-
-    public func confirmPendingImport(keepSafeHotkeys: Bool = true) {
-        guard let plan = pendingImportPlan else { return }
-        pendingImportPlan = nil
-        pendingImportSourceName = nil
-        pendingImportContext = nil
-
-        let previous = macros
-        let next = MacroImporter.applyImportPlan(plan, to: previous, keepSafeHotkeys: keepSafeHotkeys)
-        let activeCount = plan.activeImportCount
-        let replacedCount = plan.replaceCount
-        let skippedCount = plan.skipCount
-
-        if next != previous {
-            let shortcutsChanged =
-                plan.importedMacros.contains { $0.keyboardShortcut != nil }
-                || replacedCount > 0
-            undoRedo.recordUnchecked(previousState: previous)
-            macros = next
-            if shortcutsChanged {
-                libraryStore.incrementShortcutRevision()
-            }
-            persistMacros(syncMacroHotkeys: shortcutsChanged)
-        }
-
-        if let firstActiveID = plan.items.first(where: { $0.resolution != .skip })?.macro.id
-            ?? plan.importedMacros.first?.id
-        {
-            selectedMacroID = firstActiveID
-        }
-
-        if activeCount == 0 {
-            showToast("Skipped all \(skippedCount) macro(s)")
-        } else if replacedCount > 0 || skippedCount > 0 {
-            let addedCount = max(0, activeCount - replacedCount)
-            var parts: [String] = []
-            if addedCount > 0 { parts.append("imported \(addedCount)") }
-            if replacedCount > 0 { parts.append("replaced \(replacedCount)") }
-            if skippedCount > 0 { parts.append("skipped \(skippedCount)") }
-            let summary = parts.joined(separator: ", ")
-            showToast(summary.prefix(1).uppercased() + summary.dropFirst())
-        } else {
-            showToast("Imported \(activeCount) macro(s)")
-        }
-    }
-
-    public func cancelPendingImport() {
-        importTask?.cancel()
-        pendingImportPlan = nil
-        pendingImportSourceName = nil
-        pendingImportContext = nil
-        showToast("Import cancelled")
     }
 }

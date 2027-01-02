@@ -8,11 +8,14 @@ public enum KeysmithImportError: LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .invalidJSON:
-            return "The .keysmith file is not valid JSON."
+            return "This Keysmith file is damaged or not valid JSON. "
+                + "Export a fresh library from Keysmith and try again."
         case .unrecognizedFormat:
-            return "The .keysmith file does not contain a recognized macro library structure."
+            return "This file does not contain a recognized Keysmith macro library. "
+                + "Export a fresh library from Keysmith and try again."
         case .emptyLibrary:
-            return "The .keysmith file does not contain any macros to import."
+            return "This Keysmith file does not contain any macros to import. "
+                + "Export a library with at least one macro and try again."
         }
     }
 }
@@ -144,7 +147,12 @@ public enum KeysmithImportAdapter {
         if let rawActions = dict["actions"] as? [[String: Any]] {
             actions.reserveCapacity(rawActions.count)
             for (actionIndex, rawAction) in rawActions.enumerated() {
-                switch decodeAction(rawAction, macroName: name, stepIndex: actionIndex + 1) {
+                switch decodeAction(
+                    rawAction,
+                    sourceMacroIndex: fallbackIndex,
+                    macroName: name,
+                    stepIndex: actionIndex + 1
+                ) {
                 case .supported(let action):
                     actions.append(action)
                 case .unsupported(let warning):
@@ -179,6 +187,7 @@ public enum KeysmithImportAdapter {
 
     private static func decodeAction(
         _ dict: [String: Any],
+        sourceMacroIndex: Int,
         macroName: String,
         stepIndex: Int
     ) -> DecodedActionOutcome {
@@ -342,6 +351,7 @@ public enum KeysmithImportAdapter {
             let displayType = rawType.isEmpty ? "unknown" : rawType
             return .unsupported(
                 MacroImportUnsupportedActionWarning(
+                    sourceMacroIndex: sourceMacroIndex,
                     macroName: macroName,
                     actionType: displayType,
                     detail:
@@ -355,6 +365,7 @@ public enum KeysmithImportAdapter {
             let displayType = rawType.isEmpty ? "unknown" : rawType
             return .unsupported(
                 MacroImportUnsupportedActionWarning(
+                    sourceMacroIndex: sourceMacroIndex,
                     macroName: macroName,
                     actionType: displayType,
                     detail:
