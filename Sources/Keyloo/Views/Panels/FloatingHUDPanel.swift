@@ -211,11 +211,228 @@ public final class FloatingHUDPanel: FloatingHostingPanel {
     }
 }
 
+public enum HUDActionRole: Equatable, Sendable {
+    case secondary
+    case primary
+}
+
+public struct HUDActionDescriptor: Equatable, Sendable {
+    public let title: String
+    public let role: HUDActionRole
+    public let accessibilityLabel: String
+    public let isDestructive: Bool
+
+    public init(
+        title: String,
+        role: HUDActionRole,
+        accessibilityLabel: String,
+        isDestructive: Bool = false
+    ) {
+        self.title = title
+        self.role = role
+        self.accessibilityLabel = accessibilityLabel
+        self.isDestructive = isDestructive
+    }
+}
+
+/// Shared layout tokens and macOS HIG action-ordering helpers for `FloatingHUDPanel`.
+public enum FloatingHUDLayout {
+    public static let iconTypographyRole: KeylooTypographyRole = .bannerIcon
+
+    /// Places all secondary/dismiss actions to the left of prominent primary actions
+    /// while preserving relative order within each group.
+    public static func orderedActions(_ actions: [HUDActionDescriptor]) -> [HUDActionDescriptor] {
+        let secondary = actions.filter { $0.role == .secondary }
+        let primary = actions.filter { $0.role == .primary }
+        return secondary + primary
+    }
+
+    public static func browserScopeNoticeActions(
+        showsOpenSettingsButton: Bool
+    ) -> [HUDActionDescriptor] {
+        var actions = [
+            HUDActionDescriptor(
+                title: "Dismiss",
+                role: .secondary,
+                accessibilityLabel: "Dismiss browser scope notice"
+            )
+        ]
+        if showsOpenSettingsButton {
+            actions.append(
+                HUDActionDescriptor(
+                    title: "Open Settings",
+                    role: .primary,
+                    accessibilityLabel: "Open macOS Automation Settings"
+                )
+            )
+        }
+        return orderedActions(actions)
+    }
+
+    public static func errorActions(for failure: MacroRunFailure) -> [HUDActionDescriptor] {
+        var actions = [
+            HUDActionDescriptor(
+                title: "Dismiss",
+                role: .secondary,
+                accessibilityLabel: "Dismiss macro error"
+            )
+        ]
+        if failure.errorKind == .accessibilityPermissionMissing {
+            actions.append(
+                HUDActionDescriptor(
+                    title: "Open Settings",
+                    role: .primary,
+                    accessibilityLabel: "Open Accessibility Settings"
+                )
+            )
+        } else {
+            actions.append(
+                HUDActionDescriptor(
+                    title: "Open Macro",
+                    role: .secondary,
+                    accessibilityLabel: "Open \(failure.macroName) in editor"
+                )
+            )
+            actions.append(
+                HUDActionDescriptor(
+                    title: "Retry",
+                    role: .primary,
+                    accessibilityLabel: "Retry \(failure.macroName)"
+                )
+            )
+        }
+        return orderedActions(actions)
+    }
+
+    public static func cyborgWaitActions(continueShortcut: String) -> [HUDActionDescriptor] {
+        orderedActions([
+            HUDActionDescriptor(
+                title: "Abort",
+                role: .secondary,
+                accessibilityLabel: "Abort running macro"
+            ),
+            HUDActionDescriptor(
+                title: "Continue",
+                role: .primary,
+                accessibilityLabel: "Continue macro (\(continueShortcut))"
+            )
+        ])
+    }
+}
+
 private struct HUDContentSizePreferenceKey: PreferenceKey {
     static var defaultValue: CGSize = .zero
 
     static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
         value = nextValue()
+    }
+}
+
+@MainActor
+private struct HUDActionItem: Identifiable {
+    let descriptor: HUDActionDescriptor
+    let handler: @MainActor () -> Void
+
+    var id: String { descriptor.title }
+}
+
+@MainActor
+private struct HUDContentLayout<Leading: View, Content: View>: View {
+    let leadingAlignment: VerticalAlignment
+    let leading: Leading
+    let content: Content
+    var metrics = KeylooScaledMetrics()
+
+    init(
+        leadingAlignment: VerticalAlignment = .top,
+        @ViewBuilder leading: () -> Leading,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.leadingAlignment = leadingAlignment
+        self.leading = leading()
+        self.content = content()
+    }
+
+    var body: some View {
+        HStack(alignment: leadingAlignment, spacing: metrics.sectionSpacing) {
+            leading
+            VStack(alignment: .leading, spacing: metrics.controlSpacing) {
+                content
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+@MainActor
+private struct HUDActionRow<LeadingNote: View>: View {
+    let actions: [HUDActionItem]
+    let leadingNote: LeadingNote
+    var metrics = KeylooScaledMetrics()
+
+    init(
+        actions: [HUDActionItem],
+        @ViewBuilder leadingNote: () -> LeadingNote
+    ) {
+        self.actions = actions
+        self.leadingNote = leadingNote()
+    }
+
+    private var orderedActionItems: [HUDActionItem] {
+        let secondary = actions.filter { $0.descriptor.role == .secondary }
+        let primary = actions.filter { $0.descriptor.role == .primary }
+        return secondary + primary
+    }
+
+    private var buttonsStack: some View {
+        HStack(spacing: metrics.compactSpacing) {
+            ForEach(orderedActionItems) { item in
+                actionButton(for: item)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func actionButton(for item: HUDActionItem) -> some View {
+        if item.descriptor.role == .primary {
+            Button(item.descriptor.title) {
+                item.handler()
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(item.descriptor.isDestructive ? KeylooTheme.recordFill : KeylooTheme.accentFill)
+            .controlSize(.small)
+            .accessibilityLabel(item.descriptor.accessibilityLabel)
+        } else {
+            Button(item.descriptor.title) {
+                item.handler()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .accessibilityLabel(item.descriptor.accessibilityLabel)
+        }
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: metrics.controlSpacing) {
+                leadingNote
+                Spacer(minLength: metrics.compactSpacing)
+                buttonsStack
+            }
+            VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+                leadingNote
+                HStack {
+                    Spacer(minLength: 0)
+                    buttonsStack
+                }
+            }
+        }
+    }
+}
+
+extension HUDActionRow where LeadingNote == EmptyView {
+    init(actions: [HUDActionItem]) {
+        self.init(actions: actions) { EmptyView() }
     }
 }
 
@@ -291,8 +508,7 @@ private struct FloatingHUDView: View {
         )
         .keylooFloatingPanelSurface(
             borderColor: surfaceBorderColor,
-            isEmphasized: isShowingEmphasizedBorder,
-            lineWidth: isShowingEmphasizedBorder ? 1.2 : 0.8
+            isEmphasized: isShowingEmphasizedBorder
         )
         .background(
             GeometryReader { proxy in
@@ -306,53 +522,51 @@ private struct FloatingHUDView: View {
     }
 
     private func browserScopeNoticeContent(_ notice: BrowserScopeNotice) -> some View {
-        VStack(alignment: .leading, spacing: metrics.controlSpacing) {
-            HStack(alignment: .top, spacing: metrics.sectionSpacing) {
-                Image(
-                    systemName: notice.showsOpenSettingsButton
-                        ? "exclamationmark.triangle.fill"
-                        : "info.circle.fill"
-                )
-                .font(KeylooTypography.bannerIcon)
-                .foregroundColor(
-                    notice.showsOpenSettingsButton
-                        ? KeylooTheme.statusWarning
-                        : KeylooTheme.accentText
-                )
-                .padding(.top, 1)
-                .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(notice.title)
-                        .font(KeylooTypography.bodySemibold)
-                        .lineLimit(1)
-                    Text(notice.message)
-                        .font(KeylooTypography.footnote)
-                        .foregroundColor(.secondary)
-                        .lineLimit(3)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-            }
-
-            HStack(spacing: metrics.compactSpacing) {
-                Spacer(minLength: 0)
-                if notice.showsOpenSettingsButton {
-                    Button("Open Settings") {
-                        onOpenAutomationSettings()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(KeylooTheme.accentFill)
-                    .controlSize(.small)
-                    .accessibilityLabel("Open macOS Automation Settings")
-                }
-                Button("Dismiss") {
+        let descriptors = FloatingHUDLayout.browserScopeNoticeActions(
+            showsOpenSettingsButton: notice.showsOpenSettingsButton
+        )
+        let actionItems = descriptors.map { descriptor in
+            HUDActionItem(descriptor: descriptor) {
+                if descriptor.role == .primary {
+                    onOpenAutomationSettings()
+                } else {
                     onDismissBrowserScopeNotice()
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .accessibilityLabel("Dismiss browser scope notice")
             }
+        }
+
+        return VStack(alignment: .leading, spacing: metrics.controlSpacing) {
+            HUDContentLayout(
+                leading: {
+                    Image(
+                        systemName: notice.showsOpenSettingsButton
+                            ? "exclamationmark.triangle.fill"
+                            : "info.circle.fill"
+                    )
+                    .font(KeylooTypography.font(for: FloatingHUDLayout.iconTypographyRole))
+                    .foregroundColor(
+                        notice.showsOpenSettingsButton
+                            ? KeylooTheme.statusWarning
+                            : KeylooTheme.accentText
+                    )
+                    .padding(.top, 1)
+                    .accessibilityHidden(true)
+                },
+                content: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(notice.title)
+                            .font(KeylooTypography.bodySemibold)
+                            .lineLimit(1)
+                        Text(notice.message)
+                            .font(KeylooTypography.footnote)
+                            .foregroundColor(.secondary)
+                            .lineLimit(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            )
+
+            HUDActionRow(actions: actionItems)
         }
     }
 
@@ -363,37 +577,21 @@ private struct FloatingHUDView: View {
             .foregroundColor(.secondary)
             .lineLimit(1)
 
-        let actionButtons = HStack(spacing: metrics.compactSpacing) {
-            Button("Dismiss") {
-                onDismissFailure()
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .accessibilityLabel("Dismiss macro error")
-
-            if failure.errorKind == .accessibilityPermissionMissing {
-                Button("Open Settings") {
+        let descriptors = FloatingHUDLayout.errorActions(for: failure)
+        let actionItems = descriptors.map { descriptor in
+            HUDActionItem(descriptor: descriptor) {
+                switch descriptor.title {
+                case "Dismiss":
+                    onDismissFailure()
+                case "Open Settings":
                     onOpenAccessibility()
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(KeylooTheme.accentFill)
-                .controlSize(.small)
-                .accessibilityLabel("Open Accessibility Settings")
-            } else {
-                Button("Open Macro") {
+                case "Open Macro":
                     onInspectFailure(failure)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .accessibilityLabel("Open \(failure.macroName) in editor")
-
-                Button("Retry") {
+                case "Retry":
                     onRetryFailure(failure)
+                default:
+                    break
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(KeylooTheme.accentFill)
-                .controlSize(.small)
-                .accessibilityLabel("Retry \(failure.macroName)")
             }
         }
 
@@ -401,53 +599,43 @@ private struct FloatingHUDView: View {
             .font(KeylooTypography.callout)
             .foregroundColor(.primary)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.leading, 30)
         let maxMessageHeight = max(KeylooLayoutBounds.hudMinHeight, maxPanelHeight() - 128)
 
         return VStack(alignment: .leading, spacing: metrics.controlSpacing) {
-            HStack(alignment: .top, spacing: metrics.sectionSpacing) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(KeylooTypography.bannerIcon)
-                    .foregroundColor(KeylooTheme.recordIcon)
-                    .padding(.top, 1)
-                    .accessibilityHidden(true)
+            HUDContentLayout(
+                leading: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(KeylooTypography.font(for: FloatingHUDLayout.iconTypographyRole))
+                        .foregroundColor(KeylooTheme.recordIcon)
+                        .padding(.top, 1)
+                        .accessibilityHidden(true)
+                },
+                content: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(failure.macroName)
+                            .font(KeylooTypography.bodySemibold)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(stepSubtitle)
+                            .font(KeylooTypography.footnote)
+                            .foregroundColor(.secondary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(failure.macroName)
-                        .font(KeylooTypography.bodySemibold)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(stepSubtitle)
-                        .font(KeylooTypography.footnote)
-                        .foregroundColor(.secondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-            }
-
-            ViewThatFits(in: .vertical) {
-                messageText
-                ScrollView {
-                    messageText
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .frame(maxHeight: maxMessageHeight)
-            }
-
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: metrics.controlSpacing) {
-                    hoverHint
-                    Spacer(minLength: metrics.compactSpacing)
-                    actionButtons
-                }
-                VStack(alignment: .leading, spacing: metrics.compactSpacing) {
-                    hoverHint
-                    HStack {
-                        Spacer(minLength: 0)
-                        actionButtons
+                    ViewThatFits(in: .vertical) {
+                        messageText
+                        ScrollView {
+                            messageText
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: maxMessageHeight)
                     }
                 }
+            )
+
+            HUDActionRow(actions: actionItems) {
+                hoverHint
             }
             .padding(.top, 2)
         }
@@ -461,17 +649,21 @@ private struct FloatingHUDView: View {
     }
 
     private func toastContent(_ message: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "info.circle.fill")
-                .font(KeylooTypography.controlIcon)
-                .foregroundColor(KeylooTheme.accentText)
-                .accessibilityHidden(true)
-            Text(message)
-                .font(KeylooTypography.calloutMedium)
-                .lineLimit(3)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
+        HUDContentLayout(
+            leadingAlignment: .center,
+            leading: {
+                Image(systemName: "info.circle.fill")
+                    .font(KeylooTypography.font(for: FloatingHUDLayout.iconTypographyRole))
+                    .foregroundColor(KeylooTheme.accentText)
+                    .accessibilityHidden(true)
+            },
+            content: {
+                Text(message)
+                    .font(KeylooTypography.calloutMedium)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        )
     }
 
     private var recordingContent: some View {
@@ -484,7 +676,7 @@ private struct FloatingHUDView: View {
                 Text("Recording Macro")
                     .font(KeylooTypography.bodySemibold)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("\(recorder.liveActionCount) step(s) captured")
+                Text("\(FloatingPanelChrome.stepCountLabel(recorder.liveActionCount)) captured")
                     .font(KeylooTypography.footnote)
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -566,19 +758,15 @@ private struct FloatingHUDView: View {
             ? "Press Return or \(continueShortcut) to continue"
             : "Press \(continueShortcut) to continue"
 
-        let actionButtons = HStack(spacing: metrics.controlSpacing) {
-            Button("Abort") {
-                runner.abort()
+        let descriptors = FloatingHUDLayout.cyborgWaitActions(continueShortcut: continueShortcut)
+        let actionItems = descriptors.map { descriptor in
+            HUDActionItem(descriptor: descriptor) {
+                if descriptor.role == .primary {
+                    runner.resumeCyborgWait()
+                } else {
+                    runner.abort()
+                }
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .accessibilityLabel("Abort running macro")
-            Button("Continue") {
-                runner.resumeCyborgWait()
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
-            .accessibilityLabel("Continue macro (\(continueShortcut))")
         }
 
         let promptText = Text(runner.cyborgPrompt.isEmpty ? "Paused for your input" : runner.cyborgPrompt)
@@ -587,38 +775,31 @@ private struct FloatingHUDView: View {
         let maxPromptHeight = max(KeylooLayoutBounds.hudMinHeight, maxPanelHeight() - 104)
 
         return VStack(alignment: .leading, spacing: metrics.controlSpacing) {
-            HStack(alignment: .top, spacing: metrics.controlSpacing) {
-                Image(systemName: "hand.raised.fill")
-                    .font(KeylooTypography.controlIcon)
-                    .foregroundColor(KeylooTheme.accentText)
-                    .accessibilityHidden(true)
-                ViewThatFits(in: .vertical) {
-                    promptText
-                    ScrollView {
+            HUDContentLayout(
+                leading: {
+                    Image(systemName: "hand.raised.fill")
+                        .font(KeylooTypography.font(for: FloatingHUDLayout.iconTypographyRole))
+                        .foregroundColor(KeylooTheme.accentText)
+                        .padding(.top, 1)
+                        .accessibilityHidden(true)
+                },
+                content: {
+                    ViewThatFits(in: .vertical) {
                         promptText
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .frame(maxHeight: maxPromptHeight)
-                }
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: metrics.controlSpacing) {
-                    Text(instructionText)
-                        .font(KeylooTypography.caption)
-                        .foregroundColor(.secondary)
-                    Spacer(minLength: metrics.controlSpacing)
-                    actionButtons
-                }
-                VStack(alignment: .leading, spacing: metrics.controlSpacing) {
-                    Text(instructionText)
-                        .font(KeylooTypography.caption)
-                        .foregroundColor(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    HStack {
-                        Spacer()
-                        actionButtons
+                        ScrollView {
+                            promptText
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: maxPromptHeight)
                     }
                 }
+            )
+
+            HUDActionRow(actions: actionItems) {
+                Text(instructionText)
+                    .font(KeylooTypography.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

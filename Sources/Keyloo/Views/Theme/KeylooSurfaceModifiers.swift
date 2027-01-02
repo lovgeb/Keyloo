@@ -82,46 +82,42 @@ public struct KeylooInputSurfaceModifier: ViewModifier {
 }
 
 /// Renders a floating material panel surface (HUD, Quick Launcher, Conflict Palette,
-/// Repeat sheet) with unified continuous corner radius and adaptive hairline border.
+/// Repeat sheet) with unified continuous corner radius, clipped content, and adaptive hairline border.
 public struct KeylooFloatingPanelSurfaceModifier: ViewModifier {
+    public static let cornerRadius: CGFloat = KeylooTheme.CornerRadius.floatingPanel
+
+    public static func borderWidth(isEmphasized: Bool) -> CGFloat {
+        isEmphasized
+            ? KeylooTheme.BorderWidth.active
+            : KeylooTheme.BorderWidth.hairline
+    }
+
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
-    private let cornerRadius: CGFloat
     private let borderColor: Color?
     private let isEmphasized: Bool
-    private let lineWidth: CGFloat?
 
     public init(
-        cornerRadius: CGFloat = KeylooTheme.CornerRadius.floatingPanel,
         borderColor: Color? = nil,
-        isEmphasized: Bool = false,
-        lineWidth: CGFloat? = nil
+        isEmphasized: Bool = false
     ) {
-        self.cornerRadius = cornerRadius
         self.borderColor = borderColor
         self.isEmphasized = isEmphasized
-        self.lineWidth = lineWidth
     }
 
     public func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
         let resolvedBorderColor: Color = {
             if let borderColor {
                 return colorSchemeContrast == .increased ? borderColor : borderColor.opacity(0.65)
             }
             return KeylooTheme.floatingPanelBorder
         }()
-        let resolvedLineWidth: CGFloat = {
-            if let lineWidth {
-                return lineWidth
-            }
-            return isEmphasized
-                ? KeylooTheme.BorderWidth.active
-                : KeylooTheme.BorderWidth.hairline
-        }()
+        let resolvedLineWidth = Self.borderWidth(isEmphasized: isEmphasized)
 
         content
             .background(shape.fill(.ultraThickMaterial))
+            .clipShape(shape)
             .overlay(shape.strokeBorder(resolvedBorderColor, lineWidth: resolvedLineWidth))
     }
 }
@@ -156,17 +152,13 @@ extension View {
     }
 
     public func keylooFloatingPanelSurface(
-        cornerRadius: CGFloat = KeylooTheme.CornerRadius.floatingPanel,
         borderColor: Color? = nil,
-        isEmphasized: Bool = false,
-        lineWidth: CGFloat? = nil
+        isEmphasized: Bool = false
     ) -> some View {
         modifier(
             KeylooFloatingPanelSurfaceModifier(
-                cornerRadius: cornerRadius,
                 borderColor: borderColor,
-                isEmphasized: isEmphasized,
-                lineWidth: lineWidth
+                isEmphasized: isEmphasized
             )
         )
     }
