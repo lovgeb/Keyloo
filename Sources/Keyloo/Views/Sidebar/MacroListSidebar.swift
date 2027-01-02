@@ -149,62 +149,31 @@ public struct MacroListSidebar: View {
     }
 
     private var emptyLibraryState: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "bolt.fill")
-                .font(KeylooTypography.bannerIcon)
-                .foregroundColor(.secondary)
-                .frame(width: 40, height: 40)
-                .keylooCardSurface()
-                .accessibilityHidden(true)
-
-            SectionHeading(
-                "No macros yet",
-                font: KeylooTypography.sectionHeader,
-                level: .h2
-            )
-
-            Text("Click New or Record New below to create your first macro.")
-                .font(KeylooTypography.callout)
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.horizontal, 20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        KeylooEmptyStateView(
+            systemImage: "bolt.fill",
+            title: "No macros yet",
+            message: "Click New or Record New below to create your first macro.",
+            headingLevel: .h2,
+            spacing: 8
+        )
     }
 
     private var emptySearchState: some View {
         let trimmedQuery = searchStore.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        return VStack(spacing: 8) {
-            Image(systemName: "magnifyingglass")
-                .font(KeylooTypography.bannerIcon)
-                .foregroundColor(.secondary)
-                .frame(width: 40, height: 40)
-                .keylooCardSurface()
-                .accessibilityHidden(true)
-
-            SectionHeading(
-                "No matching macros",
-                font: KeylooTypography.sectionHeader,
-                level: .h2
-            )
-
-            Text("No macros match \"\(trimmedQuery)\".")
-                .font(KeylooTypography.callout)
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-
+        return KeylooEmptyStateView(
+            systemImage: "magnifyingglass",
+            title: "No matching macros",
+            message: "No macros match \"\(trimmedQuery)\".",
+            headingLevel: .h2,
+            spacing: 8
+        ) {
             Button("Clear Search") {
                 searchStore.searchQuery = ""
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
-            .padding(.top, 4)
         }
-        .padding(.horizontal, 20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func moveMacro(_ macro: Macro, offset: Int) {

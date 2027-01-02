@@ -108,4 +108,14 @@ public enum KeylooLayoutBounds {
     public static let runHistoryPopoverMaxWidth: CGFloat = 420
     public static let runHistoryPopoverListMinHeight: CGFloat = 120
     public static let runHistoryPopoverListMaxHeight: CGFloat = 320
+
+    // MARK: - Toast Overlay
+    public static let toastMaxWidth: CGFloat = 460
+    public static let toastDefaultBottomMargin: CGFloat = 16
+    public static let toastFooterGap: CGFloat = 12
+
+    public static func toastBottomPadding(footerHeight: CGFloat) -> CGFloat {
+        guard footerHeight > 0 else { return toastDefaultBottomMargin }
+        return footerHeight + toastFooterGap
+    }
 }

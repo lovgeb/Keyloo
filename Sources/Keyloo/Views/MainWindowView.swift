@@ -6,29 +6,37 @@ import SwiftUI
 @MainActor
 public struct MainWindowView: View {
     private let appState: AppState
+    @State private var detailFooterHeight: CGFloat = 0
 
     public init(appState: AppState) {
         self.appState = appState
     }
 
     public var body: some View {
-        ZStack(alignment: .bottom) {
-            NavigationSplitView {
-                MacroListSidebar(appState: appState)
-                    .navigationSplitViewColumnWidth(min: 258, ideal: 296, max: 360)
-            } detail: {
-                VStack(spacing: 0) {
-                    PermissionBannerContainer(permissions: appState.permissions)
-                    StoreStatusBannersContainer(appState: appState, libraryStore: appState.libraryStore)
-                    DetailContentContainer(
-                        appState: appState,
-                        selectionStore: appState.selectionStore,
-                        libraryStore: appState.libraryStore
-                    )
+        NavigationSplitView {
+            MacroListSidebar(appState: appState)
+                .navigationSplitViewColumnWidth(min: 258, ideal: 296, max: 360)
+        } detail: {
+            VStack(spacing: 0) {
+                PermissionBannerContainer(permissions: appState.permissions)
+                StoreStatusBannersContainer(appState: appState, libraryStore: appState.libraryStore)
+                DetailContentContainer(
+                    appState: appState,
+                    selectionStore: appState.selectionStore,
+                    libraryStore: appState.libraryStore
+                )
+            }
+            .onPreferenceChange(DetailFooterHeightPreferenceKey.self) { height in
+                if abs(detailFooterHeight - height) > 0.5 {
+                    detailFooterHeight = height
                 }
             }
-
-            ToastOverlayView(feedbackStore: appState.feedbackStore)
+            .overlay(alignment: .bottom) {
+                ToastOverlayView(
+                    feedbackStore: appState.feedbackStore,
+                    bottomClearance: detailFooterHeight
+                )
+            }
         }
         .background {
             ImportSheetPresenter(appState: appState, libraryStore: appState.libraryStore)
@@ -102,6 +110,16 @@ private struct StoreStatusBannersContainer: View {
 
     @ViewBuilder
     private var blockedActionButtons: some View {
+        Button("Resume Saving") {
+            appState.acceptRecoveryAndResumeSaving()
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.small)
+        Button("Retry Load") {
+            appState.retryLoadMacros()
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
         if libraryStore.storeCorruptionBackupURL != nil {
             Button("Reveal Backup") {
                 appState.revealCorruptedBackupInFinder()
@@ -109,16 +127,6 @@ private struct StoreStatusBannersContainer: View {
             .buttonStyle(.bordered)
             .controlSize(.small)
         }
-        Button("Retry Load") {
-            appState.retryLoadMacros()
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-        Button("Resume Saving") {
-            appState.acceptRecoveryAndResumeSaving()
-        }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.small)
         Button("Reset Defaults") {
             appState.resetStoreToStarterDefaults()
         }
@@ -217,7 +225,7 @@ private struct StoreStatusBannersContainer: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 8)
+            .padding(.vertical, 10)
             .background(KeylooTheme.destructiveSubtleFill)
             .overlay(Divider(), alignment: .bottom)
         }
@@ -236,47 +244,40 @@ private struct DetailContentContainer: View {
         {
             MacroDetailView(appState: appState, macroID: selectedID)
         } else {
-            VStack(spacing: 16) {
-                Image(systemName: "command.square.fill")
-                    .font(KeylooTypography.emptyStateIcon)
-                    .foregroundColor(KeylooTheme.accentFill)
-                SectionHeading(
-                    "Create or record a macro",
-                    font: KeylooTypography.emptyStateTitle,
-                    level: .h1
-                )
-                Text(
-                    "Turn repetitive clicks, keystrokes, text snippets, menus, "
-                        + "and scripts into instant global shortcuts."
-                )
-                .font(KeylooTypography.body)
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 420)
-                HStack(spacing: 12) {
-                    Button {
-                        appState.createMacro()
-                    } label: {
-                        Label("New Macro", systemImage: "plus")
-                    }
-                    .buttonStyle(.borderedProminent)
-
-                    Button {
-                        appState.toggleQuickRecord()
-                    } label: {
-                        Label("Record Macro", systemImage: "record.circle")
-                    }
-                    .buttonStyle(.bordered)
-
-                    Button {
-                        appState.promptImportBundle()
-                    } label: {
-                        Label("Import Macros", systemImage: "square.and.arrow.down")
-                    }
-                    .buttonStyle(.bordered)
+            KeylooEmptyStateView(
+                systemImage: "command.square.fill",
+                title: "Create or record a macro",
+                message: "Turn repetitive clicks, keystrokes, text snippets, menus, "
+                    + "and scripts into instant global shortcuts.",
+                headingLevel: .h1,
+                titleFont: KeylooTypography.emptyStateTitle,
+                messageFont: KeylooTypography.body,
+                messageMaxWidth: 420,
+                horizontalPadding: 24,
+                spacing: 14,
+                actionSpacing: 12
+            ) {
+                Button {
+                    appState.createMacro()
+                } label: {
+                    Label("New Macro", systemImage: "plus")
                 }
+                .buttonStyle(.borderedProminent)
+
+                Button {
+                    appState.toggleQuickRecord()
+                } label: {
+                    Label("Record Macro", systemImage: "record.circle")
+                }
+                .buttonStyle(.bordered)
+
+                Button {
+                    appState.promptImportBundle()
+                } label: {
+                    Label("Import Macros", systemImage: "square.and.arrow.down")
+                }
+                .buttonStyle(.bordered)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(nsColor: NSColor.windowBackgroundColor))
         }
     }
@@ -285,34 +286,52 @@ private struct DetailContentContainer: View {
 @MainActor
 private struct ToastOverlayView: View {
     @ObservedObject var feedbackStore: FeedbackStore
+    let bottomClearance: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let toastShape = RoundedRectangle(
+            cornerRadius: KeylooTheme.CornerRadius.floatingPanel,
+            style: .continuous
+        )
+
         Group {
             if let toast = feedbackStore.statusMessage {
-                HStack(spacing: 14) {
+                HStack(spacing: 12) {
                     Text(toast)
                         .font(KeylooTypography.calloutMedium)
                         .foregroundColor(KeylooTheme.toastText)
                         .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
 
                     if let actionTitle = feedbackStore.statusActionTitle,
                         let action = feedbackStore.statusAction
                     {
-                        Button(actionTitle) {
+                        Button {
                             action()
+                        } label: {
+                            Text(actionTitle)
+                                .padding(.horizontal, 8)
                         }
-                        .buttonStyle(.interactiveSubtle(cornerRadius: 5, focusRingColor: KeylooTheme.onAccentText))
+                        .buttonStyle(
+                            .interactiveSubtle(
+                                cornerRadius: KeylooTheme.CornerRadius.pill,
+                                focusRingColor: KeylooTheme.onAccentText
+                            )
+                        )
                         .font(KeylooTypography.calloutSemibold)
                         .foregroundColor(KeylooTheme.toastActionText)
+                        .fixedSize(horizontal: true, vertical: false)
                         .accessibilityLabel(actionTitle)
                     }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 9)
-                .background(Capsule().fill(KeylooTheme.toastBackground))
+                .background(toastShape.fill(KeylooTheme.toastBackground))
                 .shadow(color: KeylooTheme.toastShadow, radius: 10, y: 4)
-                .padding(.bottom, 56)
+                .frame(maxWidth: KeylooLayoutBounds.toastMaxWidth)
+                .padding(.horizontal, 16)
+                .padding(.bottom, KeylooLayoutBounds.toastBottomPadding(footerHeight: bottomClearance))
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -448,6 +467,7 @@ private struct ImportConfirmationSheet: View {
                             Text(mode.displayName).tag(mode)
                         }
                     }
+                    .labelsHidden()
                     .pickerStyle(.segmented)
 
                     Text(
@@ -485,7 +505,13 @@ private struct ImportConfirmationSheet: View {
                                     }
                                     .padding(8)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(RoundedRectangle(cornerRadius: 6).fill(KeylooTheme.warningSubtleFill))
+                                    .background(
+                                        RoundedRectangle(
+                                            cornerRadius: KeylooTheme.CornerRadius.control,
+                                            style: .continuous
+                                        )
+                                        .fill(KeylooTheme.warningSubtleFill)
+                                    )
                                 }
                             }
                         }
@@ -512,7 +538,13 @@ private struct ImportConfirmationSheet: View {
                                     }
                                     .padding(8)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(RoundedRectangle(cornerRadius: 6).fill(KeylooTheme.warningSubtleFill))
+                                    .background(
+                                        RoundedRectangle(
+                                            cornerRadius: KeylooTheme.CornerRadius.control,
+                                            style: .continuous
+                                        )
+                                        .fill(KeylooTheme.warningSubtleFill)
+                                    )
                                 }
                             }
                         }
@@ -550,7 +582,10 @@ private struct ImportConfirmationSheet: View {
                             }
 
                             if !plan.items.isEmpty {
-                                ForEach(plan.items) { item in
+                                ForEach(Array(plan.items.enumerated()), id: \.element.id) { index, item in
+                                    if index > 0 {
+                                        Divider()
+                                    }
                                     VStack(alignment: .leading, spacing: 4) {
                                         HStack(spacing: 8) {
                                             Text(item.macro.name)
@@ -603,7 +638,10 @@ private struct ImportConfirmationSheet: View {
                                     .padding(.vertical, 3)
                                 }
                             } else {
-                                ForEach(plan.importedMacros) { macro in
+                                ForEach(Array(plan.importedMacros.enumerated()), id: \.element.id) { index, macro in
+                                    if index > 0 {
+                                        Divider()
+                                    }
                                     HStack {
                                         Text(macro.name)
                                             .font(KeylooTypography.calloutMedium)
@@ -676,8 +714,7 @@ private struct ImportConfirmationSheet: View {
         content()
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: NSColor.controlBackgroundColor)))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(nsColor: NSColor.separatorColor), lineWidth: 0.6))
+            .keylooCardSurface()
     }
 
     @ViewBuilder
