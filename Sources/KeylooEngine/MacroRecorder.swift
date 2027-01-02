@@ -87,6 +87,7 @@ public final class MacroRecorder: ObservableObject {
     private let frontmostAppCache = FrontmostAppCache()
     private let keyInspectionGate = KeyInspectionGate()
     private let elementInspector: @Sendable (CGPoint) -> AXInspectResult
+    private let frontWindowTitleProvider: @Sendable (pid_t) -> String?
     private let secureFieldChecker: @Sendable () -> Bool
     private let secureFocusMonitor: SecureFieldFocusMonitor
     private let isSecureEventInputEnabled: @Sendable () -> Bool
@@ -103,6 +104,7 @@ public final class MacroRecorder: ObservableObject {
     ) {
         self.init(
             elementInspector: elementInspector,
+            frontWindowTitleProvider: { AXElementInspector.frontWindowTitle(pid: $0) },
             secureFieldChecker: secureFieldChecker,
             secureFocusMonitor: SecureFieldFocusMonitor(),
             isSecureEventInputEnabled: { SecureTextFieldGuard.isSecureEventInputEnabled() }
@@ -113,6 +115,9 @@ public final class MacroRecorder: ObservableObject {
         elementInspector: @escaping @Sendable (CGPoint) -> AXInspectResult = {
             AXElementInspector.inspectElement(at: $0)
         },
+        frontWindowTitleProvider: @escaping @Sendable (pid_t) -> String? = {
+            AXElementInspector.frontWindowTitle(pid: $0)
+        },
         secureFieldChecker: @escaping @Sendable () -> Bool = {
             SecureTextFieldGuard.isFocusedElementSecureTextField()
         },
@@ -122,6 +127,7 @@ public final class MacroRecorder: ObservableObject {
         }
     ) {
         self.elementInspector = elementInspector
+        self.frontWindowTitleProvider = frontWindowTitleProvider
         self.secureFieldChecker = secureFieldChecker
         self.secureFocusMonitor = secureFocusMonitor
         self.isSecureEventInputEnabled = isSecureEventInputEnabled
@@ -139,6 +145,7 @@ public final class MacroRecorder: ObservableObject {
         let sessionToken = recordingSessionToken
         let ignoreBundleID = self.ignoreBundleID
         let inspectElement = self.elementInspector
+        let fetchFrontWindowTitle = self.frontWindowTitleProvider
         let isSecureField = self.secureFieldChecker
         let isSecureEventInput = self.isSecureEventInputEnabled
         let focusMonitor = self.secureFocusMonitor
@@ -318,19 +325,24 @@ public final class MacroRecorder: ObservableObject {
                 return
             }
             let appRef = AXElementInspector.appReference(from: runningApp)
+            let pid = runningApp.processIdentifier
+            let timestamp = Date().timeIntervalSince1970
             frontmostCache.set(appRef)
             focusMonitor.updateFrontmostApplication(
-                pid: runningApp.processIdentifier,
+                pid: pid,
                 refreshQueue: keyInspectionQueue
             )
-            let event = RecordedRawEvent(
-                timestamp: Date().timeIntervalSince1970,
-                app: appRef,
-                payload: .appActivated(app: appRef, windowTitle: nil)
-            )
-            Task { @MainActor [weak self] in
-                guard let self = self, self.recordingSessionToken == sessionToken else { return }
-                self.append(event)
+            inspectionQueue.async {
+                let resolvedTitle = MacroActionKind.normalizedOptionalWindowTitle(fetchFrontWindowTitle(pid))
+                let event = RecordedRawEvent(
+                    timestamp: timestamp,
+                    app: appRef,
+                    payload: .appActivated(app: appRef, windowTitle: resolvedTitle)
+                )
+                Task { @MainActor [weak self] in
+                    guard let self = self, self.recordingSessionToken == sessionToken else { return }
+                    self.append(event)
+                }
             }
         }
 

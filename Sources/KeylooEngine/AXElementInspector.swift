@@ -287,12 +287,249 @@ public enum AXElementInspector {
         frontWindowElement(pid: pid).flatMap { frame(of: $0) }
     }
 
+    public static func frontWindowTitle(pid: pid_t) -> String? {
+        guard AXIsProcessTrusted(), let window = frontWindowElement(pid: pid) else { return nil }
+        guard let title = copyString(window, kAXTitleAttribute),
+            !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else {
+            return nil
+        }
+        return title
+    }
+
+    public static func windows(pid: pid_t) -> [AXUIElement] {
+        guard AXIsProcessTrusted() else { return [] }
+        let axApp = AXUIElementCreateApplication(pid)
+        return windows(for: axApp, provider: systemProvider)
+    }
+
+    static func windows<Provider: AXAttributeProvider>(
+        for appElement: Provider.Element,
+        provider: Provider
+    ) -> [Provider.Element] {
+        var result = provider.copyElementArray(appElement, kAXWindowsAttribute) ?? []
+        if let focused = provider.copyElement(appElement, kAXFocusedWindowAttribute),
+            !result.contains(where: { provider.isSameElement($0, focused) })
+        {
+            result.insert(focused, at: 0)
+        }
+        if let main = provider.copyElement(appElement, kAXMainWindowAttribute),
+            !result.contains(where: { provider.isSameElement($0, main) })
+        {
+            result.append(main)
+        }
+        return result
+    }
+
+    static func matchWindowIndex(
+        forTitle query: String,
+        in titles: [String?]
+    ) -> Int? {
+        let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedQuery.isEmpty else { return nil }
+
+        // Pass 1: exact case-insensitive match has priority.
+        for (index, rawTitle) in titles.enumerated() {
+            guard let title = rawTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+                !title.isEmpty
+            else { continue }
+            if title.localizedCaseInsensitiveCompare(trimmedQuery) == .orderedSame {
+                return index
+            }
+        }
+
+        // Pass 2: case-insensitive substring match.
+        for (index, rawTitle) in titles.enumerated() {
+            guard let title = rawTitle, !title.isEmpty else { continue }
+            if title.localizedCaseInsensitiveContains(trimmedQuery) {
+                return index
+            }
+        }
+
+        return nil
+    }
+
+    static func findWindow<Provider: AXAttributeProvider>(
+        matchingTitle title: String,
+        in appElement: Provider.Element,
+        provider: Provider
+    ) -> Provider.Element? {
+        let candidates = windows(for: appElement, provider: provider)
+        guard !candidates.isEmpty else { return nil }
+        let titles = candidates.map { window in
+            provider.copyAttribute(window, kAXTitleAttribute) as? String
+        }
+        guard let matchedIndex = matchWindowIndex(forTitle: title, in: titles) else {
+            return nil
+        }
+        return candidates[matchedIndex]
+    }
+
+    public static func findWindow(pid: pid_t, matchingTitle title: String) -> AXUIElement? {
+        guard AXIsProcessTrusted() else { return nil }
+        let axApp = AXUIElementCreateApplication(pid)
+        return findWindow(matchingTitle: title, in: axApp, provider: systemProvider)
+    }
+
+    @discardableResult
+    public static func raiseWindow(_ window: AXUIElement) -> Bool {
+        guard AXIsProcessTrusted() else { return false }
+        let mainStatus = AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+        let raiseStatus = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+        return raiseStatus == .success || mainStatus == .success
+    }
+
+    @discardableResult
+    public static func focusWindow(pid: pid_t, matchingTitle title: String) -> Bool {
+        guard let window = findWindow(pid: pid, matchingTitle: title) else { return false }
+        return raiseWindow(window)
+    }
+
+    public static func windowFrame(pid: pid_t, matchingTitle title: String?) -> CGRect? {
+        guard AXIsProcessTrusted() else { return nil }
+        if let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            guard let window = findWindow(pid: pid, matchingTitle: title) else { return nil }
+            return frame(of: window)
+        }
+        return frontWindowFrame(pid: pid)
+    }
+
     public static func resizeFrontWindow(pid: pid_t, to size: CGSize) {
         guard let window = frontWindowElement(pid: pid) else { return }
         var mutableSize = size
         if let value = AXValueCreate(.cgSize, &mutableSize) {
             AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, value)
         }
+    }
+
+    @discardableResult
+    public static func setWindowFrame(_ window: AXUIElement, to rect: CGRect) -> Bool {
+        guard AXIsProcessTrusted(),
+            rect.origin.x.isFinite,
+            rect.origin.y.isFinite,
+            rect.size.width.isFinite,
+            rect.size.height.isFinite,
+            rect.size.width > 0,
+            rect.size.height > 0
+        else {
+            return false
+        }
+
+        var position = rect.origin
+        var size = rect.size
+        var didSetPosition = false
+        var didSetSize = false
+
+        if let posValue = AXValueCreate(.cgPoint, &position) {
+            let status = AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, posValue)
+            didSetPosition = status == .success
+        }
+        if let sizeValue = AXValueCreate(.cgSize, &size) {
+            let status = AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, sizeValue)
+            didSetSize = status == .success
+        }
+        // Re-apply position after resize in case the window manager clamped origin during sizing.
+        if let posValue = AXValueCreate(.cgPoint, &position) {
+            let status = AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, posValue)
+            didSetPosition = didSetPosition || status == .success
+        }
+        return didSetPosition || didSetSize
+    }
+
+    @discardableResult
+    public static func setWindowFrame(pid: pid_t, matchingTitle title: String?, to rect: CGRect) -> Bool {
+        guard AXIsProcessTrusted() else { return false }
+        let targetWindow: AXUIElement?
+        if let title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            targetWindow = findWindow(pid: pid, matchingTitle: title)
+            if let targetWindow {
+                _ = raiseWindow(targetWindow)
+            }
+        } else {
+            targetWindow = frontWindowElement(pid: pid)
+        }
+        guard let window = targetWindow else { return false }
+        return setWindowFrame(window, to: rect)
+    }
+
+    /// Converts an AppKit (bottom-left origin) rectangle to Accessibility (top-left origin) coordinates.
+    static func axRect(fromAppKitRect rect: CGRect, primaryScreenHeight: CGFloat) -> CGRect {
+        CGRect(
+            x: rect.origin.x,
+            y: primaryScreenHeight - rect.maxY,
+            width: rect.width,
+            height: rect.height
+        )
+    }
+
+    /// Resolves the Accessibility-coordinate visible frame for the display containing `windowFrame`.
+    static func visibleFrame(
+        forWindowFrame windowFrame: CGRect?,
+        screens: [(frame: CGRect, visibleFrame: CGRect)]
+    ) -> CGRect {
+        guard !screens.isEmpty else {
+            return CGRect(x: 0, y: 25, width: 1_440, height: 875)
+        }
+
+        let primaryScreen =
+            screens.first(where: { $0.frame.origin == .zero })
+            ?? screens[0]
+        let primaryHeight = primaryScreen.frame.maxY
+
+        let axScreens = screens.map { screen in
+            (
+                frame: axRect(fromAppKitRect: screen.frame, primaryScreenHeight: primaryHeight),
+                visibleFrame: axRect(fromAppKitRect: screen.visibleFrame, primaryScreenHeight: primaryHeight)
+            )
+        }
+
+        guard let windowFrame,
+            windowFrame.origin.x.isFinite,
+            windowFrame.origin.y.isFinite,
+            windowFrame.size.width.isFinite,
+            windowFrame.size.height.isFinite
+        else {
+            return axScreens[0].visibleFrame
+        }
+
+        var bestVisibleFrame: CGRect?
+        var bestIntersectionArea: CGFloat = 0
+        for screen in axScreens {
+            let intersection = screen.frame.intersection(windowFrame)
+            if !intersection.isNull && !intersection.isEmpty {
+                let area = intersection.width * intersection.height
+                if area > bestIntersectionArea {
+                    bestIntersectionArea = area
+                    bestVisibleFrame = screen.visibleFrame
+                }
+            }
+        }
+        if let bestVisibleFrame {
+            return bestVisibleFrame
+        }
+
+        let windowCenter = CGPoint(x: windowFrame.midX, y: windowFrame.midY)
+        if let containing = axScreens.first(where: { $0.frame.contains(windowCenter) }) {
+            return containing.visibleFrame
+        }
+
+        var closestVisibleFrame = axScreens[0].visibleFrame
+        var closestDistanceSquared = CGFloat.greatestFiniteMagnitude
+        for screen in axScreens {
+            let dx = screen.frame.midX - windowCenter.x
+            let dy = screen.frame.midY - windowCenter.y
+            let distanceSquared = dx * dx + dy * dy
+            if distanceSquared < closestDistanceSquared {
+                closestDistanceSquared = distanceSquared
+                closestVisibleFrame = screen.visibleFrame
+            }
+        }
+        return closestVisibleFrame
+    }
+
+    public static func visibleFrame(forWindowFrame windowFrame: CGRect?) -> CGRect {
+        let screens = NSScreen.screens.map { (frame: $0.frame, visibleFrame: $0.visibleFrame) }
+        return visibleFrame(forWindowFrame: windowFrame, screens: screens)
     }
 
     public static func centerPoint(of element: AXUIElement) -> CGPoint? {

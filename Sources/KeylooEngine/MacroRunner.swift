@@ -12,6 +12,7 @@ public enum MacroRunnerError: LocalizedError, Equatable {
     case menuItemNotFound([String])
     case dockItemNotFound(String)
     case appNotFound(String)
+    case windowNotFound(String)
     case invalidURL(String)
     case invalidBrowser(String)
     case macroNotFound(UUID)
@@ -33,6 +34,8 @@ public enum MacroRunnerError: LocalizedError, Equatable {
             return "Could not find Dock item \"\(name)\"."
         case .appNotFound(let name):
             return "Could not find or launch \"\(name)\"."
+        case .windowNotFound(let title):
+            return "Could not find window \"\(title)\"."
         case .invalidURL(let url):
             return "Invalid URL (only http:// and https:// URLs are allowed): \(url)"
         case .invalidBrowser(let bundleID):
@@ -62,6 +65,8 @@ public enum MacroRunnerError: LocalizedError, Equatable {
             return .dockItemNotFound
         case .appNotFound:
             return .appNotFound
+        case .windowNotFound:
+            return .windowNotFound
         case .invalidURL:
             return .invalidURL
         case .invalidBrowser:
@@ -164,6 +169,18 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
         }
         var openDefaultURL: @Sendable (URL) -> Void = { url in
             NSWorkspace.shared.open(url)
+        }
+        var focusWindow: @Sendable (pid_t, String) -> Bool = { pid, title in
+            AXElementInspector.focusWindow(pid: pid, matchingTitle: title)
+        }
+        var windowFrame: @Sendable (pid_t, String?) -> CGRect? = { pid, title in
+            AXElementInspector.windowFrame(pid: pid, matchingTitle: title)
+        }
+        var setWindowFrame: @Sendable (pid_t, String?, CGRect) -> Bool = { pid, title, frame in
+            AXElementInspector.setWindowFrame(pid: pid, matchingTitle: title, to: frame)
+        }
+        var visibleScreenFrame: @Sendable (CGRect?) -> CGRect = { windowFrame in
+            AXElementInspector.visibleFrame(forWindowFrame: windowFrame)
         }
 
         static var live: Dependencies {
@@ -293,6 +310,18 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
                 },
                 openDefaultURL: { url in
                     NSWorkspace.shared.open(url)
+                },
+                focusWindow: { pid, title in
+                    AXElementInspector.focusWindow(pid: pid, matchingTitle: title)
+                },
+                windowFrame: { pid, title in
+                    AXElementInspector.windowFrame(pid: pid, matchingTitle: title)
+                },
+                setWindowFrame: { pid, title, frame in
+                    AXElementInspector.setWindowFrame(pid: pid, matchingTitle: title, to: frame)
+                },
+                visibleScreenFrame: { windowFrame in
+                    AXElementInspector.visibleFrame(forWindowFrame: windowFrame)
                 }
             )
         }
@@ -420,8 +449,18 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
             try ensureAccessibility()
             try await executeDockItemClick(named: itemName, isAborted: isAborted)
 
-        case .activateApp(let app, _):
-            try await activateOrLaunch(app: app, isAborted: isAborted)
+        case .activateApp(let app, let windowTitle):
+            try await activateOrLaunch(app: app, windowTitle: windowTitle, isAborted: isAborted)
+
+        case .manageWindow(let app, let windowTitle, let preset, let customBounds):
+            try await executeManageWindow(
+                app: app,
+                windowTitle: windowTitle,
+                preset: preset,
+                customBounds: customBounds,
+                appScope: action.appScope,
+                isAborted: isAborted
+            )
 
         case .insertDate(let format):
             try ensureAccessibility()
@@ -543,9 +582,18 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
         }
     }
 
-    private func activateOrLaunch(app: AppReference, isAborted: @Sendable () -> Bool) async throws {
+    private func activateOrLaunch(
+        app: AppReference,
+        windowTitle: String? = nil,
+        isAborted: @Sendable () -> Bool
+    ) async throws {
         if isAborted() || Task.isCancelled {
             throw MacroRunnerError.aborted
+        }
+
+        let requestedWindowTitle = MacroActionKind.normalizedOptionalWindowTitle(windowTitle)
+        if requestedWindowTitle != nil {
+            try ensureAccessibility()
         }
 
         let handle = try await dependencies.activateOrLaunchApp(app)
@@ -556,7 +604,7 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
         var didEnableEnhancedAX = false
         let deps = dependencies
 
-        _ = try await pollUntilReady(timeout: timeout, isAborted: isAborted) { () async throws -> Bool? in
+        let ready = try await pollUntilReady(timeout: timeout, isAborted: isAborted) { () async throws -> Bool? in
             guard deps.isAppFrontmost(app) else {
                 return nil
             }
@@ -576,10 +624,122 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
                 return nil
             }
 
+            if let targetTitle = requestedWindowTitle {
+                let focused = try await runOffCooperativePool(isAborted: isAborted) { _ in
+                    deps.focusWindow(pid, targetTitle)
+                }
+                return focused ? true : nil
+            }
+
             let frame = try await runOffCooperativePool(isAborted: isAborted) { _ in
                 deps.frontWindowFrame(pid)
             }
             return frame != nil ? true : nil
+        }
+
+        if let targetTitle = requestedWindowTitle, ready != true {
+            throw MacroRunnerError.windowNotFound(targetTitle)
+        }
+    }
+
+    private func executeManageWindow(
+        app: AppReference?,
+        windowTitle: String?,
+        preset: WindowLayoutPreset,
+        customBounds: CodableRect?,
+        appScope: AppReference?,
+        isAborted: @Sendable () -> Bool
+    ) async throws {
+        try ensureAccessibility()
+        let deps = dependencies
+        let requestedTitle = MacroActionKind.normalizedOptionalWindowTitle(windowTitle)
+        let effectiveApp = app ?? appScope
+
+        if let targetApp = app {
+            try await activateOrLaunch(app: targetApp, windowTitle: requestedTitle, isAborted: isAborted)
+        }
+
+        guard let pid = deps.targetPID(effectiveApp) else {
+            throw MacroRunnerError.appNotFound(effectiveApp?.name ?? "active app")
+        }
+
+        if app == nil, let targetTitle = requestedTitle {
+            let focused = try await pollUntilReady(
+                timeout: readinessConfig.appActivationTimeout,
+                isAborted: isAborted
+            ) { () async throws -> Bool? in
+                let didFocus = try await runOffCooperativePool(isAborted: isAborted) { _ in
+                    deps.focusWindow(pid, targetTitle)
+                }
+                return didFocus ? true : nil
+            }
+            guard focused == true else {
+                throw MacroRunnerError.windowNotFound(targetTitle)
+            }
+        }
+
+        let currentFrame = try await runOffCooperativePool(isAborted: isAborted) { _ in
+            deps.windowFrame(pid, requestedTitle)
+        }
+        guard let currentFrame else {
+            let missingLabel = requestedTitle ?? effectiveApp?.name ?? "front window"
+            throw MacroRunnerError.windowNotFound(missingLabel)
+        }
+
+        let visibleFrame = deps.visibleScreenFrame(currentFrame)
+        let targetFrame = preset.targetFrame(
+            in: visibleFrame,
+            currentWindowFrame: currentFrame,
+            customBounds: customBounds
+        )
+
+        let applied = try await runOffCooperativePool(isAborted: isAborted) { _ in
+            deps.setWindowFrame(pid, requestedTitle, targetFrame)
+        }
+        if !applied {
+            let stillPresent = try await runOffCooperativePool(isAborted: isAborted) { _ in
+                deps.windowFrame(pid, requestedTitle) != nil
+            }
+            if !stillPresent {
+                let missingLabel = requestedTitle ?? effectiveApp?.name ?? "front window"
+                throw MacroRunnerError.windowNotFound(missingLabel)
+            }
+        }
+
+        try await waitForWindowFrameSettle(
+            pid: pid,
+            windowTitle: requestedTitle,
+            targetFrame: targetFrame,
+            isAborted: isAborted
+        )
+    }
+
+    private func waitForWindowFrameSettle(
+        pid: pid_t,
+        windowTitle: String?,
+        targetFrame: CGRect,
+        isAborted: @Sendable () -> Bool
+    ) async throws {
+        let deps = dependencies
+        let tolerance = readinessConfig.windowResizeTolerance
+        _ = try await pollUntilReady(
+            timeout: readinessConfig.windowResizeSettleTimeout,
+            isAborted: isAborted
+        ) { () async throws -> CGRect? in
+            let frame = try await runOffCooperativePool(isAborted: isAborted) { _ in
+                deps.windowFrame(pid, windowTitle)
+            }
+            guard let frame else { return nil }
+            let xDelta = abs(frame.origin.x - targetFrame.origin.x)
+            let yDelta = abs(frame.origin.y - targetFrame.origin.y)
+            let widthDelta = abs(frame.width - targetFrame.width)
+            let heightDelta = abs(frame.height - targetFrame.height)
+            if xDelta <= tolerance && yDelta <= tolerance
+                && widthDelta <= tolerance && heightDelta <= tolerance
+            {
+                return frame
+            }
+            return nil
         }
     }
 

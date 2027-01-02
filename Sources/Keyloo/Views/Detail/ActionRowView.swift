@@ -612,8 +612,31 @@ public struct ActionRowView: View, Equatable {
             }
 
         case .activateApp(let app, let windowTitle):
-            ActivateAppPickerView(app: app) { newApp in
-                updateKind(.activateApp(app: newApp, windowTitle: windowTitle))
+            VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+                ActivateAppPickerView(app: app) { newApp in
+                    updateKind(.activateApp(app: newApp, windowTitle: windowTitle))
+                }
+
+                OptionalWindowTitleField(
+                    placeholder: "Any window (optional)",
+                    accessibilityLabel: "Window title filter",
+                    windowTitle: windowTitle
+                ) { newTitle in
+                    updateKind(
+                        .activateApp(app: app, windowTitle: newTitle),
+                        coalescingField: "activateAppWindowTitle"
+                    )
+                }
+            }
+
+        case .manageWindow(let app, let windowTitle, let preset, let customBounds):
+            ManageWindowEditorView(
+                app: app,
+                windowTitle: windowTitle,
+                preset: preset,
+                customBounds: customBounds
+            ) { newKind, coalescingField in
+                updateKind(newKind, coalescingField: coalescingField)
             }
 
         case .insertDate(let format):

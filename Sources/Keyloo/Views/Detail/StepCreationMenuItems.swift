@@ -77,6 +77,16 @@ public struct StepCreationMenuItems: View {
                 let app = AppReference(bundleID: "com.apple.finder", name: "Finder")
                 onSelectKind(.activateApp(app: app, windowTitle: nil))
             }
+            Button("Manage Window") {
+                onSelectKind(
+                    .manageWindow(
+                        app: nil,
+                        windowTitle: nil,
+                        preset: .leftHalf,
+                        customBounds: nil
+                    )
+                )
+            }
             Button("Open URL") {
                 onSelectKind(.openURL(urlString: "https://example.com", browserBundleID: nil))
             }
