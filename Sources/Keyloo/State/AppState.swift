@@ -1760,6 +1760,17 @@ extension AppState {
         onShowMainWindow?()
     }
 
+    public func revealMacro(id macroID: UUID) {
+        guard macros.contains(where: { $0.id == macroID }) else { return }
+        if !searchStore.searchQuery.isEmpty,
+            !searchStore.filteredMacros(from: macros).contains(where: { $0.id == macroID })
+        {
+            searchStore.searchQuery = ""
+        }
+        selectedMacroID = macroID
+        onShowMainWindow?()
+    }
+
     public func highlightAction(id actionID: UUID, in macroID: UUID) {
         if selectedMacroID != macroID {
             selectedMacroID = macroID

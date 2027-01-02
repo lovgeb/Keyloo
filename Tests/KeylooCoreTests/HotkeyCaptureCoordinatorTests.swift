@@ -68,7 +68,7 @@ final class HotkeyCaptureCoordinatorTests: XCTestCase {
     }
 
     func testHotkeyCaptureActionModesForEscapeDeleteAndTab() {
-        // Clearable shortcut mode: Escape cancels, Delete clears, Tab cancels and passes through
+        // Clearable shortcut mode: Escape cancels, Delete clears, Tab and Shift+Tab cancel and pass through
         XCTAssertEqual(
             HotkeyCaptureAction.evaluate(
                 keyCode: KeyCode.escape.virtualKeyCode,
@@ -93,8 +93,16 @@ final class HotkeyCaptureCoordinatorTests: XCTestCase {
             ),
             .cancelAndPassThrough
         )
+        XCTAssertEqual(
+            HotkeyCaptureAction.evaluate(
+                keyCode: KeyCode.tab.virtualKeyCode,
+                modifiers: [.shift],
+                mode: .clearableShortcut
+            ),
+            .cancelAndPassThrough
+        )
 
-        // Required keystroke mode: Escape and Delete record as valid keystrokes; Tab still passes through
+        // Required keystroke mode: Escape, Delete, Tab, and Shift+Tab record as valid keystrokes
         XCTAssertEqual(
             HotkeyCaptureAction.evaluate(
                 keyCode: KeyCode.escape.virtualKeyCode,
@@ -117,8 +125,55 @@ final class HotkeyCaptureCoordinatorTests: XCTestCase {
                 modifiers: [],
                 mode: .requiredKeystroke
             ),
-            .cancelAndPassThrough
+            .record(Keystroke(key: .tab, modifiers: []))
         )
+        XCTAssertEqual(
+            HotkeyCaptureAction.evaluate(
+                keyCode: KeyCode.tab.virtualKeyCode,
+                modifiers: [.shift],
+                mode: .requiredKeystroke
+            ),
+            .record(Keystroke(key: .tab, modifiers: [.shift]))
+        )
+    }
+
+    func testCoordinatorRecordsTabAndShiftTabInRequiredKeystrokeMode() {
+        let tracker = MonitorTracker()
+        let center = NotificationCenter()
+        var announcements: [String] = []
+        let coordinator = HotkeyCaptureCoordinator(
+            installLocalMonitor: { mask, handler in tracker.install(mask: mask, handler: handler) },
+            removeLocalMonitor: { monitor in tracker.remove(monitor) },
+            notificationCenter: center,
+            announceHandler: { announcements.append($0) }
+        )
+
+        let recorderID = UUID()
+        var recorded: Keystroke?
+
+        coordinator.startCapture(
+            for: recorderID,
+            mode: .requiredKeystroke,
+            onRecord: { recorded = $0 }
+        )
+        XCTAssertEqual(
+            announcements.last,
+            "Recording keystroke. Press any key, or click outside to cancel."
+        )
+
+        XCTAssertTrue(coordinator.handleKeyDown(keyCode: KeyCode.tab.virtualKeyCode, modifiers: []))
+        XCTAssertEqual(recorded, Keystroke(key: .tab, modifiers: []))
+        XCTAssertFalse(coordinator.isCapturing)
+
+        recorded = nil
+        coordinator.startCapture(
+            for: recorderID,
+            mode: .requiredKeystroke,
+            onRecord: { recorded = $0 }
+        )
+        XCTAssertTrue(coordinator.handleKeyDown(keyCode: KeyCode.tab.virtualKeyCode, modifiers: [.shift]))
+        XCTAssertEqual(recorded, Keystroke(key: .tab, modifiers: [.shift]))
+        XCTAssertFalse(coordinator.isCapturing)
     }
 
     func testCoordinatorSingleActiveRecorderHandoffAndSingleKeyDownMonitor() {

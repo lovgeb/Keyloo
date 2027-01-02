@@ -831,12 +831,40 @@ final class MacroModelAndCodableTests: XCTestCase {
         XCTAssertEqual(plan.importedMacros.count, bundleMacros.count)
 
         let expectedConflicts: [(macroName: String, conflict: HotkeyConflict)] = [
-            ("Dup Global", .duplicateMacro(macroName: "Existing Global", scopeName: "Everywhere")),
-            ("Dup App Case Variant", .duplicateMacro(macroName: "Existing Notes", scopeName: "Notes")),
-            ("Dup Website Host Variant", .duplicateMacro(macroName: "Existing GitHub", scopeName: "github.com")),
+            (
+                "Dup Global",
+                .duplicateMacro(
+                    macroName: "Existing Global",
+                    scopeName: "Everywhere",
+                    macroID: existingMacros[0].id
+                )
+            ),
+            (
+                "Dup App Case Variant",
+                .duplicateMacro(
+                    macroName: "Existing Notes",
+                    scopeName: "Notes",
+                    macroID: existingMacros[1].id
+                )
+            ),
+            (
+                "Dup Website Host Variant",
+                .duplicateMacro(
+                    macroName: "Existing GitHub",
+                    scopeName: "github.com",
+                    macroID: existingMacros[2].id
+                )
+            ),
             ("Reserved Action", .reservedGlobalAction(actionName: "Quick Launcher")),
             ("Bare Key", .missingModifiers(character: "k")),
-            ("Dup Within Bundle", .duplicateMacro(macroName: "Safe After Privileged", scopeName: "Everywhere"))
+            (
+                "Dup Within Bundle",
+                .duplicateMacro(
+                    macroName: "Safe After Privileged",
+                    scopeName: "Everywhere",
+                    macroID: plan.importedMacros[7].id
+                )
+            )
         ]
         XCTAssertEqual(plan.hotkeyConflicts.count, expectedConflicts.count)
         for (actual, expected) in zip(plan.hotkeyConflicts, expectedConflicts) {

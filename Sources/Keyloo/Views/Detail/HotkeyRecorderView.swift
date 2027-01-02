@@ -41,7 +41,7 @@ public struct HotkeyRecorderView: View {
     }
 
     /// Required keystroke mode for non-optional keystroke bindings (`Binding<Keystroke>`).
-    /// Hides the Clear button and records unmodified Escape and Delete as valid keystrokes.
+    /// Hides the Clear button and records unmodified Tab, Escape, and Delete as valid keystrokes.
     public init(
         requiredKeystroke: Binding<Keystroke>,
         coordinator: HotkeyCaptureCoordinator = .shared,
@@ -154,7 +154,7 @@ public struct HotkeyRecorderView: View {
         case .clearableShortcut:
             return "Esc to cancel, Delete to clear"
         case .requiredKeystroke:
-            return "Tab or click outside to cancel"
+            return "Click outside to cancel"
         }
     }
 
@@ -174,7 +174,7 @@ public struct HotkeyRecorderView: View {
             case .clearableShortcut:
                 return "Type a key combination, press Escape or Tab to cancel, or press Delete to clear."
             case .requiredKeystroke:
-                return "Type any key combination including Escape or Delete, or press Tab or click outside to cancel."
+                return "Type any key combination including Tab, Escape, or Delete, or click outside to cancel."
             }
         } else {
             return "Activate to record a keyboard shortcut."
