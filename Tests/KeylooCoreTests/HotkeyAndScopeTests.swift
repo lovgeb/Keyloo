@@ -1008,7 +1008,7 @@ final class HotkeyAndScopeTests: XCTestCase {
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         let suiteName = "app.keyloo.test.double-esc.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        let persistence = MacroStorePersistence(storageURL: tempDir.appendingPathComponent("macros.json"))
+        let persistence = MacroStorePersistence(fileURL: tempDir.appendingPathComponent("macros.json"))
 
         let appState = AppState(
             persistence: persistence,

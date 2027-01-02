@@ -65,7 +65,7 @@ final class LaunchServicesAppIndexTests: XCTestCase {
         let executor = LiveMacroActionExecutor(dependencies: deps, launchServicesIndex: index)
         let macro = Macro(name: "Open URLs")
         let safariAction = MacroAction(
-            kind: .openURL(url: "https://example.com", browserBundleID: "com.apple.Safari")
+            kind: .openURL(urlString: "https://example.com", browserBundleID: "com.apple.Safari")
         )
 
         for _ in 0..<20 {
@@ -79,14 +79,14 @@ final class LaunchServicesAppIndexTests: XCTestCase {
         // Newly installed browser triggers one synchronous miss refresh and succeeds.
         installedBrowsers.withLock { $0.append(arcURL) }
         let arcAction = MacroAction(
-            kind: .openURL(url: "https://swift.org", browserBundleID: "company.thebrowser.Browser")
+            kind: .openURL(urlString: "https://swift.org", browserBundleID: "company.thebrowser.Browser")
         )
         try await executor.execute(action: arcAction, in: macro, isAborted: { false })
         XCTAssertEqual(browserQueryCount.withLock { $0 }, 2)
 
         // Non-browser app still throws MacroRunnerError.invalidBrowser.
         let notesAction = MacroAction(
-            kind: .openURL(url: "https://swift.org", browserBundleID: "com.apple.Notes")
+            kind: .openURL(urlString: "https://swift.org", browserBundleID: "com.apple.Notes")
         )
         do {
             try await executor.execute(action: notesAction, in: macro, isAborted: { false })
@@ -170,7 +170,7 @@ final class LaunchServicesAppIndexTests: XCTestCase {
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         let suiteName = "app.keyloo.test.import-cache.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        let persistence = MacroStorePersistence(storageURL: tempDir.appendingPathComponent("macros.json"))
+        let persistence = MacroStorePersistence(fileURL: tempDir.appendingPathComponent("macros.json"))
 
         let browserQueryCount = LockedValue(0)
         let appURLQueries = LockedValue<[String]>([])
@@ -231,23 +231,23 @@ final class LaunchServicesAppIndexTests: XCTestCase {
                         MacroAction(
                             kind: .activateApp(
                                 app: AppReference(bundleID: "com.example.KnownDiskApp1", name: "Known 1"),
-                                waitUntilFrontmost: false
+                                windowTitle: nil
                             )
                         ),
                         MacroAction(
                             kind: .activateApp(
                                 app: AppReference(bundleID: "com.example.KnownDiskApp2", name: "Known 2"),
-                                waitUntilFrontmost: false
+                                windowTitle: nil
                             )
                         ),
                         MacroAction(
                             kind: .activateApp(
                                 app: AppReference(bundleID: "com.example.UnknownInstalled", name: "Unknown"),
-                                waitUntilFrontmost: false
+                                windowTitle: nil
                             )
                         ),
                         MacroAction(
-                            kind: .openURL(url: "https://example.com", browserBundleID: "com.apple.Safari")
+                            kind: .openURL(urlString: "https://example.com", browserBundleID: "com.apple.Safari")
                         )
                     ]
                 )
@@ -317,7 +317,7 @@ final class LaunchServicesAppIndexTests: XCTestCase {
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         let suiteName = "app.keyloo.test.bench.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        let persistence = MacroStorePersistence(storageURL: tempDir.appendingPathComponent("macros.json"))
+        let persistence = MacroStorePersistence(fileURL: tempDir.appendingPathComponent("macros.json"))
         let appState = AppState(
             persistence: persistence,
             persistenceDebounceInterval: 0.01,
@@ -337,7 +337,7 @@ final class LaunchServicesAppIndexTests: XCTestCase {
             MacroAction(
                 kind: .activateApp(
                     app: AppReference(bundleID: app.bundleID, name: app.name),
-                    waitUntilFrontmost: false
+                    windowTitle: nil
                 )
             )
         }
@@ -348,7 +348,9 @@ final class LaunchServicesAppIndexTests: XCTestCase {
         _ = iconCache.installedWebBrowsers()
         await iconCache.waitForPendingWebBrowserLoads()
 
-        let openAction = MacroAction(kind: .openURL(url: "https://example.com", browserBundleID: "com.apple.Safari"))
+        let openAction = MacroAction(
+            kind: .openURL(urlString: "https://example.com", browserBundleID: "com.apple.Safari")
+        )
         let macro = Macro(name: "Bench Open")
         for _ in 0..<50 {
             try await executor.execute(action: openAction, in: macro, isAborted: { false })
