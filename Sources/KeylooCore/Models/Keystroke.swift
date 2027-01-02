@@ -138,11 +138,11 @@ public enum HotkeyCaptureAction: Equatable, Sendable {
         modifiers: ModifierFlags,
         mode: HotkeyRecorderMode
     ) -> HotkeyCaptureAction {
-        if keyCode == KeyCode.tab.virtualKeyCode && !modifiers.hasNonShiftModifier {
-            return .cancelAndPassThrough
-        }
         switch mode {
         case .clearableShortcut:
+            if keyCode == KeyCode.tab.virtualKeyCode && !modifiers.hasNonShiftModifier {
+                return .cancelAndPassThrough
+            }
             if keyCode == KeyCode.escape.virtualKeyCode && modifiers.hotkeyComparable.isEmpty {
                 return .cancel
             }
@@ -398,14 +398,14 @@ public struct HotkeyBucketKey: Hashable, Sendable {
 
 public enum HotkeyConflict: Equatable, Sendable {
     case missingModifiers(character: String)
-    case duplicateMacro(macroName: String, scopeName: String)
+    case duplicateMacro(macroName: String, scopeName: String, macroID: UUID? = nil)
     case reservedGlobalAction(actionName: String)
 
     public var message: String {
         switch self {
         case .missingModifiers(let character):
             return "Heads up: this hotkey won't let you type \"\(character)\" while active."
-        case .duplicateMacro(let macroName, let scopeName):
+        case .duplicateMacro(let macroName, let scopeName, _):
             return "Already used by \"\(macroName)\" (\(scopeName))."
         case .reservedGlobalAction(let actionName):
             return "Already assigned to \(actionName)."
@@ -455,7 +455,8 @@ public enum HotkeyValidator {
                 conflicts.append(
                     .duplicateMacro(
                         macroName: macro.name,
-                        scopeName: macro.keyboardShortcutScope.displayName
+                        scopeName: macro.keyboardShortcutScope.displayName,
+                        macroID: macro.id
                     )
                 )
             }
@@ -487,7 +488,8 @@ public enum HotkeyValidator {
             conflicts.append(
                 .duplicateMacro(
                     macroName: macro.name,
-                    scopeName: macro.keyboardShortcutScope.displayName
+                    scopeName: macro.keyboardShortcutScope.displayName,
+                    macroID: macro.id
                 )
             )
         }

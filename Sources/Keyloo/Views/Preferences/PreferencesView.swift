@@ -193,6 +193,7 @@ public struct PreferencesView: View {
                     actionName: "Quick Launcher",
                     keystroke: $preferencesStore.preferences.quickLauncherHotkey,
                     currentKeystroke: preferencesStore.preferences.quickLauncherHotkey,
+                    defaultKeystroke: KeylooPreferences.defaultQuickLauncherHotkey,
                     macros: macros,
                     globalActions: allGlobalActions
                 )
@@ -201,6 +202,7 @@ public struct PreferencesView: View {
                     actionName: "Quick Record",
                     keystroke: $preferencesStore.preferences.quickRecordHotkey,
                     currentKeystroke: preferencesStore.preferences.quickRecordHotkey,
+                    defaultKeystroke: KeylooPreferences.defaultQuickRecordHotkey,
                     macros: macros,
                     globalActions: allGlobalActions
                 )
@@ -209,6 +211,7 @@ public struct PreferencesView: View {
                     actionName: "Run Last Recorded",
                     keystroke: $preferencesStore.preferences.runLastRecordedHotkey,
                     currentKeystroke: preferencesStore.preferences.runLastRecordedHotkey,
+                    defaultKeystroke: KeylooPreferences.defaultRunLastRecordedHotkey,
                     macros: macros,
                     globalActions: allGlobalActions
                 )
@@ -217,6 +220,7 @@ public struct PreferencesView: View {
                     actionName: "Repeat Last Recorded",
                     keystroke: $preferencesStore.preferences.repeatLastRecordedHotkey,
                     currentKeystroke: preferencesStore.preferences.repeatLastRecordedHotkey,
+                    defaultKeystroke: KeylooPreferences.defaultRepeatLastRecordedHotkey,
                     macros: macros,
                     globalActions: allGlobalActions
                 )
@@ -225,9 +229,17 @@ public struct PreferencesView: View {
                     actionName: "Continue Cyborg Wait",
                     keystroke: $preferencesStore.preferences.cyborgContinueHotkey,
                     currentKeystroke: preferencesStore.preferences.cyborgContinueHotkey,
+                    defaultKeystroke: KeylooPreferences.defaultCyborgContinueHotkey,
                     macros: macros,
                     globalActions: allGlobalActions
                 )
+                HStack {
+                    Spacer()
+                    Button("Reset to Defaults") {
+                        preferencesStore.preferences.resetGlobalHotkeysToDefaults()
+                    }
+                    .disabled(!preferencesStore.preferences.hasDifferentGlobalHotkeys(from: KeylooPreferences()))
+                }
             }
         }
         .formStyle(.grouped)
@@ -238,6 +250,7 @@ public struct PreferencesView: View {
         actionName: String,
         keystroke: Binding<Keystroke?>,
         currentKeystroke: Keystroke?,
+        defaultKeystroke: Keystroke,
         macros: [Macro],
         globalActions: [(name: String, keystroke: Keystroke)]
     ) -> some View {
@@ -259,7 +272,12 @@ public struct PreferencesView: View {
                 )
             }
 
-            hotkeyConflictList(conflicts)
+            hotkeyConflictList(
+                conflicts,
+                canReset: currentKeystroke != defaultKeystroke,
+                onReset: { keystroke.wrappedValue = defaultKeystroke },
+                onClear: { keystroke.wrappedValue = nil }
+            )
         }
     }
 
@@ -268,6 +286,7 @@ public struct PreferencesView: View {
         actionName: String,
         keystroke: Binding<Keystroke>,
         currentKeystroke: Keystroke,
+        defaultKeystroke: Keystroke,
         macros: [Macro],
         globalActions: [(name: String, keystroke: Keystroke)]
     ) -> some View {
@@ -286,16 +305,25 @@ public struct PreferencesView: View {
                 )
             }
 
-            hotkeyConflictList(conflicts)
+            hotkeyConflictList(
+                conflicts,
+                canReset: currentKeystroke != defaultKeystroke,
+                onReset: { keystroke.wrappedValue = defaultKeystroke }
+            )
         }
     }
 
     @ViewBuilder
-    private func hotkeyConflictList(_ conflicts: [HotkeyConflict]) -> some View {
+    private func hotkeyConflictList(
+        _ conflicts: [HotkeyConflict],
+        canReset: Bool,
+        onReset: @escaping () -> Void,
+        onClear: (() -> Void)? = nil
+    ) -> some View {
         if !conflicts.isEmpty {
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
                 ForEach(Array(conflicts.enumerated()), id: \.offset) { _, conflict in
-                    HStack(alignment: .top, spacing: 5) {
+                    HStack(alignment: .center, spacing: 6) {
                         Image(systemName: conflict.isSevere ? "exclamationmark.triangle.fill" : "info.circle.fill")
                             .font(KeylooTypography.smallIcon)
                             .foregroundColor(conflict.isSevere ? KeylooTheme.recordIcon : KeylooTheme.statusWarning)
@@ -304,6 +332,27 @@ public struct PreferencesView: View {
                             .font(KeylooTypography.footnoteMedium)
                             .foregroundColor(conflict.isSevere ? KeylooTheme.recordText : KeylooTheme.warningText)
                             .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 4)
+                        if case .duplicateMacro(_, _, let conflictingMacroID) = conflict,
+                            let targetID = conflictingMacroID,
+                            libraryStore.macros.contains(where: { $0.id == targetID })
+                        {
+                            Button("Show Macro") {
+                                appState.revealMacro(id: targetID)
+                            }
+                            .controlSize(.small)
+                        }
+                        if canReset {
+                            Button("Reset") {
+                                onReset()
+                            }
+                            .controlSize(.small)
+                        } else if let onClear {
+                            Button("Clear") {
+                                onClear()
+                            }
+                            .controlSize(.small)
+                        }
                     }
                 }
             }

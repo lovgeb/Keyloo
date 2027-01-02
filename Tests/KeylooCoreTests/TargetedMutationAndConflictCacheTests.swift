@@ -222,7 +222,10 @@ final class TargetedMutationAndConflictCacheTests: XCTestCase {
 
         // Initial conflict lookup misses once and reports macroA's original name
         let initialConflicts = appState.hotkeyConflicts(for: appState.macros[1])
-        XCTAssertEqual(initialConflicts, [.duplicateMacro(macroName: "Original Name", scopeName: "Everywhere")])
+        XCTAssertEqual(
+            initialConflicts,
+            [.duplicateMacro(macroName: "Original Name", scopeName: "Everywhere", macroID: macroA.id)]
+        )
         let missesAfterWarmup = appState.hotkeyConflictCache.missCount
         let hitsAfterWarmup = appState.hotkeyConflictCache.hitCount
 
@@ -254,7 +257,10 @@ final class TargetedMutationAndConflictCacheTests: XCTestCase {
         XCTAssertEqual(appState.shortcutRecognizer.globalActionIndexRebuildCount, baselineGlobalRebuilds)
 
         let updatedConflicts = appState.hotkeyConflicts(for: appState.macros[1])
-        XCTAssertEqual(updatedConflicts, [.duplicateMacro(macroName: "Renamed Macro", scopeName: "Everywhere")])
+        XCTAssertEqual(
+            updatedConflicts,
+            [.duplicateMacro(macroName: "Renamed Macro", scopeName: "Everywhere", macroID: macroA.id)]
+        )
         XCTAssertEqual(appState.hotkeyConflictCache.missCount, missesAfterWarmup + 1)
     }
 
@@ -668,5 +674,68 @@ final class TargetedMutationAndConflictCacheTests: XCTestCase {
         textUndoManager.removeAllActions()
         delegate.performUndo(firstResponder: textView)
         XCTAssertEqual(delegate.appState.macros[0].name, "Original")
+    }
+
+    func testResetGlobalHotkeysToDefaultsRestoresAllFiveShortcutsAndSyncsAppState() throws {
+        var prefs = KeylooPreferences()
+        XCTAssertFalse(prefs.hasDifferentGlobalHotkeys(from: KeylooPreferences()))
+
+        prefs.quickLauncherHotkey = nil
+        prefs.quickRecordHotkey = Keystroke(key: .k, modifiers: [.command, .shift])
+        prefs.runLastRecordedHotkey = nil
+        prefs.repeatLastRecordedHotkey = Keystroke(key: .j, modifiers: [.option, .command])
+        prefs.cyborgContinueHotkey = Keystroke(key: .space, modifiers: [.control, .option])
+        XCTAssertTrue(prefs.hasDifferentGlobalHotkeys(from: KeylooPreferences()))
+
+        prefs.resetGlobalHotkeysToDefaults()
+        XCTAssertFalse(prefs.hasDifferentGlobalHotkeys(from: KeylooPreferences()))
+        XCTAssertEqual(prefs.quickLauncherHotkey, KeylooPreferences.defaultQuickLauncherHotkey)
+        XCTAssertEqual(prefs.quickRecordHotkey, KeylooPreferences.defaultQuickRecordHotkey)
+        XCTAssertEqual(prefs.runLastRecordedHotkey, KeylooPreferences.defaultRunLastRecordedHotkey)
+        XCTAssertEqual(prefs.repeatLastRecordedHotkey, KeylooPreferences.defaultRepeatLastRecordedHotkey)
+        XCTAssertEqual(prefs.cyborgContinueHotkey, KeylooPreferences.defaultCyborgContinueHotkey)
+
+        let appState = try makeAppState(macros: [])
+        let baselineGlobalRebuilds = appState.shortcutRecognizer.globalActionIndexRebuildCount
+        let baselineGlobalRev = appState.preferencesStore.globalHotkeyRevision
+
+        appState.preferences.quickLauncherHotkey = nil
+        appState.preferences.cyborgContinueHotkey = Keystroke(key: .tab, modifiers: [.control, .option])
+        XCTAssertTrue(appState.preferences.hasDifferentGlobalHotkeys(from: KeylooPreferences()))
+
+        appState.preferences.resetGlobalHotkeysToDefaults()
+        XCTAssertFalse(appState.preferences.hasDifferentGlobalHotkeys(from: KeylooPreferences()))
+        XCTAssertGreaterThan(appState.shortcutRecognizer.globalActionIndexRebuildCount, baselineGlobalRebuilds)
+        XCTAssertGreaterThan(appState.preferencesStore.globalHotkeyRevision, baselineGlobalRev)
+        XCTAssertTrue(appState.shortcutRecognizer.globalActions.contains { $0.id == "quick-launcher" })
+        XCTAssertEqual(
+            appState.preferences.cyborgContinueHotkey,
+            KeylooPreferences.defaultCyborgContinueHotkey
+        )
+    }
+
+    func testRevealMacroClearsHidingSearchFilterAndShowsMainWindow() throws {
+        let shared = Keystroke(key: .d, modifiers: [.control, .option, .command])
+        let alpha = Macro(name: "Alpha Macro", keyboardShortcut: shared, keyboardShortcutScope: .global)
+        let beta = Macro(name: "Beta Macro", keyboardShortcut: shared, keyboardShortcutScope: .global)
+        let appState = try makeAppState(macros: [alpha, beta])
+
+        var showMainWindowCount = 0
+        appState.onShowMainWindow = { showMainWindowCount += 1 }
+        appState.selectedMacroID = beta.id
+        appState.searchStore.searchQuery = "Beta"
+
+        // Jumping to Alpha while "Beta" search hides it clears the search query and reveals Alpha
+        appState.revealMacro(id: alpha.id)
+        XCTAssertEqual(appState.selectedMacroID, alpha.id)
+        XCTAssertEqual(appState.searchStore.searchQuery, "")
+        XCTAssertEqual(showMainWindowCount, 1)
+
+        // When the search filter already includes the target macro, keep the search query intact
+        appState.searchStore.searchQuery = "Beta"
+        appState.revealMacro(id: beta.id)
+        XCTAssertEqual(appState.selectedMacroID, beta.id)
+        XCTAssertEqual(appState.searchStore.searchQuery, "Beta")
+        XCTAssertEqual(showMainWindowCount, 2)
     }
 }

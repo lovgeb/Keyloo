@@ -99,7 +99,7 @@ public final class HotkeyCaptureCoordinator: ObservableObject {
         case .clearableShortcut:
             announceHandler("Recording shortcut. Press Escape or Tab to cancel, or Delete to clear.")
         case .requiredKeystroke:
-            announceHandler("Recording keystroke. Press any key, or press Tab or click outside to cancel.")
+            announceHandler("Recording keystroke. Press any key, or click outside to cancel.")
         }
     }
 

@@ -931,7 +931,8 @@ public enum MacroImporter {
                         found.append(
                             .duplicateMacro(
                                 macroName: entry.name,
-                                scopeName: entry.scopeDisplayName
+                                scopeName: entry.scopeDisplayName,
+                                macroID: entry.id
                             )
                         )
                     }

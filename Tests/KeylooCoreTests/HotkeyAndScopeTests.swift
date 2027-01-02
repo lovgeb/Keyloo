@@ -58,7 +58,15 @@ final class HotkeyAndScopeTests: XCTestCase {
             against: [existing],
             globalActions: reserved
         )
-        XCTAssertTrue(dup.contains(.duplicateMacro(macroName: "Insert Date", scopeName: "Everywhere")))
+        XCTAssertTrue(
+            dup.contains(
+                .duplicateMacro(
+                    macroName: "Insert Date",
+                    scopeName: "Everywhere",
+                    macroID: existing.id
+                )
+            )
+        )
 
         // Different app scope is allowed
         let diffScope = HotkeyValidator.validate(
@@ -749,8 +757,24 @@ final class HotkeyAndScopeTests: XCTestCase {
         // Excludes self ("Quick Launcher"), flags duplicate global action AND shadowed app/website macros
         XCTAssertFalse(conflicts.contains(.reservedGlobalAction(actionName: "Quick Launcher")))
         XCTAssertTrue(conflicts.contains(.reservedGlobalAction(actionName: "Quick Record")))
-        XCTAssertTrue(conflicts.contains(.duplicateMacro(macroName: "Chrome Search", scopeName: "Chrome")))
-        XCTAssertTrue(conflicts.contains(.duplicateMacro(macroName: "GitHub Action", scopeName: "github.com")))
+        XCTAssertTrue(
+            conflicts.contains(
+                .duplicateMacro(
+                    macroName: "Chrome Search",
+                    scopeName: "Chrome",
+                    macroID: appScopedMacro.id
+                )
+            )
+        )
+        XCTAssertTrue(
+            conflicts.contains(
+                .duplicateMacro(
+                    macroName: "GitHub Action",
+                    scopeName: "github.com",
+                    macroID: websiteScopedMacro.id
+                )
+            )
+        )
 
         // Plain unmodified key triggers missing-modifier warning
         let plainConflicts = HotkeyValidator.validateGlobalAction(

@@ -166,6 +166,14 @@ public struct KeylooPreferences: Codable, Equatable {
             || repeatLastRecordedHotkey != other.repeatLastRecordedHotkey
             || cyborgContinueHotkey != other.cyborgContinueHotkey
     }
+
+    public mutating func resetGlobalHotkeysToDefaults() {
+        quickLauncherHotkey = Self.defaultQuickLauncherHotkey
+        quickRecordHotkey = Self.defaultQuickRecordHotkey
+        runLastRecordedHotkey = Self.defaultRunLastRecordedHotkey
+        repeatLastRecordedHotkey = Self.defaultRepeatLastRecordedHotkey
+        cyborgContinueHotkey = Self.defaultCyborgContinueHotkey
+    }
 }
 
 /// Domain store for user preferences and derived global hotkey definitions.

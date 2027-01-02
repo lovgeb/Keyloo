@@ -15,6 +15,7 @@ public struct MacroDetailView: View {
 
     @State private var showScopePicker = false
     @State private var showRunHistory = false
+    @State private var previousValidShortcut: Keystroke?
     @FocusState private var focusedActionID: UUID?
     private var metrics = KeylooScaledMetrics()
 
@@ -56,8 +57,14 @@ public struct MacroDetailView: View {
                 footerBar(macro: macro)
             }
             .background(Color(nsColor: NSColor.windowBackgroundColor))
+            .onAppear {
+                previousValidShortcut = conflicts.isEmpty ? macro.keyboardShortcut : nil
+            }
             .onChange(of: conflicts) { newConflicts in
-                guard !newConflicts.isEmpty else { return }
+                if newConflicts.isEmpty {
+                    previousValidShortcut = macro.keyboardShortcut
+                    return
+                }
                 let hasSevere = newConflicts.contains(where: \.isSevere)
                 let summary = newConflicts.map(\.message).joined(separator: " ")
                 AccessibilityAnnouncer.shared.announce(
@@ -65,12 +72,24 @@ public struct MacroDetailView: View {
                     priority: hasSevere ? .high : .medium
                 )
             }
+            .onChange(of: macro.keyboardShortcut) { _ in
+                if appState.hotkeyConflicts(for: macro).isEmpty {
+                    previousValidShortcut = macro.keyboardShortcut
+                }
+            }
             .onChange(of: focusedActionID) { newValue in
                 appState.focusedActionID = newValue
             }
-            .onChange(of: macroID) { _ in
+            .onChange(of: macroID) { newMacroID in
                 focusedActionID = nil
                 appState.focusedActionID = nil
+                if let target = libraryStore.macros.first(where: { $0.id == newMacroID }),
+                    appState.hotkeyConflicts(for: target).isEmpty
+                {
+                    previousValidShortcut = target.keyboardShortcut
+                } else {
+                    previousValidShortcut = nil
+                }
             }
             .onDisappear {
                 appState.focusedActionID = nil
@@ -237,16 +256,38 @@ public struct MacroDetailView: View {
             }
 
             if !conflicts.isEmpty {
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 4) {
                     ForEach(Array(conflicts.enumerated()), id: \.offset) { _, conflict in
-                        HStack(alignment: .top, spacing: 5) {
+                        HStack(alignment: .center, spacing: 6) {
                             Image(systemName: conflict.isSevere ? "exclamationmark.triangle.fill" : "info.circle.fill")
                                 .font(KeylooTypography.smallIcon)
                                 .foregroundColor(conflict.isSevere ? KeylooTheme.recordIcon : KeylooTheme.statusWarning)
+                                .accessibilityHidden(true)
                             Text(conflict.message)
                                 .font(KeylooTypography.footnoteMedium)
                                 .foregroundColor(conflict.isSevere ? KeylooTheme.recordText : KeylooTheme.warningText)
                                 .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 4)
+                            if case .duplicateMacro(_, _, let conflictingMacroID) = conflict,
+                                let targetID = conflictingMacroID,
+                                libraryStore.macros.contains(where: { $0.id == targetID })
+                            {
+                                Button("Show Macro") {
+                                    appState.revealMacro(id: targetID)
+                                }
+                                .controlSize(.small)
+                            }
+                            if let previous = previousValidShortcut, previous != macro.keyboardShortcut {
+                                Button("Revert") {
+                                    binding.keyboardShortcut.wrappedValue = previous
+                                }
+                                .controlSize(.small)
+                            } else if macro.keyboardShortcut != nil {
+                                Button("Clear") {
+                                    binding.keyboardShortcut.wrappedValue = nil
+                                }
+                                .controlSize(.small)
+                            }
                         }
                     }
                 }
