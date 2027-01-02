@@ -32,10 +32,15 @@ public struct PreferencesView: View {
                     Label("Permissions", systemImage: "lock.shield")
                 }
 
-            BackupTabView(appState: appState, libraryStore: appState.libraryStore)
-                .tabItem {
-                    Label("Import / Export", systemImage: "arrow.up.arrow.down")
-                }
+            BackupTabView(
+                appState: appState,
+                libraryStore: appState.libraryStore,
+                preferencesStore: appState.preferencesStore,
+                syncStore: appState.syncStore
+            )
+            .tabItem {
+                Label("Sync & Backup", systemImage: "arrow.triangle.2.circlepath")
+            }
         }
         .padding(16)
         .frame(
@@ -485,21 +490,130 @@ private struct PermissionsTabView: View {
 private struct BackupTabView: View {
     let appState: AppState
     @ObservedObject var libraryStore: MacroLibraryStore
+    @ObservedObject var preferencesStore: PreferencesStore
+    @ObservedObject var syncStore: SyncStore
+
+    private static let timestampFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter
+    }()
+
+    private var hasSyncFolderConfigured: Bool {
+        if let path = preferencesStore.preferences.syncFolderPath {
+            return !path.isEmpty
+        }
+        return false
+    }
+
+    private var syncBadgeTone: StatusBadgeTone {
+        switch syncStore.status {
+        case .disabled:
+            return .accent
+        case .paused:
+            return .warning
+        case .idle:
+            return .success
+        case .syncing:
+            return .accent
+        case .error:
+            return .destructive
+        }
+    }
 
     var body: some View {
         Form {
-            Section("Macro Library Backup") {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Your macros are stored locally at:")
-                        .font(KeylooTypography.caption)
-                        .foregroundColor(.secondary)
-                    Text(appState.persistence.fileURL.path)
+            Section("Folder Sync") {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Text("Macro Library Sync")
+                            .font(KeylooTypography.sectionHeader)
+                        StatusBadge(syncStore.status.badgeTitle, tone: syncBadgeTone)
+                        Spacer(minLength: 0)
+                    }
+
+                    syncStatusDetail
+
+                    Text(
+                        hasSyncFolderConfigured
+                            ? "Active sync file:"
+                            : "Local macro library:"
+                    )
+                    .font(KeylooTypography.caption)
+                    .foregroundColor(.secondary)
+
+                    Text(appState.activeLibraryFileURL.path)
                         .font(KeylooTypography.footnoteMonospaced)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(8)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .keylooInputSurface()
+
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            syncActionButtons
+                        }
+                        VStack(alignment: .leading, spacing: 6) {
+                            syncActionButtons
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+                .padding(.vertical, 2)
+            }
+
+            Section("Local Rolling Backups") {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Text(
+                            "Keeps up to \(appState.persistence.maxRollingBackups) timestamped local snapshots "
+                                + "in Application Support."
+                        )
+                        .font(KeylooTypography.caption)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        Button("Reveal Folder") {
+                            appState.revealRollingBackupsInFinder()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+
+                    if syncStore.rollingBackups.isEmpty {
+                        Text("No rolling backups yet. Snapshots are created automatically when you save edits.")
+                            .font(KeylooTypography.caption)
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(syncStore.rollingBackups.prefix(10)) { snapshot in
+                                HStack(spacing: 8) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(Self.timestampFormatter.string(from: snapshot.createdAt))
+                                            .font(KeylooTypography.callout)
+                                        Text(
+                                            ByteCountFormatter.string(
+                                                fromByteCount: snapshot.fileSizeBytes,
+                                                countStyle: .file
+                                            )
+                                        )
+                                        .font(KeylooTypography.caption)
+                                        .foregroundColor(.secondary)
+                                    }
+                                    Spacer(minLength: 0)
+                                    Button("Restore…") {
+                                        appState.restoreRollingBackup(from: snapshot.url)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                }
+                                .padding(.vertical, 2)
+                            }
+                        }
+                    }
                 }
                 .padding(.vertical, 2)
             }
@@ -517,6 +631,84 @@ private struct BackupTabView: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear {
+            appState.refreshRollingBackups()
+        }
+    }
+
+    @ViewBuilder
+    private var syncStatusDetail: some View {
+        if let errorMessage = syncStore.lastErrorMessage {
+            Text(errorMessage)
+                .font(KeylooTypography.caption)
+                .foregroundColor(KeylooTheme.recordText)
+                .fixedSize(horizontal: false, vertical: true)
+        } else if syncStore.hasPendingDeferredReload {
+            Text("Remote update waiting until recording or macro playback finishes.")
+                .font(KeylooTypography.caption)
+                .foregroundColor(KeylooTheme.warningText)
+                .fixedSize(horizontal: false, vertical: true)
+        } else if hasSyncFolderConfigured {
+            if preferencesStore.preferences.isSyncPaused {
+                Text("Sync is paused. Edits continue saving locally until you resume.")
+                    .font(KeylooTypography.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if let lastSyncedAt = syncStore.lastSyncedAt {
+                Text("Last synced \(Self.timestampFormatter.string(from: lastSyncedAt)).")
+                    .font(KeylooTypography.caption)
+                    .foregroundColor(.secondary)
+            } else {
+                Text("Coordinated folder sync is active. Local run logs and URL trigger settings stay on this Mac.")
+                    .font(KeylooTypography.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        } else {
+            Text(
+                "Choose a folder inside iCloud Drive, Dropbox, or another synced drive to sync macros "
+                    + "automatically across Macs."
+            )
+            .font(KeylooTypography.caption)
+            .foregroundColor(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private var syncActionButtons: some View {
+        Button(hasSyncFolderConfigured ? "Change Folder…" : "Choose Sync Folder…") {
+            appState.chooseSyncFolder()
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.small)
+
+        Button("Reveal in Finder") {
+            appState.revealActiveStoreInFinder()
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+
+        if hasSyncFolderConfigured {
+            Button(preferencesStore.preferences.isSyncPaused ? "Resume Sync" : "Pause Sync") {
+                appState.toggleSyncPaused()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            Button("Sync Now") {
+                appState.syncNow()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(preferencesStore.preferences.isSyncPaused || syncStore.status == .syncing)
+
+            Button("Disable Sync") {
+                appState.disableSync()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
     }
 
     @ViewBuilder

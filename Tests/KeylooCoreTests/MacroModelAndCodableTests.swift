@@ -1197,8 +1197,9 @@ final class MacroModelAndCodableTests: XCTestCase {
         XCTAssertNotEqual(v2Inode, backup1Inode)
         XCTAssertEqual(
             try FileManager.default.contentsOfDirectory(atPath: storeDir.path).sorted(),
-            ["macros.backup.json", "macros.json"]
+            ["backups", "macros.json"]
         )
+        XCTAssertEqual(store.listRollingBackups().count, 1)
 
         // 3. Third save rotates again with independent inodes and no leftover staged temp files.
         let thirdVersion = [Macro(name: "Version 3", actions: [MacroAction(kind: .typedText(text: "third"))])]
@@ -1222,8 +1223,9 @@ final class MacroModelAndCodableTests: XCTestCase {
         XCTAssertNotEqual(v3Inode, backup2Inode)
         XCTAssertEqual(
             try FileManager.default.contentsOfDirectory(atPath: storeDir.path).sorted(),
-            ["macros.backup.json", "macros.json"]
+            ["backups", "macros.json"]
         )
+        XCTAssertEqual(store.listRollingBackups().count, 2)
     }
 
     func testLazySanitizeSkipsCleanAndScrubsDirtyMacros() {

@@ -29,6 +29,7 @@ public final class AppState {
     public let launcherStore = LauncherStore()
     public let conflictPaletteStore = ConflictPaletteStore()
     public let recordingStore = RecordingStore()
+    public let syncStore = SyncStore()
     public let hotkeyConflictCache = HotkeyConflictCache()
 
     public var activeRecordingTarget: RecordingTarget? {
@@ -193,6 +194,9 @@ public final class AppState {
     private let launchServicesIndex: LaunchServicesAppIndex
     private let runningAppsStore: RunningAppsStore
     internal var cancellables = Set<AnyCancellable>()
+    internal var syncCoordinator: SyncedMacroStoreCoordinator?
+    internal var syncTask: Task<Void, Never>?
+    internal var isApplyingRemoteSync: Bool = false
     private var errorHUDDismissTask: Task<Void, Never>?
     internal var browserScopeNoticeDismissTask: Task<Void, Never>?
     private var isHoveringErrorHUD: Bool = false
@@ -248,6 +252,8 @@ public final class AppState {
         setupPersistenceCallbacks()
         setupEngine()
         refreshShortcutsList()
+        refreshRollingBackups()
+        configureSyncFromPreferences()
     }
 
     public var globalActionDefinitions: [(name: String, keystroke: Keystroke)] {
@@ -337,6 +343,11 @@ public final class AppState {
         )
         .sink { [weak self] isRunning, isRecording, isPickingElement in
             self?.abortableModeFlag.set(isRunning || isRecording || isPickingElement)
+            if !isRunning && !isRecording && !isPickingElement {
+                Task { @MainActor [weak self] in
+                    self?.flushDeferredRemoteSyncIfReady()
+                }
+            }
         }
         .store(in: &cancellables)
 
@@ -583,6 +594,7 @@ public final class AppState {
         switch result {
         case .success:
             persistenceErrorMessage = nil
+            refreshRollingBackups()
         case .failure(let error):
             let message = "Failed to save macros: \(error.localizedDescription)"
             persistenceErrorMessage = message
@@ -614,6 +626,9 @@ public final class AppState {
             return
         }
         persistenceWriter.scheduleSave(macros)
+        if !isApplyingRemoteSync {
+            scheduleCoordinatedSyncIfActive()
+        }
     }
 
     public func persistMacrosImmediately(syncMacroHotkeys: Bool = false) {
@@ -625,14 +640,20 @@ public final class AppState {
             return
         }
         persistenceWriter.saveImmediately(macros)
+        refreshRollingBackups()
+        if !isApplyingRemoteSync {
+            scheduleCoordinatedSyncIfActive()
+        }
     }
 
     public func flushPendingPersistence() {
         guard !isPersistenceBlocked else {
             persistenceWriter.cancelPendingSave()
+            stopSyncCoordinator()
             return
         }
         persistenceWriter.flush()
+        flushPendingSync()
     }
 
     public func revealCorruptedBackupInFinder() {
@@ -1601,7 +1622,7 @@ public final class AppState {
         importBundle(from: url)
     }
 
-    public func importBundle(from url: URL) {
+    public func importBundle(from url: URL, defaultMode: MacroImportMode = .importAsCopies) {
         importTask?.cancel()
         let persistence = self.persistence
         let existingMacros = self.macros
@@ -1643,13 +1664,15 @@ public final class AppState {
                     let allowedBrowsers = launchServicesIndex.registeredWebBrowserBundleIDs()
                     guard !Task.isCancelled else { return nil }
 
+                    let effectiveMode: MacroImportMode =
+                        (loaded.sourceFormat == .keyloo) ? defaultMode : .importAsCopies
                     let plan = MacroImporter.prepareImport(
                         bundle: loaded.bundle,
                         existingMacros: existingMacros,
                         installedBundleIDs: installedIDs,
                         globalActions: globalActions,
                         allowedBrowserBundleIDs: allowedBrowsers,
-                        mode: .importAsCopies,
+                        mode: effectiveMode,
                         sourceFormat: loaded.sourceFormat,
                         duplicateResolutions: [:],
                         restoreURLTriggerFlags: false,

@@ -78,6 +78,8 @@ public struct KeylooPreferences: Codable, Equatable {
 
     public var enableURLTriggers: Bool = false
     public var confirmURLTriggers: Bool = true
+    public var syncFolderPath: String?
+    public var isSyncPaused: Bool = false
 
     public static let defaultQuickLauncherHotkey = Keystroke(key: .space, modifiers: [.option, .command])
     public static let defaultQuickRecordHotkey = Keystroke(key: .r, modifiers: [.control, .option, .command])
@@ -102,6 +104,8 @@ public struct KeylooPreferences: Codable, Equatable {
         case insertWaitThresholdSeconds
         case enableURLTriggers
         case confirmURLTriggers
+        case syncFolderPath
+        case isSyncPaused
         case quickLauncherHotkey
         case quickRecordHotkey
         case runLastRecordedHotkey
@@ -121,6 +125,8 @@ public struct KeylooPreferences: Codable, Equatable {
             try container.decodeIfPresent(Double.self, forKey: .insertWaitThresholdSeconds) ?? 2.0
         self.enableURLTriggers = try container.decodeIfPresent(Bool.self, forKey: .enableURLTriggers) ?? false
         self.confirmURLTriggers = try container.decodeIfPresent(Bool.self, forKey: .confirmURLTriggers) ?? true
+        self.syncFolderPath = try container.decodeIfPresent(String.self, forKey: .syncFolderPath)
+        self.isSyncPaused = try container.decodeIfPresent(Bool.self, forKey: .isSyncPaused) ?? false
         self.quickLauncherHotkey =
             container.contains(.quickLauncherHotkey)
             ? try container.decodeIfPresent(Keystroke.self, forKey: .quickLauncherHotkey)
@@ -152,6 +158,8 @@ public struct KeylooPreferences: Codable, Equatable {
         try container.encode(insertWaitThresholdSeconds, forKey: .insertWaitThresholdSeconds)
         try container.encode(enableURLTriggers, forKey: .enableURLTriggers)
         try container.encode(confirmURLTriggers, forKey: .confirmURLTriggers)
+        try container.encodeIfPresent(syncFolderPath, forKey: .syncFolderPath)
+        try container.encode(isSyncPaused, forKey: .isSyncPaused)
         try container.encode(quickLauncherHotkey, forKey: .quickLauncherHotkey)
         try container.encode(quickRecordHotkey, forKey: .quickRecordHotkey)
         try container.encode(runLastRecordedHotkey, forKey: .runLastRecordedHotkey)
@@ -341,6 +349,38 @@ public enum RecordingTarget: Equatable, Sendable {
 @MainActor
 public final class RecordingStore: ObservableObject {
     @Published public var activeTarget: RecordingTarget?
+
+    public init() {}
+}
+
+/// High-level sync state for user-selected folder synchronization.
+public enum SyncStatus: Equatable, Sendable {
+    case disabled
+    case paused
+    case idle
+    case syncing
+    case error(String)
+
+    public var badgeTitle: String {
+        switch self {
+        case .disabled: return "Local Only"
+        case .paused: return "Paused"
+        case .idle: return "Synced"
+        case .syncing: return "Syncing…"
+        case .error: return "Error"
+        }
+    }
+}
+
+/// Domain store for folder sync status, active synced file URL, and local rolling backup snapshots.
+@MainActor
+public final class SyncStore: ObservableObject {
+    @Published public var status: SyncStatus = .disabled
+    @Published public var lastSyncedAt: Date?
+    @Published public var lastErrorMessage: String?
+    @Published public var activeSyncFileURL: URL?
+    @Published public var rollingBackups: [RollingBackupSnapshot] = []
+    @Published public var hasPendingDeferredReload: Bool = false
 
     public init() {}
 }
