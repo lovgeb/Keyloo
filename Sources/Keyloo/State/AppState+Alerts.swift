@@ -10,10 +10,6 @@ extension AppState {
         primaryAction: AlertRecoveryAction? = nil,
         secondaryAction: AlertRecoveryAction? = nil
     ) {
-        alertTitle = title
-        alertMessage = message
-        alertPrimaryAction = primaryAction
-        alertSecondaryAction = secondaryAction
         AccessibilityAnnouncer.shared.announce("\(title). \(message)", priority: .high)
         onPresentAlert?(
             AlertPresentation(

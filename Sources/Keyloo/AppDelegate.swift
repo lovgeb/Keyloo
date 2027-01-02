@@ -244,8 +244,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             cancelButton.keyEquivalent = "\u{1b}"
         }
 
-        let handleResponse: @MainActor (NSApplication.ModalResponse) -> Void = { [weak self] response in
-            self?.appState.feedbackStore.clearAlert()
+        let handleResponse: @MainActor (NSApplication.ModalResponse) -> Void = { response in
             responseHandlers[response]?()
         }
 
