@@ -1735,20 +1735,6 @@ extension AppState {
         }
     }
 
-    public func canRepickFailedAction(for failure: MacroRunFailure) -> Bool {
-        guard failure.errorKind == .elementNotFound,
-            let actionID = failure.failedActionID,
-            let macro = macros.first(where: { $0.id == failure.macroID }),
-            let action = macro.actions.first(where: { $0.id == actionID })
-        else {
-            return false
-        }
-        if case .systemClick = action.kind {
-            return true
-        }
-        return false
-    }
-
     public func inspectFailure(_ failure: MacroRunFailure) {
         selectedMacroID = failure.macroID
         if let actionID = failure.failedActionID {
@@ -1773,19 +1759,6 @@ extension AppState {
         errorHUDDismissTask?.cancel()
         errorHUDDismissTask = nil
         runMacro(macro)
-    }
-
-    public func repickFailedElement(_ failure: MacroRunFailure) {
-        guard let actionID = failure.failedActionID,
-            canRepickFailedAction(for: failure)
-        else {
-            inspectFailure(failure)
-            return
-        }
-        dismissRunFailure()
-        selectedMacroID = failure.macroID
-        selectionStore.highlightAction(actionID)
-        repickClickElement(actionID: actionID, in: failure.macroID)
     }
 }
 
