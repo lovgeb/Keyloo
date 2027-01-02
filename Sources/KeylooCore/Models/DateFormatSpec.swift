@@ -107,6 +107,8 @@ public struct DateFormatSpec: Codable, Hashable, Sendable {
         parts.map(\.dateFormatPattern).joined()
     }
 
+    public static let emptyPreviewPlaceholder = "No format"
+
     public func format(_ date: Date, locale: Locale = Locale(identifier: "en_US_POSIX"), timeZone: TimeZone = .current)
         -> String
     {
@@ -115,6 +117,16 @@ public struct DateFormatSpec: Codable, Hashable, Sendable {
         formatter.timeZone = timeZone
         formatter.dateFormat = patternString
         return formatter.string(from: date)
+    }
+
+    public func previewDisplayText(
+        for date: Date = Date(),
+        locale: Locale = Locale(identifier: "en_US_POSIX"),
+        timeZone: TimeZone = .current
+    ) -> String {
+        guard !parts.isEmpty else { return Self.emptyPreviewPlaceholder }
+        let formatted = format(date, locale: locale, timeZone: timeZone)
+        return formatted.isEmpty ? Self.emptyPreviewPlaceholder : formatted
     }
 
     public static let isoDate = DateFormatSpec(parts: [

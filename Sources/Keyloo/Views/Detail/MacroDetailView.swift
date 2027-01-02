@@ -82,6 +82,32 @@ public struct MacroDetailView: View {
         }
     }
 
+    public static func flushAndRunMacro(
+        macroID: UUID,
+        fallback: Macro,
+        libraryStore: MacroLibraryStore,
+        resignFirstResponder: () -> Void = {
+            if let keyWindow = NSApp?.keyWindow {
+                keyWindow.makeFirstResponder(nil)
+            }
+            NotificationCenter.default.post(name: .keylooFlushInlineEditors, object: nil)
+        },
+        runMacro: (Macro) -> Void
+    ) {
+        resignFirstResponder()
+        let latest = libraryStore.macros.first(where: { $0.id == macroID }) ?? fallback
+        runMacro(latest)
+    }
+
+    private func runLatestMacro(fallback: Macro) {
+        Self.flushAndRunMacro(
+            macroID: macroID,
+            fallback: fallback,
+            libraryStore: libraryStore,
+            runMacro: { appState.runMacro($0) }
+        )
+    }
+
     private func headerView(binding: Binding<Macro>, macro: Macro, conflicts: [HotkeyConflict]) -> some View {
         let nameBinding = Binding<String>(
             get: { macro.name },
@@ -101,7 +127,7 @@ public struct MacroDetailView: View {
                 Spacer()
 
                 Button {
-                    appState.runMacro(macro)
+                    runLatestMacro(fallback: macro)
                 } label: {
                     Label("Run", systemImage: "play.fill")
                         .font(KeylooTypography.calloutSemibold)
@@ -401,7 +427,7 @@ public struct MacroDetailView: View {
                                     appState.permissions.openAccessibilitySettings()
                                 },
                                 onRetryMacro: {
-                                    appState.runMacro(macro)
+                                    runLatestMacro(fallback: macro)
                                 }
                             )
                             .equatable()
@@ -659,7 +685,7 @@ public struct MacroDetailView: View {
                             if isFailure {
                                 Button("Retry") {
                                     showRunHistory = false
-                                    appState.runMacro(macro)
+                                    runLatestMacro(fallback: macro)
                                 }
                                 .buttonStyle(.bordered)
                                 .controlSize(.mini)

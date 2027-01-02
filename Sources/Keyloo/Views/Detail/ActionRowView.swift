@@ -61,6 +61,7 @@ public struct ActionRowView: View, Equatable {
     @State private var isCompiling = false
     @State private var compileTask: Task<Void, Never>?
     @State private var activeCompileScript: String?
+    @State private var cachedCustomPasteText = ""
     private var metrics = KeylooScaledMetrics()
 
     public init(
@@ -485,8 +486,13 @@ public struct ActionRowView: View, Equatable {
                     selection: Binding(
                         get: { strategy },
                         set: { newStrategy in
-                            updateKind(
-                                .pasteText(text: newStrategy == .currentClipboard ? "" : text, strategy: newStrategy))
+                            guard newStrategy != strategy else { return }
+                            let updatedKind = InlineEditorDraftPolicy.resolvePasteStrategyChange(
+                                currentText: text,
+                                newStrategy: newStrategy,
+                                cachedCustomText: &cachedCustomPasteText
+                            )
+                            updateKind(updatedKind)
                         }
                     )
                 ) {
@@ -1507,13 +1513,14 @@ public struct ActionRowView: View, Equatable {
     }
 
     private func dateFormatButton(format: DateFormatSpec) -> some View {
-        Button {
+        let previewText = format.previewDisplayText()
+        return Button {
             showDatePopover.toggle()
         } label: {
             HStack(spacing: 5) {
-                Text(format.format(Date()))
+                Text(previewText)
                     .font(KeylooTypography.calloutMonospacedSemibold)
-                    .foregroundColor(KeylooTheme.accentText)
+                    .foregroundColor(format.parts.isEmpty ? .secondary : KeylooTheme.accentText)
                 Image(systemName: "chevron.down")
                     .font(KeylooTypography.caption2)
                     .foregroundColor(.secondary)
@@ -1527,7 +1534,7 @@ public struct ActionRowView: View, Equatable {
         }
         .buttonStyle(.interactivePill(cornerRadius: 6, tone: .accent))
         .accessibilityLabel("Date format")
-        .accessibilityValue(format.format(Date()))
+        .accessibilityValue(previewText)
         .popover(isPresented: $showDatePopover, arrowEdge: .bottom) {
             DateFormatEditorPopover(
                 spec: Binding(

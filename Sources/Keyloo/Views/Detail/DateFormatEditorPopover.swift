@@ -28,8 +28,20 @@ public struct DateFormatEditorPopover: View {
         .amPm
     ]
 
+    public static func canAppendCustomLiteral(_ text: String) -> Bool {
+        !text.isEmpty
+    }
+
+    @discardableResult
+    public static func appendCustomLiteral(_ text: String, to spec: inout DateFormatSpec) -> Bool {
+        guard canAppendCustomLiteral(text) else { return false }
+        spec.parts.append(.literal(text))
+        return true
+    }
+
     public var body: some View {
-        ScrollView {
+        let previewText = spec.previewDisplayText()
+        return ScrollView {
             VStack(alignment: .leading, spacing: metrics.sectionSpacing) {
                 ViewThatFits(in: .horizontal) {
                     HStack {
@@ -40,12 +52,13 @@ public struct DateFormatEditorPopover: View {
                         )
                         Spacer()
                         StatusBadge(
-                            spec.format(Date()),
+                            previewText,
                             tone: .accent,
                             font: KeylooTypography.calloutMonospacedSemibold,
                             horizontalPadding: 8,
                             verticalPadding: 3
                         )
+                        .accessibilityValue(previewText)
                     }
                     VStack(alignment: .leading, spacing: 6) {
                         SectionHeading(
@@ -54,12 +67,13 @@ public struct DateFormatEditorPopover: View {
                             level: .h1
                         )
                         StatusBadge(
-                            spec.format(Date()),
+                            previewText,
                             tone: .accent,
                             font: KeylooTypography.calloutMonospacedSemibold,
                             horizontalPadding: 8,
                             verticalPadding: 3
                         )
+                        .accessibilityValue(previewText)
                     }
                 }
 
@@ -148,9 +162,10 @@ public struct DateFormatEditorPopover: View {
                                 .textFieldStyle(.roundedBorder)
                                 .font(KeylooTypography.footnote)
                             Button("Add Text") {
-                                spec.parts.append(.literal(customLiteral))
+                                Self.appendCustomLiteral(customLiteral, to: &spec)
                             }
                             .controlSize(.small)
+                            .disabled(!Self.canAppendCustomLiteral(customLiteral))
                             Button("Space") {
                                 spec.parts.append(.literal(" "))
                             }
@@ -162,9 +177,10 @@ public struct DateFormatEditorPopover: View {
                                 .font(KeylooTypography.footnote)
                             HStack(spacing: metrics.compactSpacing) {
                                 Button("Add Text") {
-                                    spec.parts.append(.literal(customLiteral))
+                                    Self.appendCustomLiteral(customLiteral, to: &spec)
                                 }
                                 .controlSize(.small)
+                                .disabled(!Self.canAppendCustomLiteral(customLiteral))
                                 Button("Space") {
                                     spec.parts.append(.literal(" "))
                                 }
