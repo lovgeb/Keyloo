@@ -455,4 +455,98 @@ final class KeylooColorPaletteTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(accentText.contrastRatio(against: accentPressedBg), minimum)
         }
     }
+
+    func testOnAccentOverlaysAndBadgeBorderMeetWCAG22Contrast() {
+        for variant in KeylooAppearanceVariant.allCases {
+            let accentFill = KeylooColorPalette.accentFill.resolved(for: variant)
+            let onAccentText = KeylooColorPalette.onAccentText.resolved(for: variant)
+            let subtitle = KeylooColorPalette.selectedRowSubtitle.resolved(for: variant)
+
+            let hoverBg = KeylooColorPalette.onAccentHoverOverlay.resolved(for: variant).composited(over: accentFill)
+            let pressedBg = KeylooColorPalette.onAccentPressedOverlay.resolved(for: variant)
+                .composited(over: accentFill)
+
+            let minimum =
+                (variant == .lightHighContrast || variant == .darkHighContrast)
+                ? wcagAAANormalTextMinimum
+                : wcagAANormalTextMinimum
+
+            XCTAssertGreaterThanOrEqual(onAccentText.contrastRatio(against: hoverBg), minimum)
+            XCTAssertGreaterThanOrEqual(subtitle.contrastRatio(against: hoverBg), minimum)
+            XCTAssertGreaterThanOrEqual(onAccentText.contrastRatio(against: pressedBg), minimum)
+            XCTAssertGreaterThanOrEqual(subtitle.contrastRatio(against: pressedBg), minimum)
+        }
+
+        // High-contrast on-accent badge border meets WCAG 2.2 SC 1.4.11 (>= 3.0:1)
+        // and strictly improves over standard contrast on both accentFill and selectedRowPillFill.
+        let accentStd = KeylooColorPalette.accentFill.resolved(for: .light)
+        let accentHC = KeylooColorPalette.accentFill.resolved(for: .lightHighContrast)
+        let pillStd = KeylooColorPalette.selectedRowPillFill.resolved(for: .light).composited(over: accentStd)
+        let pillHC = KeylooColorPalette.selectedRowPillFill.resolved(for: .lightHighContrast).composited(over: accentHC)
+
+        let borderStd = KeylooColorPalette.onAccentBadgeBorder.resolved(for: .light)
+        let borderHC = KeylooColorPalette.onAccentBadgeBorder.resolved(for: .lightHighContrast)
+
+        XCTAssertGreaterThan(borderHC.contrastRatio(against: accentHC), borderStd.contrastRatio(against: accentStd))
+        XCTAssertGreaterThan(borderHC.contrastRatio(against: pillHC), borderStd.contrastRatio(against: pillStd))
+        XCTAssertGreaterThanOrEqual(borderHC.contrastRatio(against: accentHC), wcagAANonTextMinimum)
+        XCTAssertGreaterThanOrEqual(borderHC.contrastRatio(against: pillHC), wcagAANonTextMinimum)
+    }
+
+    func testSubtleSurfaceAndSeparatorTokensPreserveContrastAndAdaptInHighContrast() {
+        let cases: [(KeylooAppearanceVariant, SRGBColor, SRGBColor, SRGBColor)] = [
+            (
+                .light,
+                KeylooColorPalette.lightWindowSurface,
+                KeylooColorPalette.lightSurface,
+                SRGBColor(hex: 0x000000)
+            ),
+            (
+                .lightHighContrast,
+                KeylooColorPalette.lightWindowSurface,
+                KeylooColorPalette.lightSurface,
+                SRGBColor(hex: 0x000000)
+            ),
+            (
+                .dark,
+                KeylooColorPalette.darkWindowSurface,
+                KeylooColorPalette.darkSurface,
+                SRGBColor(hex: 0xFFFFFF)
+            ),
+            (
+                .darkHighContrast,
+                KeylooColorPalette.darkWindowSurface,
+                KeylooColorPalette.darkSurface,
+                SRGBColor(hex: 0xFFFFFF)
+            )
+        ]
+
+        for (variant, windowSurface, cardSurface, primaryText) in cases {
+            let subtleBarBg = KeylooColorPalette.subtleSurfaceFill.resolved(for: variant)
+                .composited(over: windowSurface)
+            let subtleBadgeBg = KeylooColorPalette.subtleSeparatorFill.resolved(for: variant)
+                .composited(over: cardSurface)
+            let accentText = KeylooColorPalette.accentText.resolved(for: variant)
+            let textMin = variant == .lightHighContrast ? wcagAAANormalTextMinimum : wcagAANormalTextMinimum
+
+            XCTAssertGreaterThanOrEqual(primaryText.contrastRatio(against: subtleBarBg), textMin)
+            XCTAssertGreaterThanOrEqual(accentText.contrastRatio(against: subtleBarBg), textMin)
+            XCTAssertGreaterThanOrEqual(primaryText.contrastRatio(against: subtleBadgeBg), textMin)
+        }
+
+        // Subtle separator increases alpha/contrast in High Contrast appearances
+        let sepLightStd = KeylooColorPalette.subtleSeparator.resolved(for: .light)
+        let sepLightHC = KeylooColorPalette.subtleSeparator.resolved(for: .lightHighContrast)
+        XCTAssertGreaterThan(
+            sepLightHC.contrastRatio(against: KeylooColorPalette.lightSurface),
+            sepLightStd.contrastRatio(against: KeylooColorPalette.lightSurface)
+        )
+
+        let sepDarkStd = KeylooColorPalette.subtleSeparator.resolved(for: .dark)
+        let sepDarkHC = KeylooColorPalette.subtleSeparator.resolved(for: .darkHighContrast)
+        XCTAssertGreaterThan(
+            sepDarkHC.contrastRatio(against: KeylooColorPalette.darkSurface),
+            sepDarkStd.contrastRatio(against: KeylooColorPalette.darkSurface)
+        )
+    }
 }

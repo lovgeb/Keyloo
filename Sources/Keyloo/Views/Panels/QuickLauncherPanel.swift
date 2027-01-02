@@ -98,7 +98,7 @@ private struct QuickLauncherView: View {
                 } label: {
                     KeycapBadge("ESC", size: .compact)
                 }
-                .buttonStyle(.interactiveSubtle(cornerRadius: 5, isFocused: focusedField == .closeButton))
+                .buttonStyle(.interactiveSubtle(cornerRadius: .pill, isFocused: focusedField == .closeButton))
                 .focused($focusedField, equals: .closeButton)
                 .accessibilityLabel("Close Quick Launcher")
             }
@@ -154,7 +154,6 @@ private struct QuickLauncherView: View {
                                 .buttonStyle(
                                     InteractiveRowButtonStyle(
                                         isSelected: isSelected,
-                                        cornerRadius: 9,
                                         prominence: .filled,
                                         isFocused: isFocused
                                     )
@@ -214,7 +213,7 @@ private struct QuickLauncherView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
-            .background(Color(nsColor: NSColor.controlBackgroundColor).opacity(0.5))
+            .background(KeylooTheme.subtleSurfaceFill)
         }
         .frame(
             minWidth: KeylooLayoutBounds.quickLauncherMinSize.width,
@@ -224,7 +223,7 @@ private struct QuickLauncherView: View {
             idealHeight: KeylooLayoutBounds.quickLauncherIdealSize.height,
             maxHeight: KeylooLayoutBounds.quickLauncherMaxSize.height
         )
-        .keylooFloatingPanelSurface(cornerRadius: 16, lineWidth: 0.8)
+        .keylooFloatingPanelSurface()
         .onAppear {
             resetLauncherSession()
         }

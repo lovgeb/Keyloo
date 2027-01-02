@@ -41,7 +41,7 @@ public struct ScopePickerPopover: View {
             } label: {
                 scopeRow(icon: "globe", title: "Everywhere", subtitle: "Works in all apps", selected: scope.isGlobal)
             }
-            .buttonStyle(.interactiveRow(isSelected: scope.isGlobal, cornerRadius: 6))
+            .buttonStyle(.interactiveRow(isSelected: scope.isGlobal))
 
             Divider()
 
@@ -170,7 +170,7 @@ public struct ScopePickerPopover: View {
             .padding(.horizontal, 6)
             .padding(.vertical, 5)
         }
-        .buttonStyle(.interactiveRow(isSelected: isSelected, cornerRadius: 6, prominence: .tinted))
+        .buttonStyle(.interactiveRow(isSelected: isSelected, prominence: .tinted))
         .accessibilityLabel("Use active browser tab \(recent.host)")
     }
 

@@ -31,7 +31,7 @@ public struct KeylooCardSurfaceModifier: ViewModifier {
             }
             return colorSchemeContrast == .increased
                 ? KeylooTheme.controlBorder
-                : Color(nsColor: NSColor.separatorColor).opacity(0.6)
+                : KeylooTheme.subtleSeparator
         }()
         let resolvedLineWidth =
             isHighlighted
@@ -49,12 +49,12 @@ public struct KeylooCardSurfaceModifier: ViewModifier {
 public struct KeylooInputSurfaceModifier: ViewModifier {
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
-    private let cornerRadius: CGFloat
+    private let cornerRadius: KeylooTheme.CornerRadiusToken
     private let fill: Color
     private let isHighlighted: Bool
 
     public init(
-        cornerRadius: CGFloat = KeylooTheme.CornerRadius.control,
+        cornerRadius: KeylooTheme.CornerRadiusToken = .control,
         fill: Color = Color(nsColor: NSColor.controlBackgroundColor),
         isHighlighted: Bool = false
     ) {
@@ -64,7 +64,7 @@ public struct KeylooInputSurfaceModifier: ViewModifier {
     }
 
     public func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let shape = cornerRadius.shape
         let resolvedBorderColor = isHighlighted ? KeylooTheme.accentFill : KeylooTheme.controlBorder
         let resolvedLineWidth: CGFloat = {
             if isHighlighted {
@@ -86,16 +86,16 @@ public struct KeylooInputSurfaceModifier: ViewModifier {
 public struct KeylooFloatingPanelSurfaceModifier: ViewModifier {
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
-    private let cornerRadius: CGFloat
+    private let cornerRadius: KeylooTheme.CornerRadiusToken
     private let borderColor: Color?
     private let isEmphasized: Bool
-    private let lineWidth: CGFloat?
+    private let lineWidth: KeylooTheme.BorderWidthToken?
 
     public init(
-        cornerRadius: CGFloat = KeylooTheme.CornerRadius.floatingPanel,
+        cornerRadius: KeylooTheme.CornerRadiusToken = .floatingPanel,
         borderColor: Color? = nil,
         isEmphasized: Bool = false,
-        lineWidth: CGFloat? = nil
+        lineWidth: KeylooTheme.BorderWidthToken? = nil
     ) {
         self.cornerRadius = cornerRadius
         self.borderColor = borderColor
@@ -104,7 +104,7 @@ public struct KeylooFloatingPanelSurfaceModifier: ViewModifier {
     }
 
     public func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let shape = cornerRadius.shape
         let resolvedBorderColor: Color = {
             if let borderColor {
                 return colorSchemeContrast == .increased ? borderColor : borderColor.opacity(0.65)
@@ -113,7 +113,7 @@ public struct KeylooFloatingPanelSurfaceModifier: ViewModifier {
         }()
         let resolvedLineWidth: CGFloat = {
             if let lineWidth {
-                return lineWidth
+                return lineWidth.points
             }
             return isEmphasized
                 ? KeylooTheme.BorderWidth.active
@@ -142,7 +142,7 @@ extension View {
     }
 
     public func keylooInputSurface(
-        cornerRadius: CGFloat = KeylooTheme.CornerRadius.control,
+        cornerRadius: KeylooTheme.CornerRadiusToken = .control,
         fill: Color = Color(nsColor: NSColor.controlBackgroundColor),
         isHighlighted: Bool = false
     ) -> some View {
@@ -156,10 +156,10 @@ extension View {
     }
 
     public func keylooFloatingPanelSurface(
-        cornerRadius: CGFloat = KeylooTheme.CornerRadius.floatingPanel,
+        cornerRadius: KeylooTheme.CornerRadiusToken = .floatingPanel,
         borderColor: Color? = nil,
         isEmphasized: Bool = false,
-        lineWidth: CGFloat? = nil
+        lineWidth: KeylooTheme.BorderWidthToken? = nil
     ) -> some View {
         modifier(
             KeylooFloatingPanelSurfaceModifier(

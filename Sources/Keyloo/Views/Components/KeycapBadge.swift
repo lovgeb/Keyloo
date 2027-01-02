@@ -163,9 +163,7 @@ public struct KeycapBadge<Content: View>: View {
         case .recording:
             return KeylooTheme.accentFill
         case .onAccent:
-            return colorSchemeContrast == .increased
-                ? Color.white.opacity(0.85)
-                : Color.white.opacity(0.32)
+            return KeylooTheme.onAccentBadgeBorder
         case .standard, .placeholder:
             if colorSchemeContrast == .increased || size == .interactive {
                 return KeylooTheme.controlBorder

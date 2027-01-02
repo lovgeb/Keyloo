@@ -262,11 +262,11 @@ public struct AccessibleTextEditor: View {
         }
         .padding(4)
         .keylooInputSurface(
-            cornerRadius: 6,
+            cornerRadius: .control,
             fill: Color(nsColor: NSColor.textBackgroundColor),
             isHighlighted: isFocused
         )
-        .accessibleFocusRing(isFocused: isFocused, cornerRadius: 6)
+        .accessibleFocusRing(isFocused: isFocused, cornerRadius: .control)
     }
 
     @ViewBuilder
@@ -333,8 +333,8 @@ public struct AccessibleTokenChipButton: View {
             .padding(.horizontal, 6)
             .padding(.vertical, 3)
             .frame(minHeight: 24)
-            .keylooInputSurface(cornerRadius: KeylooTheme.CornerRadius.pill)
+            .keylooInputSurface(cornerRadius: .pill)
         }
-        .buttonStyle(.interactiveChip(cornerRadius: 5))
+        .buttonStyle(.interactiveChip)
     }
 }

@@ -41,7 +41,7 @@ public enum StatusBadgeTone {
     var highContrastBorderColor: Color {
         switch self {
         case .onAccent:
-            return Color.white.opacity(0.75)
+            return KeylooTheme.onAccentBadgeBorder
         default:
             return foregroundColor.opacity(0.8)
         }
@@ -83,7 +83,7 @@ public struct StatusBadge: View {
             .overlay {
                 if colorSchemeContrast == .increased {
                     Capsule()
-                        .strokeBorder(tone.highContrastBorderColor, lineWidth: 1)
+                        .strokeBorder(tone.highContrastBorderColor, lineWidth: KeylooTheme.BorderWidth.hairline)
                 }
             }
     }

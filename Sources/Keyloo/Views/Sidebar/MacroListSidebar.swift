@@ -40,7 +40,7 @@ public struct MacroListSidebar: View {
                     ) {
                         searchStore.searchQuery = ""
                     }
-                    .buttonStyle(.interactiveIcon(cornerRadius: 6))
+                    .buttonStyle(.interactiveIcon)
                 }
             }
             .frame(minHeight: 24)
@@ -144,7 +144,7 @@ public struct MacroListSidebar: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            .background(Color(nsColor: NSColor.controlBackgroundColor).opacity(0.6))
+            .background(KeylooTheme.subtleSurfaceFill)
         }
     }
 
@@ -435,7 +435,7 @@ private struct MacroSidebarRow: View {
                 .padding(.horizontal, 5)
                 .padding(.vertical, 2)
                 .background(
-                    RoundedRectangle(cornerRadius: 5)
+                    RoundedRectangle(cornerRadius: KeylooTheme.CornerRadius.pill, style: .continuous)
                         .fill(
                             isActiveSelection
                                 ? KeylooTheme.selectedRowPillFill
@@ -445,15 +445,15 @@ private struct MacroSidebarRow: View {
                         )
                 )
                 .overlay(
-                    RoundedRectangle(cornerRadius: 5)
+                    RoundedRectangle(cornerRadius: KeylooTheme.CornerRadius.pill, style: .continuous)
                         .stroke(
                             badgeKind?.borderColor(isActiveSelection: isActiveSelection)
                                 ?? (isActiveSelection
-                                    ? KeylooTheme.onAccentText.opacity(0.28)
+                                    ? KeylooTheme.onAccentBadgeBorder
                                     : (isInactiveSelection
                                         ? KeylooTheme.controlBorder
                                         : Color(nsColor: NSColor.separatorColor))),
-                            lineWidth: badgeKind != nil ? 1.0 : 0.6
+                            lineWidth: KeylooTheme.BorderWidth.hairline
                         )
                 )
                 .help(badgeKind != nil ? conflictTooltip : shortcut.displayString)

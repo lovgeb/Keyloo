@@ -182,7 +182,7 @@ public struct ActionRowView: View, Equatable {
                     Capsule().fill(
                         hasFailure
                             ? KeylooTheme.destructiveSubtleFill
-                            : Color(nsColor: NSColor.separatorColor).opacity(0.35)
+                            : KeylooTheme.subtleSeparatorFill
                     )
                 )
                 .padding(.top, 2)
@@ -218,7 +218,7 @@ public struct ActionRowView: View, Equatable {
                         }
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Capsule().fill(Color(nsColor: NSColor.separatorColor).opacity(0.25)))
+                        .background(Capsule().fill(KeylooTheme.subtleSeparatorFill))
                     }
 
                     if action.waitBeforeSeconds > 0 {
@@ -254,7 +254,7 @@ public struct ActionRowView: View, Equatable {
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                     }
-                    .buttonStyle(.interactiveSubtle(cornerRadius: 5, isSelected: showOptions))
+                    .buttonStyle(.interactiveSubtle(cornerRadius: .pill, isSelected: showOptions))
                     .accessibilityLabel(showOptions ? "Hide step options" : "Show step options")
                     .accessibilityValue(optionsAccessibilityValue)
                     .help("Step options (wait before, auto-launch)")
@@ -1449,14 +1449,14 @@ public struct ActionRowView: View, Equatable {
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
                             .keylooInputSurface(
-                                cornerRadius: KeylooTheme.CornerRadius.pill,
+                                cornerRadius: .pill,
                                 fill: isSelected
                                     ? KeylooTheme.accentSubtleFill
                                     : Color(nsColor: NSColor.controlBackgroundColor),
                                 isHighlighted: isSelected
                             )
                     }
-                    .buttonStyle(.interactivePill(cornerRadius: 5, isHighlighted: isSelected))
+                    .buttonStyle(.interactivePill(cornerRadius: .pill, isHighlighted: isSelected))
                     .accessibilityLabel("\(option.name) modifier")
                     .accessibilityValue(isSelected ? "On" : "Off")
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -1525,7 +1525,7 @@ public struct ActionRowView: View, Equatable {
                     .fill(KeylooTheme.accentSubtleFill)
             )
         }
-        .buttonStyle(.interactivePill(cornerRadius: 6, tone: .accent))
+        .buttonStyle(.interactivePill(tone: .accent))
         .accessibilityLabel("Date format")
         .accessibilityValue(format.format(Date()))
         .popover(isPresented: $showDatePopover, arrowEdge: .bottom) {

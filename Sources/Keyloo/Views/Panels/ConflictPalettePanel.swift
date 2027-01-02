@@ -80,7 +80,7 @@ private struct ConflictPaletteView: View {
                 } label: {
                     KeycapBadge("ESC", size: .compact)
                 }
-                .buttonStyle(.interactiveSubtle(cornerRadius: 5))
+                .buttonStyle(.interactiveSubtle(cornerRadius: .pill))
                 .accessibilityLabel("Dismiss Conflict Palette")
             }
             .padding(.horizontal, 16)
@@ -99,7 +99,7 @@ private struct ConflictPaletteView: View {
                             } label: {
                                 paletteRow(entry: entry, isSelected: isSelected)
                             }
-                            .buttonStyle(.interactiveRow(isSelected: isSelected, cornerRadius: 9, prominence: .filled))
+                            .buttonStyle(.interactiveRow(isSelected: isSelected, prominence: .filled))
                             .id(entry.id)
                             .accessibilityElement(children: .combine)
                             .accessibilityLabel(accessibilityRowLabel(for: entry, index: idx))
@@ -139,14 +139,14 @@ private struct ConflictPaletteView: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
-            .background(Color(nsColor: NSColor.controlBackgroundColor).opacity(0.5))
+            .background(KeylooTheme.subtleSurfaceFill)
         }
         .frame(
             minWidth: KeylooLayoutBounds.conflictPaletteMinWidth,
             idealWidth: KeylooLayoutBounds.conflictPaletteIdealWidth,
             maxWidth: KeylooLayoutBounds.conflictPaletteMaxWidth
         )
-        .keylooFloatingPanelSurface(lineWidth: 0.8)
+        .keylooFloatingPanelSurface()
         .onAppear {
             selectedIndex = 0
             announceSelection(at: 0)

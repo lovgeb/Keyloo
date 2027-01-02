@@ -291,8 +291,7 @@ private struct FloatingHUDView: View {
         )
         .keylooFloatingPanelSurface(
             borderColor: surfaceBorderColor,
-            isEmphasized: isShowingEmphasizedBorder,
-            lineWidth: isShowingEmphasizedBorder ? 1.2 : 0.8
+            isEmphasized: isShowingEmphasizedBorder
         )
         .background(
             GeometryReader { proxy in
