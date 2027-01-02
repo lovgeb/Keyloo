@@ -2,6 +2,66 @@ import AppKit
 import KeylooCore
 import SwiftUI
 
+/// Visual state and precedence rules for the Keyloo menu bar status icon.
+public enum StatusBarIconState: Equatable, Sendable {
+    case recording
+    case running
+    case accessibilityWarning
+    case idle
+
+    public static func resolve(
+        isRecording: Bool,
+        isRunning: Bool,
+        isAccessibilityTrusted: Bool
+    ) -> StatusBarIconState {
+        if isRecording {
+            return .recording
+        }
+        if isRunning {
+            return .running
+        }
+        if !isAccessibilityTrusted {
+            return .accessibilityWarning
+        }
+        return .idle
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .recording:
+            return "record.circle.fill"
+        case .running:
+            return "play.circle.fill"
+        case .accessibilityWarning:
+            return "exclamationmark.triangle.fill"
+        case .idle:
+            return "command.square.fill"
+        }
+    }
+
+    public var accessibilityDescription: String {
+        switch self {
+        case .recording:
+            return "Keyloo (Recording)"
+        case .running:
+            return "Keyloo (Running Macro)"
+        case .accessibilityWarning:
+            return "Keyloo (Accessibility Permission Needed)"
+        case .idle:
+            return "Keyloo"
+        }
+    }
+
+    public var isTemplate: Bool {
+        switch self {
+        case .recording, .accessibilityWarning:
+            return false
+        case .running, .idle:
+            return true
+        }
+    }
+}
+
 @MainActor
 public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate, NSMenuItemValidation
 {
@@ -163,7 +223,10 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    public func showPreferencesWindow() {
+    public func showPreferencesWindow(selecting tab: PreferencesTab? = nil) {
+        if let tab {
+            appState.preferencesStore.selectedPreferencesTab = tab
+        }
         if preferencesWindow == nil {
             let prefsView = PreferencesView(appState: appState)
             let hosting = NSHostingController(rootView: prefsView)
@@ -461,22 +524,25 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     private func updateStatusIcon() {
         guard let button = statusItem?.button else { return }
-        let symbolName: String
-        let description: String
-        if appState.recorder.isRecording {
-            symbolName = "record.circle.fill"
-            description = "Keyloo (Recording)"
-        } else if appState.runner.isRunning {
-            symbolName = "play.circle.fill"
-            description = "Keyloo (Running Macro)"
-        } else {
-            symbolName = "command.square.fill"
-            description = "Keyloo"
-        }
-        let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: description)
-        img?.isTemplate = !appState.recorder.isRecording
+        let state = StatusBarIconState.resolve(
+            isRecording: appState.recorder.isRecording,
+            isRunning: appState.runner.isRunning,
+            isAccessibilityTrusted: appState.permissions.isAccessibilityTrusted
+        )
+        let img = NSImage(
+            systemSymbolName: state.symbolName,
+            accessibilityDescription: state.accessibilityDescription
+        )
+        img?.isTemplate = state.isTemplate
         button.image = img
-        button.contentTintColor = appState.recorder.isRecording ? .systemRed : nil
+        switch state {
+        case .recording:
+            button.contentTintColor = .systemRed
+        case .accessibilityWarning:
+            button.contentTintColor = KeylooTheme.dynamicNSColor(for: KeylooColorPalette.statusWarning)
+        case .running, .idle:
+            button.contentTintColor = nil
+        }
     }
 
     public func menuNeedsUpdate(_ menu: NSMenu) {
@@ -494,6 +560,21 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     private func populateStatusMenu(_ menu: NSMenu) {
         menu.removeAllItems()
+
+        if !appState.permissions.isAccessibilityTrusted {
+            let warningItem = NSMenuItem(
+                title: "Accessibility Permission Needed…",
+                action: #selector(menuOpenPermissionsPreferences),
+                keyEquivalent: ""
+            )
+            warningItem.target = self
+            warningItem.image = NSImage(
+                systemSymbolName: "exclamationmark.triangle.fill",
+                accessibilityDescription: nil
+            )
+            menu.addItem(warningItem)
+            menu.addItem(.separator())
+        }
 
         let openItem = NSMenuItem(title: "Open Keyloo Editor", action: #selector(menuOpenEditor), keyEquivalent: "")
         openItem.target = self
@@ -585,6 +666,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     @objc private func menuRunLast() { appState.runLastRecordedMacro() }
     @objc private func menuRepeatLast() { appState.promptRepeatLastRecordedMacro() }
     @objc private func menuOpenPreferences() { showPreferencesWindow() }
+    @objc private func menuOpenPermissionsPreferences() { showPreferencesWindow(selecting: .permissions) }
     @objc private func menuQuit() { NSApp.terminate(nil) }
     private func activeTextUndoManager(
         firstResponder: NSResponder? = NSApp.keyWindow?.firstResponder

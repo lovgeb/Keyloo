@@ -168,6 +168,14 @@ public struct KeylooPreferences: Codable, Equatable {
     }
 }
 
+/// Identifies a tab inside the Keyloo Settings window.
+public enum PreferencesTab: String, Hashable, Sendable {
+    case general
+    case hotkeys
+    case permissions
+    case backup
+}
+
 /// Domain store for user preferences and derived global hotkey definitions.
 @MainActor
 public final class PreferencesStore: ObservableObject {
@@ -179,6 +187,7 @@ public final class PreferencesStore: ObservableObject {
         }
     }
     @Published public var loginItemState: LoginItemState = .disabled
+    @Published public var selectedPreferencesTab: PreferencesTab = .general
 
     /// Monotonically incremented whenever any global hotkey preference changes.
     public private(set) var globalHotkeyRevision: UInt64 = 0

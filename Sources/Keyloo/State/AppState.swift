@@ -397,6 +397,7 @@ public final class AppState {
                 } else {
                     self.eventMonitor.stop()
                 }
+                self.onStatusIconStateChanged?()
             }
             .store(in: &cancellables)
 
