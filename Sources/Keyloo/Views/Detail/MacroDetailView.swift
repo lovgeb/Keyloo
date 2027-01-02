@@ -15,6 +15,7 @@ public struct MacroDetailView: View {
 
     @State private var showScopePicker = false
     @State private var showRunHistory = false
+    @State private var activeRunFailure: MacroRunFailure?
     @FocusState private var focusedActionID: UUID?
     private var metrics = KeylooScaledMetrics()
 
@@ -25,6 +26,7 @@ public struct MacroDetailView: View {
         self._preferencesStore = ObservedObject(wrappedValue: appState.preferencesStore)
         self._searchStore = ObservedObject(wrappedValue: appState.searchStore)
         self._recordingStore = ObservedObject(wrappedValue: appState.recordingStore)
+        self._activeRunFailure = State(initialValue: appState.runner.lastFailure)
         self.macroID = macroID
     }
 
@@ -74,6 +76,9 @@ public struct MacroDetailView: View {
             }
             .onDisappear {
                 appState.focusedActionID = nil
+            }
+            .onReceive(appState.runner.$lastFailure.removeDuplicates()) { failure in
+                activeRunFailure = failure
             }
         } else {
             Text("Macro not found")
@@ -297,6 +302,7 @@ public struct MacroDetailView: View {
                     }
                     : []
 
+                let liveFailure = activeRunFailure?.macroID == macro.id ? activeRunFailure : nil
                 let latestFailedLog: MacroRunLog? = {
                     guard let latest = macro.runLogs.first,
                         !latest.succeeded,
@@ -323,6 +329,12 @@ public struct MacroDetailView: View {
                                 return []
                             }()
                             let stepFailureInfo: ActionStepFailureInfo? = {
+                                if let liveFailure, liveFailure.failedActionID == action.id {
+                                    return ActionStepFailureInfo(
+                                        errorKind: liveFailure.errorKind,
+                                        message: liveFailure.message
+                                    )
+                                }
                                 guard let failedLog = latestFailedLog,
                                     failedLog.failedActionID == action.id
                                 else {
@@ -399,6 +411,12 @@ public struct MacroDetailView: View {
                                 },
                                 onOpenAccessibility: {
                                     appState.permissions.openAccessibilitySettings()
+                                },
+                                onRunSingleStep: {
+                                    appState.runSingleStep(actionID: action.id, in: macro.id)
+                                },
+                                onRunFromStep: {
+                                    appState.runMacroFromStep(actionID: action.id, in: macro.id)
                                 },
                                 onRetryMacro: {
                                     appState.runMacro(macro)
@@ -657,13 +675,29 @@ public struct MacroDetailView: View {
                             }
 
                             if isFailure {
-                                Button("Retry") {
-                                    showRunHistory = false
-                                    appState.runMacro(macro)
+                                HStack(spacing: 4) {
+                                    if let failedID = log.failedActionID {
+                                        Button("Retry From Step") {
+                                            showRunHistory = false
+                                            appState.runMacroFromStep(actionID: failedID, in: macro.id)
+                                        }
+                                        .buttonStyle(.borderedProminent)
+                                        .tint(KeylooTheme.accentFill)
+                                        .controlSize(.mini)
+                                        .accessibilityLabel(
+                                            log.failedStepIndex.map { "Retry \(macro.name) from step \($0)" }
+                                                ?? "Retry \(macro.name) from failed step"
+                                        )
+                                    }
+
+                                    Button("Retry") {
+                                        showRunHistory = false
+                                        appState.runMacro(macro)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
+                                    .accessibilityLabel("Retry \(macro.name)")
                                 }
-                                .buttonStyle(.bordered)
-                                .controlSize(.mini)
-                                .accessibilityLabel("Retry \(macro.name)")
                             }
                         }
                         .padding(6)

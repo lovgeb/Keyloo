@@ -86,6 +86,19 @@ public protocol MacroActionExecutor: Sendable {
     ) async throws
 }
 
+public enum MacroExecutionScope: Equatable, Hashable, Sendable {
+    case full
+    case singleStep(actionID: UUID)
+    case fromStep(actionID: UUID)
+}
+
+private struct RunExecutionState {
+    var executedCount: Int = 0
+    var activeRootActionID: UUID?
+    var activeRootStepIndex: Int?
+    var activeRootActionSummary: String?
+}
+
 private final class CancellationFlag: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
@@ -956,7 +969,8 @@ public final class MacroRunner: ObservableObject {
     public func run(
         macro: Macro,
         repeatCount: Int? = nil,
-        allMacros: [Macro] = []
+        allMacros: [Macro] = [],
+        executionScope: MacroExecutionScope = .full
     ) async -> MacroRunLog {
         if let priorToken = activeRunToken {
             abortRun(token: priorToken)
@@ -967,7 +981,23 @@ public final class MacroRunner: ObservableObject {
         activeRunToken = runToken
         activeRunCancelFlag = runCancelFlag
 
-        let iterations = MacroLimits.clampRepeatCount(repeatCount ?? macro.repeatCount)
+        let iterations: Int
+        let plannedSteps: Int
+        switch executionScope {
+        case .full:
+            iterations = MacroLimits.clampRepeatCount(repeatCount ?? macro.repeatCount)
+            plannedSteps = macro.actions.filter(\.isEnabled).count
+        case .singleStep(let actionID):
+            iterations = 1
+            plannedSteps = macro.actions.contains(where: { $0.id == actionID }) ? 1 : 0
+        case .fromStep(let actionID):
+            iterations = 1
+            if let startIndex = macro.actions.firstIndex(where: { $0.id == actionID }) {
+                plannedSteps = macro.actions[startIndex...].filter(\.isEnabled).count
+            } else {
+                plannedSteps = 0
+            }
+        }
         let startedAt = Date()
         let startTime = startedAt.timeIntervalSince1970
 
@@ -979,16 +1009,13 @@ public final class MacroRunner: ObservableObject {
         cyborgPrompt = ""
         runningMacroName = macro.name
         currentStepIndex = 0
-        totalSteps = macro.actions.filter(\.isEnabled).count
+        totalSteps = plannedSteps
         currentIteration = 1
         totalIterations = iterations
 
-        var executedCount = 0
+        var state = RunExecutionState()
         var runError: Error?
         var wasAborted = false
-        var activeRootActionID: UUID?
-        var activeRootStepIndex: Int?
-        var activeRootActionSummary: String?
 
         let lookup = Dictionary(allMacros.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
@@ -1006,12 +1033,10 @@ public final class MacroRunner: ObservableObject {
                     visited: [macro.id],
                     depth: 0,
                     isRoot: true,
+                    executionScope: executionScope,
                     runToken: runToken,
                     cancelFlag: runCancelFlag,
-                    executedCount: &executedCount,
-                    activeRootActionID: &activeRootActionID,
-                    activeRootStepIndex: &activeRootStepIndex,
-                    activeRootActionSummary: &activeRootActionSummary
+                    state: &state
                 )
             }
         } catch MacroRunnerError.aborted {
@@ -1046,19 +1071,19 @@ public final class MacroRunner: ObservableObject {
             let resolvedKind = (error as? MacroRunnerError)?.runErrorKind ?? .unknown
             let localizedMessage = error.localizedDescription
             failureErrorKind = resolvedKind
-            failedActionID = activeRootActionID
-            failedStepIndex = activeRootStepIndex
-            failedActionSummary = activeRootActionSummary
+            failedActionID = state.activeRootActionID
+            failedStepIndex = state.activeRootStepIndex
+            failedActionSummary = state.activeRootActionSummary
             errorMessage = localizedMessage
             if isCurrentRun {
                 lastError = localizedMessage
                 lastFailure = MacroRunFailure(
                     macroID: macro.id,
                     macroName: macro.name,
-                    failedActionID: activeRootActionID,
-                    failedStepIndex: activeRootStepIndex,
+                    failedActionID: state.activeRootActionID,
+                    failedStepIndex: state.activeRootStepIndex,
                     totalSteps: macro.actions.count,
-                    failedActionSummary: activeRootActionSummary,
+                    failedActionSummary: state.activeRootActionSummary,
                     errorKind: resolvedKind,
                     message: localizedMessage,
                     occurredAt: Date()
@@ -1082,7 +1107,7 @@ public final class MacroRunner: ObservableObject {
             succeeded: runError == nil,
             aborted: wasAborted,
             errorMessage: errorMessage,
-            executedActionCount: executedCount,
+            executedActionCount: state.executedCount,
             failedActionID: failedActionID,
             failedStepIndex: failedStepIndex,
             failedActionSummary: failedActionSummary,
@@ -1098,12 +1123,21 @@ public final class MacroRunner: ObservableObject {
             activeRunCancelFlag = nil
         }
         let runnerError: MacroRunnerError? = wasAborted ? nil : (runError as? MacroRunnerError)
-        onRunLogAppended?(macro.id, log)
+        if case .singleStep = executionScope {
+            // Single-step tests do not append to persisted run history.
+        } else {
+            onRunLogAppended?(macro.id, log)
+        }
         onRunCompleted?(macro.id, log, runnerError)
         return log
     }
 
-    public func launchInBackground(macro: Macro, repeatCount: Int? = nil, allMacros: [Macro] = []) {
+    public func launchInBackground(
+        macro: Macro,
+        repeatCount: Int? = nil,
+        allMacros: [Macro] = [],
+        executionScope: MacroExecutionScope = .full
+    ) {
         let previousTask = activeTask
         let launchToken = allocateToken()
         activeLaunchToken = launchToken
@@ -1123,7 +1157,12 @@ public final class MacroRunner: ObservableObject {
             else {
                 return
             }
-            _ = await self.run(macro: macro, repeatCount: repeatCount, allMacros: allMacros)
+            _ = await self.run(
+                macro: macro,
+                repeatCount: repeatCount,
+                allMacros: allMacros,
+                executionScope: executionScope
+            )
         }
     }
 
@@ -1181,27 +1220,45 @@ public final class MacroRunner: ObservableObject {
         visited: Set<UUID>,
         depth: Int,
         isRoot: Bool,
+        executionScope: MacroExecutionScope = .full,
         runToken: UInt64,
         cancelFlag: CancellationFlag,
-        executedCount: inout Int,
-        activeRootActionID: inout UUID?,
-        activeRootStepIndex: inout Int?,
-        activeRootActionSummary: inout String?
+        state: inout RunExecutionState
     ) async throws {
+        let indexedActions: [(offset: Int, element: MacroAction)]
+        let includeDisabled: Bool
+        switch executionScope {
+        case .full:
+            indexedActions = Array(macro.actions.enumerated())
+            includeDisabled = false
+        case .singleStep(let targetActionID):
+            guard let targetIndex = macro.actions.firstIndex(where: { $0.id == targetActionID }) else {
+                return
+            }
+            indexedActions = [(offset: targetIndex, element: macro.actions[targetIndex])]
+            includeDisabled = true
+        case .fromStep(let startActionID):
+            guard let startIndex = macro.actions.firstIndex(where: { $0.id == startActionID }) else {
+                return
+            }
+            indexedActions = Array(macro.actions.enumerated().dropFirst(startIndex))
+            includeDisabled = false
+        }
+
         var enabledRootStepIndex = 0
-        for (index, action) in macro.actions.enumerated() {
+        for (index, action) in indexedActions {
             if cancelFlag.isCancelled || Task.isCancelled { throw MacroRunnerError.aborted }
-            guard action.isEnabled else { continue }
+            guard includeDisabled || action.isEnabled else { continue }
             if isRoot {
                 enabledRootStepIndex += 1
                 if activeRunToken == runToken {
                     currentStepIndex = enabledRootStepIndex
                 }
-                activeRootActionID = action.id
-                activeRootStepIndex = index + 1
-                activeRootActionSummary = action.kind.summary
+                state.activeRootActionID = action.id
+                state.activeRootStepIndex = index + 1
+                state.activeRootActionSummary = action.kind.summary
             }
-            if executedCount >= MacroLimits.maxTotalExecutedActions {
+            if state.executedCount >= MacroLimits.maxTotalExecutedActions {
                 throw MacroRunnerError.executionLimitExceeded(
                     "Stopped after reaching the maximum limit of \(MacroLimits.maxTotalExecutedActions) executed steps."
                 )
@@ -1215,7 +1272,7 @@ public final class MacroRunner: ObservableObject {
                     runToken: runToken,
                     cancelFlag: cancelFlag
                 )
-                executedCount += 1
+                state.executedCount += 1
 
             case .executeMacro(let targetID):
                 if visited.contains(targetID) {
@@ -1231,19 +1288,17 @@ public final class MacroRunner: ObservableObject {
                 }
                 var nextVisited = visited
                 nextVisited.insert(targetID)
-                executedCount += 1
+                state.executedCount += 1
                 try await executeSequence(
                     macro: nested,
                     lookup: lookup,
                     visited: nextVisited,
                     depth: depth + 1,
                     isRoot: false,
+                    executionScope: .full,
                     runToken: runToken,
                     cancelFlag: cancelFlag,
-                    executedCount: &executedCount,
-                    activeRootActionID: &activeRootActionID,
-                    activeRootStepIndex: &activeRootStepIndex,
-                    activeRootActionSummary: &activeRootActionSummary
+                    state: &state
                 )
 
             default:
@@ -1254,7 +1309,7 @@ public final class MacroRunner: ObservableObject {
                         cancelFlag.isCancelled || Task.isCancelled
                     }
                 )
-                executedCount += 1
+                state.executedCount += 1
             }
         }
     }
