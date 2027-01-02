@@ -252,6 +252,68 @@ public struct Macro: Identifiable, Codable, Hashable, Sendable {
         }
         return ids
     }
+
+    /// Maps referenced app bundle identifiers to any known human-readable display names
+    /// captured in shortcut scopes or actions.
+    public var referencedAppNamesByBundleID: [String: String] {
+        var names: [String: String] = [:]
+
+        func record(_ rawName: String, for rawBundleID: String) {
+            let bundleID = rawBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !bundleID.isEmpty, names[bundleID] == nil else { return }
+            let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty, name.caseInsensitiveCompare(bundleID) != .orderedSame else { return }
+            names[bundleID] = name
+        }
+
+        if case .app(let bundleID, let appName) = keyboardShortcutScope {
+            record(appName, for: bundleID)
+        }
+        for action in actions {
+            if let appScope = action.appScope {
+                record(appScope.name, for: appScope.bundleID)
+            }
+            if case .activateApp(let app, _) = action.kind {
+                record(app.name, for: app.bundleID)
+            }
+            if case .dockItemClick(let itemName, let bundleID?) = action.kind {
+                record(itemName, for: bundleID)
+            }
+        }
+        return names
+    }
+
+    /// Derives a friendly display name from a reverse-DNS bundle identifier when no app display name is recorded.
+    public static func fallbackAppDisplayName(for bundleID: String) -> String {
+        let trimmed = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "Unknown App" }
+
+        let components = trimmed.split(separator: ".").map(String.init).filter { !$0.isEmpty }
+        guard !components.isEmpty else { return "Unknown App" }
+
+        let genericSuffixes: Set<String> = ["app", "desktop", "mac", "macos"]
+        let rawSegment: String
+        if components.count >= 3,
+            let last = components.last,
+            genericSuffixes.contains(last.lowercased())
+        {
+            rawSegment = components[components.count - 2]
+        } else {
+            rawSegment = components.last ?? trimmed
+        }
+
+        let spaced =
+            rawSegment
+            .replacingOccurrences(of: "-", with: " ")
+            .replacingOccurrences(of: "_", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !spaced.isEmpty else { return "Unknown App" }
+
+        if spaced == spaced.lowercased() {
+            return spaced.localizedCapitalized
+        }
+        return spaced
+    }
 }
 
 public struct MacroExportBundle: Codable, Equatable, Sendable {
@@ -321,7 +383,7 @@ public enum MacroImportMode: String, Codable, CaseIterable, Equatable, Hashable,
     public var displayName: String {
         switch self {
         case .importAsCopies: return "Import as Copies"
-        case .restoreBackup: return "Restore Backup (Preserve IDs)"
+        case .restoreBackup: return "Restore Backup"
         }
     }
 }
@@ -346,7 +408,7 @@ public enum MacroDuplicateMatchReason: String, Codable, Equatable, Hashable, Sen
 
     public var displayName: String {
         switch self {
-        case .matchingID: return "Same ID"
+        case .matchingID: return "Same macro"
         case .matchingNameAndActionCount: return "Same name & step count"
         }
     }
@@ -369,12 +431,19 @@ public struct MacroImportDuplicateMatch: Equatable, Hashable, Sendable {
 }
 
 public struct MacroImportUnsupportedActionWarning: Equatable, Hashable, Sendable, Identifiable {
-    public var id: String { "\(macroName)|\(actionType)|\(detail)" }
+    public var id: String { "\(sourceMacroIndex.map(String.init) ?? "")|\(macroName)|\(actionType)|\(detail)" }
+    public var sourceMacroIndex: Int?
     public var macroName: String
     public var actionType: String
     public var detail: String
 
-    public init(macroName: String, actionType: String, detail: String) {
+    public init(
+        sourceMacroIndex: Int? = nil,
+        macroName: String,
+        actionType: String,
+        detail: String
+    ) {
+        self.sourceMacroIndex = sourceMacroIndex
         self.macroName = macroName
         self.actionType = actionType
         self.detail = detail
@@ -476,6 +545,30 @@ public struct MacroImportPlan: Equatable, Sendable {
 
     public var skipCount: Int {
         items.filter { $0.resolution == .skip }.count
+    }
+
+    public var missingAppDisplayNames: [String] {
+        guard !missingAppBundleIDs.isEmpty else { return [] }
+        var namesByBundleID: [String: String] = [:]
+        let activeMacros: [Macro] =
+            items.isEmpty
+            ? importedMacros
+            : items.filter { $0.resolution != .skip }.map(\.macro)
+        for macro in activeMacros {
+            for (bundleID, name) in macro.referencedAppNamesByBundleID where namesByBundleID[bundleID] == nil {
+                namesByBundleID[bundleID] = name
+            }
+        }
+
+        var seen = Set<String>()
+        var displayNames: [String] = []
+        for bundleID in missingAppBundleIDs {
+            let resolved = namesByBundleID[bundleID] ?? Macro.fallbackAppDisplayName(for: bundleID)
+            if seen.insert(resolved.lowercased()).inserted {
+                displayNames.append(resolved)
+            }
+        }
+        return displayNames.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 
     public static func == (lhs: MacroImportPlan, rhs: MacroImportPlan) -> Bool {
@@ -1001,6 +1094,12 @@ public enum MacroImporter {
             )
         }
 
+        let skippedIndices = Set(items.filter { $0.resolution == .skip }.map(\.index))
+        let filteredUnsupportedWarnings = unsupportedActionWarnings.filter { warning in
+            guard let sourceIndex = warning.sourceMacroIndex else { return true }
+            return !skippedIndices.contains(sourceIndex)
+        }
+
         return MacroImportPlan(
             importedMacros: importedMacros,
             idMapping: idMap,
@@ -1012,7 +1111,7 @@ public enum MacroImporter {
             sourceFormat: sourceFormat,
             restoreURLTriggerFlags: effectiveRestoreURLTriggers,
             items: items,
-            unsupportedActionWarnings: unsupportedActionWarnings
+            unsupportedActionWarnings: filteredUnsupportedWarnings
         )
     }
 

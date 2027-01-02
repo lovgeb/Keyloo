@@ -330,8 +330,12 @@ private struct ImportSheetPresenter: View {
             .allowsHitTesting(false)
             .sheet(
                 isPresented: Binding(
-                    get: { libraryStore.pendingImportPlan != nil },
-                    set: { if !$0 { appState.cancelPendingImport() } }
+                    get: { libraryStore.isPreparingImport || libraryStore.pendingImportPlan != nil },
+                    set: { isPresented in
+                        if !isPresented, libraryStore.isPreparingImport || libraryStore.pendingImportPlan != nil {
+                            appState.cancelPendingImport()
+                        }
+                    }
                 )
             ) {
                 if let plan = libraryStore.pendingImportPlan {
@@ -340,8 +344,49 @@ private struct ImportSheetPresenter: View {
                         plan: plan,
                         sourceName: libraryStore.pendingImportSourceName ?? "Macro Bundle"
                     )
+                } else if libraryStore.isPreparingImport {
+                    ImportPreparingSheet(
+                        appState: appState,
+                        sourceName: libraryStore.preparingImportSourceName ?? "Macro Bundle"
+                    )
                 }
             }
+    }
+}
+
+@MainActor
+private struct ImportPreparingSheet: View {
+    let appState: AppState
+    let sourceName: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                ProgressView()
+                    .controlSize(.regular)
+                VStack(alignment: .leading, spacing: 2) {
+                    SectionHeading(
+                        "Preparing Macro Import",
+                        font: KeylooTypography.sectionHeader,
+                        level: .h1
+                    )
+                    Text("Reading \(sourceName) and checking installed apps…")
+                        .font(KeylooTypography.caption)
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) {
+                    appState.cancelPendingImport()
+                }
+                .keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(20)
+        .frame(minWidth: 360, idealWidth: 400, maxWidth: 440)
     }
 }
 
@@ -405,15 +450,37 @@ private struct ImportConfirmationSheet: View {
         )
     }
 
+    private func applyBulkDuplicateResolution(_ resolution: MacroDuplicateResolution) {
+        for item in plan.items where item.duplicateMatch != nil {
+            userResolutions[item.index] = resolution
+        }
+        appState.updatePendingImportOptions(
+            mode: plan.mode,
+            duplicateResolutions: userResolutions,
+            restoreURLTriggerFlags: plan.restoreURLTriggerFlags
+        )
+    }
+
+    private var uniformDuplicateResolution: MacroDuplicateResolution? {
+        let duplicateItems = plan.items.filter { $0.duplicateMatch != nil }
+        guard let first = duplicateItems.first?.resolution else { return nil }
+        return duplicateItems.allSatisfy { $0.resolution == first } ? first : nil
+    }
+
+    private func pluralized(_ count: Int, singular: String, plural: String) -> String {
+        "\(count) \(count == 1 ? singular : plural)"
+    }
+
     private var primaryButtonTitle: String {
         let active = plan.activeImportCount
         if active == 0 {
             return "Nothing to Import"
         }
+        let macroCountText = pluralized(active, singular: "Macro", plural: "Macros")
         if plan.mode == .restoreBackup && plan.replaceCount > 0 {
-            return "Restore \(active) Macro(s)"
+            return "Restore \(macroCountText)"
         }
-        return "Import \(active) Macro(s)"
+        return "Import \(macroCountText)"
     }
 
     var body: some View {
@@ -433,11 +500,10 @@ private struct ImportConfirmationSheet: View {
                             StatusBadge("Keysmith Library", tone: .accent)
                         }
                     }
-                    Text(
-                        "\(sourceName) — \(plan.items.isEmpty ? plan.importedMacros.count : plan.items.count) macro(s)"
-                    )
-                    .font(KeylooTypography.caption)
-                    .foregroundColor(.secondary)
+                    let totalMacros = plan.items.isEmpty ? plan.importedMacros.count : plan.items.count
+                    Text("\(sourceName) — \(pluralized(totalMacros, singular: "macro", plural: "macros"))")
+                        .font(KeylooTypography.caption)
+                        .foregroundColor(.secondary)
                 }
             }
 
@@ -452,9 +518,9 @@ private struct ImportConfirmationSheet: View {
 
                     Text(
                         plan.mode == .restoreBackup
-                            ? "Preserves original macro UUIDs so existing keyloo://run-macro/ links and nested "
-                                + "macro references continue working."
-                            : "Creates fresh macro UUIDs so imported macros never overwrite existing IDs."
+                            ? "Updates matching macros in place so existing keyloo://run-macro/ links "
+                                + "and nested macro references continue working."
+                            : "Adds imported macros as new copies without overwriting your existing macros."
                     )
                     .font(KeylooTypography.caption)
                     .foregroundColor(.secondary)
@@ -545,8 +611,28 @@ private struct ImportConfirmationSheet: View {
                                     level: .h2
                                 )
                                 if plan.duplicateCount > 0 {
-                                    StatusBadge("\(plan.duplicateCount) duplicate(s)", tone: .warning)
+                                    StatusBadge(
+                                        pluralized(
+                                            plan.duplicateCount,
+                                            singular: "duplicate",
+                                            plural: "duplicates"
+                                        ),
+                                        tone: .warning
+                                    )
                                 }
+                            }
+
+                            if plan.duplicateCount > 0 {
+                                HStack(spacing: 6) {
+                                    Text("For all duplicates:")
+                                        .font(KeylooTypography.caption)
+                                        .foregroundColor(.secondary)
+                                    Spacer(minLength: 4)
+                                    bulkDuplicateButton("Skip All", resolution: .skip)
+                                    bulkDuplicateButton("Replace All", resolution: .replaceExisting)
+                                    bulkDuplicateButton("Keep Both", resolution: .keepBoth)
+                                }
+                                .padding(.vertical, 2)
                             }
 
                             if !plan.items.isEmpty {
@@ -573,9 +659,11 @@ private struct ImportConfirmationSheet: View {
                                                     .font(KeylooTypography.footnoteMonospaced)
                                                     .foregroundColor(.secondary)
                                             }
-                                            Text("\(item.macro.actions.count) step(s)")
-                                                .font(KeylooTypography.footnote)
-                                                .foregroundColor(.secondary)
+                                            Text(
+                                                pluralized(item.macro.actions.count, singular: "step", plural: "steps")
+                                            )
+                                            .font(KeylooTypography.footnote)
+                                            .foregroundColor(.secondary)
                                         }
 
                                         if let match = item.duplicateMatch {
@@ -614,7 +702,7 @@ private struct ImportConfirmationSheet: View {
                                                 .font(KeylooTypography.footnoteMonospaced)
                                                 .foregroundColor(.secondary)
                                         }
-                                        Text("\(macro.actions.count) step(s)")
+                                        Text(pluralized(macro.actions.count, singular: "step", plural: "steps"))
                                             .font(KeylooTypography.footnote)
                                             .foregroundColor(.secondary)
                                     }
@@ -624,9 +712,9 @@ private struct ImportConfirmationSheet: View {
                         }
                     }
 
-                    if !plan.missingAppBundleIDs.isEmpty {
+                    if !plan.missingAppDisplayNames.isEmpty {
                         sectionCard {
-                            Text("Apps not installed: \(plan.missingAppBundleIDs.joined(separator: ", "))")
+                            Text("Apps not installed: \(plan.missingAppDisplayNames.joined(separator: ", "))")
                                 .font(KeylooTypography.footnote)
                                 .foregroundColor(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -646,8 +734,13 @@ private struct ImportConfirmationSheet: View {
                     .font(KeylooTypography.callout)
 
                 if plan.mode == .restoreBackup && plan.sourceFormat == .keyloo && plan.restorableURLTriggerCount > 0 {
+                    let urlTriggerMacros = pluralized(
+                        plan.restorableURLTriggerCount,
+                        singular: "macro",
+                        plural: "macros"
+                    )
                     Toggle(
-                        "Restore saved URL trigger permissions (\(plan.restorableURLTriggerCount) macro(s))",
+                        "Restore saved URL trigger permissions (\(urlTriggerMacros))",
                         isOn: restoreURLTriggerBinding
                     )
                     .font(KeylooTypography.callout)
@@ -695,6 +788,23 @@ private struct ImportConfirmationSheet: View {
             .buttonStyle(.borderedProminent)
             .keyboardShortcut(.defaultAction)
             .disabled(plan.activeImportCount == 0)
+        }
+    }
+
+    @ViewBuilder
+    private func bulkDuplicateButton(_ title: String, resolution: MacroDuplicateResolution) -> some View {
+        if uniformDuplicateResolution == resolution {
+            Button(title) {
+                applyBulkDuplicateResolution(resolution)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+        } else {
+            Button(title) {
+                applyBulkDuplicateResolution(resolution)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
         }
     }
 
