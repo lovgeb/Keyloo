@@ -1,5 +1,7 @@
-import Keyloo
+import SwiftUI
 import XCTest
+
+@testable import Keyloo
 
 final class KeylooThemeGeometryTests: XCTestCase {
     func testCornerRadiusTokensAreCanonicalAndOrdered() {
@@ -23,5 +25,24 @@ final class KeylooThemeGeometryTests: XCTestCase {
 
         XCTAssertGreaterThan(hairline, 0)
         XCTAssertLessThan(hairline, active)
+    }
+
+    func testKeycapBadgeInactiveSelectionStyleUsesInactiveRowTokens() {
+        XCTAssertEqual(
+            KeycapBadgeStyle.onInactiveSelection.foregroundColor(for: .compact),
+            KeylooTheme.inactiveSelectedRowText
+        )
+        XCTAssertEqual(
+            KeycapBadgeStyle.onInactiveSelection.backgroundColor,
+            KeylooTheme.inactiveSelectedRowPillFill
+        )
+        XCTAssertEqual(
+            KeycapBadgeStyle.onAccent.foregroundColor(for: .compact),
+            KeylooTheme.onAccentText
+        )
+        XCTAssertEqual(
+            KeycapBadgeStyle.onAccent.backgroundColor,
+            KeylooTheme.selectedRowPillFill
+        )
     }
 }

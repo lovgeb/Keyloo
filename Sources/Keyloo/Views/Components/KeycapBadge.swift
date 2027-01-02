@@ -52,6 +52,8 @@ public enum KeycapBadgeStyle {
     case standard
     /// Inverted high-contrast keycap on accent-selected rows.
     case onAccent
+    /// Muted keycap on selected rows when the window is inactive.
+    case onInactiveSelection
     /// Active recording state with accent tint and emphasized border.
     case recording
     /// Empty placeholder state for interactive recorders.
@@ -63,6 +65,8 @@ public enum KeycapBadgeStyle {
             return size == .interactive ? .primary : .secondary
         case .onAccent:
             return KeylooTheme.onAccentText
+        case .onInactiveSelection:
+            return KeylooTheme.inactiveSelectedRowText
         case .recording:
             return .primary
         case .placeholder:
@@ -76,6 +80,8 @@ public enum KeycapBadgeStyle {
             return Color(nsColor: NSColor.controlBackgroundColor)
         case .onAccent:
             return KeylooTheme.selectedRowPillFill
+        case .onInactiveSelection:
+            return KeylooTheme.inactiveSelectedRowPillFill
         case .recording:
             return KeylooTheme.accentSubtleFill
         }
@@ -166,6 +172,8 @@ public struct KeycapBadge<Content: View>: View {
             return colorSchemeContrast == .increased
                 ? Color.white.opacity(0.85)
                 : Color.white.opacity(0.32)
+        case .onInactiveSelection:
+            return KeylooTheme.controlBorder
         case .standard, .placeholder:
             if colorSchemeContrast == .increased || size == .interactive {
                 return KeylooTheme.controlBorder
