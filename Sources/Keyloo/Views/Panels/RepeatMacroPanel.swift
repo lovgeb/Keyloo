@@ -157,7 +157,7 @@ private struct RepeatMacroPanelView: View {
             idealWidth: KeylooLayoutBounds.repeatSheetIdealWidth,
             maxWidth: KeylooLayoutBounds.repeatSheetMaxWidth
         )
-        .keylooFloatingPanelSurface(cornerRadius: 16, lineWidth: 0.8)
+        .keylooFloatingPanelSurface()
         .onAppear {
             isCountFocused = true
         }

@@ -72,150 +72,133 @@ private struct QuickLauncherView: View {
     var metrics = KeylooScaledMetrics()
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Search box
-            HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass")
-                    .font(KeylooTypography.searchInputIcon)
-                    .foregroundColor(KeylooTheme.accentText)
+        FloatingPanelScaffold(
+            keyboardHints: ["↑↓", "↩ Run", "⇧↩ Repeat", "⌘E Edit", "⌘⇧C URL", "⎋"],
+            header: {
+                // Search box
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass")
+                        .font(KeylooTypography.searchInputIcon)
+                        .foregroundColor(KeylooTheme.accentText)
 
-                TextField("Search macros by name or hotkey…", text: $query)
-                    .textFieldStyle(.plain)
-                    .font(KeylooTypography.searchInput)
-                    .focused($focusedField, equals: .search)
-                    .onSubmit {
-                        if focusedField == .search {
-                            runSelected()
+                    TextField("Search macros by name or hotkey…", text: $query)
+                        .textFieldStyle(.plain)
+                        .font(KeylooTypography.searchInput)
+                        .focused($focusedField, equals: .search)
+                        .onSubmit {
+                            if focusedField == .search {
+                                runSelected()
+                            }
                         }
-                    }
-                    .onChange(of: query) { newQuery in
-                        selectedIndex = 0
-                        refreshResults(query: newQuery)
-                    }
+                        .onChange(of: query) { newQuery in
+                            selectedIndex = 0
+                            refreshResults(query: newQuery)
+                        }
 
-                Button {
-                    appState.hideQuickLauncher(restorePreviousApp: true)
-                } label: {
-                    KeycapBadge("ESC", size: .compact)
+                    Button {
+                        appState.hideQuickLauncher(restorePreviousApp: true)
+                    } label: {
+                        KeycapBadge("ESC", size: .compact)
+                    }
+                    .buttonStyle(
+                        .interactiveSubtle(
+                            cornerRadius: KeylooTheme.CornerRadius.pill,
+                            isFocused: focusedField == .closeButton
+                        )
+                    )
+                    .focused($focusedField, equals: .closeButton)
+                    .accessibilityLabel("Close Quick Launcher")
                 }
-                .buttonStyle(.interactiveSubtle(cornerRadius: 5, isFocused: focusedField == .closeButton))
-                .focused($focusedField, equals: .closeButton)
-                .accessibilityLabel("Close Quick Launcher")
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 14)
+            },
+            content: {
+                if cachedResults.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: libraryStore.macros.isEmpty ? "bolt.slash" : "magnifyingglass")
+                            .font(KeylooTypography.emptyStateIcon)
+                            .foregroundColor(.secondary.opacity(0.5))
+                            .accessibilityHidden(true)
 
-            Divider()
-
-            if cachedResults.isEmpty {
-                VStack(spacing: 10) {
-                    Image(systemName: libraryStore.macros.isEmpty ? "bolt.slash" : "magnifyingglass")
-                        .font(KeylooTypography.emptyStateIcon)
-                        .foregroundColor(.secondary.opacity(0.5))
-                        .accessibilityHidden(true)
-
-                    if libraryStore.macros.isEmpty {
-                        Text("No macros yet")
-                            .font(KeylooTypography.bodyMedium)
-                            .foregroundColor(.secondary)
-                        Button("Create Macro") {
-                            appState.hideQuickLauncher(restorePreviousApp: false)
-                            appState.createMacro()
-                            appState.onShowMainWindow?()
+                        if libraryStore.macros.isEmpty {
+                            Text("No macros yet")
+                                .font(KeylooTypography.bodyMedium)
+                                .foregroundColor(.secondary)
+                            Button("Create Macro") {
+                                appState.hideQuickLauncher(restorePreviousApp: false)
+                                appState.createMacro()
+                                appState.onShowMainWindow?()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                        } else {
+                            Text("No matching macros")
+                                .font(KeylooTypography.bodyMedium)
+                                .foregroundColor(.secondary)
+                            Button("Clear Search") {
+                                query = ""
+                                focusedField = .search
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                    } else {
-                        Text("No matching macros")
-                            .font(KeylooTypography.bodyMedium)
-                            .foregroundColor(.secondary)
-                        Button("Clear Search") {
-                            query = ""
-                            focusedField = .search
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
                     }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(spacing: 2) {
-                            ForEach(Array(cachedResults.enumerated()), id: \.element.id) { idx, item in
-                                let isSelected = idx == selectedIndex
-                                let isFocused = focusedField == .row(item.id)
-                                Button {
-                                    selectedIndex = idx
-                                    appState.runMacroFromLauncher(item.macro)
-                                } label: {
-                                    launcherRow(item: item, isSelected: isSelected)
-                                }
-                                .buttonStyle(
-                                    InteractiveRowButtonStyle(
-                                        isSelected: isSelected,
-                                        cornerRadius: 9,
-                                        prominence: .filled,
-                                        isFocused: isFocused
-                                    )
-                                )
-                                .focused($focusedField, equals: .row(item.id))
-                                .id(item.id)
-                                .accessibilityElement(children: .combine)
-                                .accessibilityAddTraits(isSelected ? .isSelected : [])
-                                .contextMenu {
-                                    Button("Run") {
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(spacing: 2) {
+                                ForEach(Array(cachedResults.enumerated()), id: \.element.id) { idx, item in
+                                    let isSelected = idx == selectedIndex
+                                    let isFocused = focusedField == .row(item.id)
+                                    Button {
+                                        selectedIndex = idx
                                         appState.runMacroFromLauncher(item.macro)
+                                    } label: {
+                                        launcherRow(item: item, isSelected: isSelected)
                                     }
-                                    Button("Repeat…") {
-                                        appState.repeatMacroFromLauncher(item.macro)
-                                    }
-                                    Button("Edit in Keyloo") {
-                                        appState.editMacroFromLauncher(item.macro)
-                                    }
-                                    Divider()
-                                    Button("Copy Run URL") {
-                                        copyRunURL(for: item.macro)
+                                    .buttonStyle(
+                                        InteractiveRowButtonStyle(
+                                            isSelected: isSelected,
+                                            cornerRadius: FloatingPanelChrome.rowCornerRadius,
+                                            prominence: .filled,
+                                            isFocused: isFocused
+                                        )
+                                    )
+                                    .focused($focusedField, equals: .row(item.id))
+                                    .id(item.id)
+                                    .accessibilityElement(children: .combine)
+                                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                                    .contextMenu {
+                                        Button("Run") {
+                                            appState.runMacroFromLauncher(item.macro)
+                                        }
+                                        Button("Repeat…") {
+                                            appState.repeatMacroFromLauncher(item.macro)
+                                        }
+                                        Button("Edit in Keyloo") {
+                                            appState.editMacroFromLauncher(item.macro)
+                                        }
+                                        Divider()
+                                        Button("Copy Run URL") {
+                                            copyRunURL(for: item.macro)
+                                        }
                                     }
                                 }
                             }
+                            .padding(8)
                         }
-                        .padding(8)
-                    }
-                    .onChange(of: selectedIndex) { newIdx in
-                        if newIdx >= 0 && newIdx < cachedResults.count {
-                            proxy.scrollTo(cachedResults[newIdx].id, anchor: .center)
-                            announceSelection(at: newIdx)
+                        .onChange(of: selectedIndex) { newIdx in
+                            if newIdx >= 0 && newIdx < cachedResults.count {
+                                proxy.scrollTo(cachedResults[newIdx].id, anchor: .center)
+                                announceSelection(at: newIdx)
+                            }
                         }
                     }
                 }
+            },
+            footerLeading: {
+                footerLeading
             }
-
-            Divider()
-
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) {
-                    footerLeading
-                    Spacer(minLength: 8)
-                    Text("↑↓  ↩ Run  ⇧↩ Repeat  ⌘E Edit  ⌘⇧C URL  ⎋")
-                        .font(KeylooTypography.footnote)
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-                        .layoutPriority(1)
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    footerLeading
-                    Text("↑↓  ↩ Run  ⇧↩ Repeat  ⌘E Edit  ⌘⇧C URL  ⎋")
-                        .font(KeylooTypography.footnote)
-                        .foregroundColor(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .background(Color(nsColor: NSColor.controlBackgroundColor).opacity(0.5))
-        }
+        )
         .frame(
             minWidth: KeylooLayoutBounds.quickLauncherMinSize.width,
             idealWidth: KeylooLayoutBounds.quickLauncherIdealSize.width,
@@ -224,7 +207,7 @@ private struct QuickLauncherView: View {
             idealHeight: KeylooLayoutBounds.quickLauncherIdealSize.height,
             maxHeight: KeylooLayoutBounds.quickLauncherMaxSize.height
         )
-        .keylooFloatingPanelSurface(cornerRadius: 16, lineWidth: 0.8)
+        .keylooFloatingPanelSurface()
         .onAppear {
             resetLauncherSession()
         }
@@ -345,10 +328,15 @@ private struct QuickLauncherView: View {
                         )
                     }
                 }
-                Text("\(item.macro.actions.count) step(s) · \(item.macro.keyboardShortcutScope.displayName)")
-                    .font(KeylooTypography.footnote)
-                    .foregroundColor(isSelected ? KeylooTheme.selectedRowSubtitle : .secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(
+                    FloatingPanelChrome.rowSubtitle(
+                        stepCount: item.macro.actions.count,
+                        scopeDisplayName: item.macro.keyboardShortcutScope.displayName
+                    )
+                )
+                .font(KeylooTypography.footnote)
+                .foregroundColor(isSelected ? KeylooTheme.selectedRowSubtitle : .secondary)
+                .fixedSize(horizontal: false, vertical: true)
             }
 
             Spacer()
@@ -380,14 +368,10 @@ private struct QuickLauncherView: View {
                     .truncationMode(.tail)
             }
         } else if let app = launcherStore.activeAppWhenLauncherOpened {
-            HStack(spacing: 4) {
-                AppIconView(bundleID: app.bundleID, size: metrics.appIconSmall)
-                Text(activeContextText(app: app, websiteHost: launcherStore.activeWebsiteWhenLauncherOpened))
-                    .font(KeylooTypography.footnote)
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
+            FloatingPanelActiveContextLabel(
+                app: app,
+                websiteHost: launcherStore.activeWebsiteWhenLauncherOpened
+            )
         }
     }
 
@@ -400,13 +384,6 @@ private struct QuickLauncherView: View {
         selectedIndex = 0
         focusedField = .search
         refreshResults(query: "")
-    }
-
-    private func activeContextText(app: AppReference, websiteHost: String?) -> String {
-        if let websiteHost = websiteHost, !websiteHost.isEmpty {
-            return "Active: \(app.name) · \(websiteHost)"
-        }
-        return "Active: \(app.name)"
     }
 
     private func announceSelection(at index: Int) {

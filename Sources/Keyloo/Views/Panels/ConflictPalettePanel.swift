@@ -55,98 +55,85 @@ private struct ConflictPaletteView: View {
     var metrics = KeylooScaledMetrics()
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Header
-            HStack(spacing: 8) {
-                Image(systemName: "square.stack.fill")
-                    .font(KeylooTypography.controlIcon)
-                    .foregroundColor(KeylooTheme.accentText)
-                    .accessibilityHidden(true)
+        FloatingPanelScaffold(
+            keyboardHints: ["Key", "↑↓", "↩ Run", "⎋ Cancel"],
+            header: {
+                // Header
+                HStack(spacing: 8) {
+                    Image(systemName: "square.stack.fill")
+                        .font(KeylooTypography.controlIcon)
+                        .foregroundColor(KeylooTheme.accentText)
+                        .accessibilityHidden(true)
 
-                SectionHeading(
-                    "Conflict Palette",
-                    font: KeylooTypography.popoverTitle,
-                    level: .h1
-                )
+                    SectionHeading(
+                        "Conflict Palette",
+                        font: KeylooTypography.popoverTitle,
+                        level: .h1
+                    )
 
-                if let keystroke = store.triggeredKeystroke {
-                    KeycapBadge(keystroke.displayString, size: .compact)
+                    if let keystroke = store.triggeredKeystroke {
+                        KeycapBadge(keystroke.displayString, size: .compact)
+                    }
+
+                    Spacer(minLength: 8)
+
+                    Button {
+                        appState.hideConflictPalette(restorePreviousApp: true)
+                    } label: {
+                        KeycapBadge("ESC", size: .compact)
+                    }
+                    .buttonStyle(.interactiveSubtle(cornerRadius: KeylooTheme.CornerRadius.pill))
+                    .accessibilityLabel("Dismiss Conflict Palette")
                 }
-
-                Spacer(minLength: 8)
-
-                Button {
-                    appState.hideConflictPalette(restorePreviousApp: true)
-                } label: {
-                    KeycapBadge("ESC", size: .compact)
-                }
-                .buttonStyle(.interactiveSubtle(cornerRadius: 5))
-                .accessibilityLabel("Dismiss Conflict Palette")
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-
-            Divider()
-
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: 2) {
-                        ForEach(Array(store.entries.enumerated()), id: \.element.id) { idx, entry in
-                            let isSelected = idx == selectedIndex
-                            Button {
-                                selectedIndex = idx
-                                appState.runMacroFromConflictPalette(entry.macro)
-                            } label: {
-                                paletteRow(entry: entry, isSelected: isSelected)
+            },
+            content: {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 2) {
+                            ForEach(Array(store.entries.enumerated()), id: \.element.id) { idx, entry in
+                                let isSelected = idx == selectedIndex
+                                Button {
+                                    selectedIndex = idx
+                                    appState.runMacroFromConflictPalette(entry.macro)
+                                } label: {
+                                    paletteRow(entry: entry, isSelected: isSelected)
+                                }
+                                .buttonStyle(
+                                    .interactiveRow(
+                                        isSelected: isSelected,
+                                        cornerRadius: FloatingPanelChrome.rowCornerRadius,
+                                        prominence: .filled
+                                    )
+                                )
+                                .id(entry.id)
+                                .accessibilityElement(children: .combine)
+                                .accessibilityLabel(accessibilityRowLabel(for: entry, index: idx))
+                                .accessibilityAddTraits(isSelected ? .isSelected : [])
                             }
-                            .buttonStyle(.interactiveRow(isSelected: isSelected, cornerRadius: 9, prominence: .filled))
-                            .id(entry.id)
-                            .accessibilityElement(children: .combine)
-                            .accessibilityLabel(accessibilityRowLabel(for: entry, index: idx))
-                            .accessibilityAddTraits(isSelected ? .isSelected : [])
+                        }
+                        .padding(8)
+                    }
+                    .frame(maxHeight: KeylooLayoutBounds.conflictPaletteMaxListHeight)
+                    .onChange(of: selectedIndex) { newIdx in
+                        if newIdx >= 0 && newIdx < store.entries.count {
+                            proxy.scrollTo(store.entries[newIdx].id, anchor: .center)
+                            announceSelection(at: newIdx)
                         }
                     }
-                    .padding(8)
                 }
-                .frame(maxHeight: KeylooLayoutBounds.conflictPaletteMaxListHeight)
-                .onChange(of: selectedIndex) { newIdx in
-                    if newIdx >= 0 && newIdx < store.entries.count {
-                        proxy.scrollTo(store.entries[newIdx].id, anchor: .center)
-                        announceSelection(at: newIdx)
-                    }
-                }
-            }
-
-            Divider()
-
-            HStack(spacing: 8) {
+            },
+            footerLeading: {
                 if let app = store.activeAppWhenOpened {
-                    HStack(spacing: 4) {
-                        AppIconView(bundleID: app.bundleID, size: metrics.appIconSmall)
-                        Text(app.name)
-                            .font(KeylooTypography.footnote)
-                            .foregroundColor(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                    }
+                    FloatingPanelActiveContextLabel(app: app)
                 }
-                Spacer(minLength: 8)
-                Text("Key · ↑↓ · ↩ Run · ⎋ Cancel")
-                    .font(KeylooTypography.footnote)
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
-                    .layoutPriority(1)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(Color(nsColor: NSColor.controlBackgroundColor).opacity(0.5))
-        }
+        )
         .frame(
             minWidth: KeylooLayoutBounds.conflictPaletteMinWidth,
             idealWidth: KeylooLayoutBounds.conflictPaletteIdealWidth,
             maxWidth: KeylooLayoutBounds.conflictPaletteMaxWidth
         )
-        .keylooFloatingPanelSurface(lineWidth: 0.8)
+        .keylooFloatingPanelSurface()
         .onAppear {
             selectedIndex = 0
             announceSelection(at: 0)
@@ -166,7 +153,7 @@ private struct ConflictPaletteView: View {
             ZStack {
                 RoundedRectangle(cornerRadius: KeylooTheme.CornerRadius.control, style: .continuous)
                     .fill(isSelected ? KeylooTheme.selectedRowPillFill : KeylooTheme.accentSubtleFill)
-                    .frame(width: 26, height: 26)
+                    .frame(width: metrics.appIconRow, height: metrics.appIconRow)
                 Text(entry.triggerKey ?? "•")
                     .font(KeylooTypography.calloutRoundedSemibold)
                     .foregroundColor(isSelected ? KeylooTheme.onAccentText : KeylooTheme.accentText)
@@ -179,12 +166,15 @@ private struct ConflictPaletteView: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
 
-                let stepCount = entry.macro.actions.count
-                let stepLabel = stepCount == 1 ? "step" : "steps"
-                Text("\(stepCount) \(stepLabel) · \(entry.macro.keyboardShortcutScope.displayName)")
-                    .font(KeylooTypography.footnote)
-                    .foregroundColor(isSelected ? KeylooTheme.selectedRowSubtitle : .secondary)
-                    .lineLimit(1)
+                Text(
+                    FloatingPanelChrome.rowSubtitle(
+                        stepCount: entry.macro.actions.count,
+                        scopeDisplayName: entry.macro.keyboardShortcutScope.displayName
+                    )
+                )
+                .font(KeylooTypography.footnote)
+                .foregroundColor(isSelected ? KeylooTheme.selectedRowSubtitle : .secondary)
+                .lineLimit(1)
             }
 
             Spacer(minLength: 4)
