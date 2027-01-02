@@ -118,4 +118,49 @@ final class AdaptiveLayoutTests: XCTestCase {
         )
         XCTAssertFalse(KeylooLayoutBounds.preferencesAutosaveName.isEmpty)
     }
+
+    func testToastBottomPaddingClearsSingleAndWrappedFooters() {
+        XCTAssertGreaterThan(KeylooLayoutBounds.toastMaxWidth, 0)
+        XCTAssertEqual(
+            KeylooLayoutBounds.toastBottomPadding(footerHeight: 0),
+            KeylooLayoutBounds.toastDefaultBottomMargin,
+            accuracy: 0.5
+        )
+        XCTAssertEqual(
+            KeylooLayoutBounds.toastBottomPadding(footerHeight: -4),
+            KeylooLayoutBounds.toastDefaultBottomMargin,
+            accuracy: 0.5
+        )
+        XCTAssertEqual(
+            KeylooLayoutBounds.toastBottomPadding(footerHeight: 44),
+            44 + KeylooLayoutBounds.toastFooterGap,
+            accuracy: 0.5
+        )
+        XCTAssertEqual(
+            KeylooLayoutBounds.toastBottomPadding(footerHeight: 74),
+            74 + KeylooLayoutBounds.toastFooterGap,
+            accuracy: 0.5
+        )
+    }
+
+    func testWrappingHStackWrapsEmptyStateActionsWhenNarrow() {
+        let actionSizes = [
+            CGSize(width: 112, height: 24),
+            CGSize(width: 126, height: 24),
+            CGSize(width: 128, height: 24)
+        ]
+
+        let layout = WrappingHStack.computeLayout(
+            sizes: actionSizes,
+            maxWidth: 260,
+            horizontalSpacing: 12,
+            verticalSpacing: 8
+        )
+
+        XCTAssertEqual(layout.rows.count, 2)
+        XCTAssertEqual(layout.rows[0].map(\.index), [0, 1])
+        XCTAssertEqual(layout.rows[1].map(\.index), [2])
+        XCTAssertLessThanOrEqual(layout.size.width, 260)
+        XCTAssertEqual(layout.size.height, 24 + 8 + 24, accuracy: 0.5)
+    }
 }

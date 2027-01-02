@@ -3,6 +3,14 @@ import KeylooCore
 import KeylooEngine
 import SwiftUI
 
+struct DetailFooterHeightPreferenceKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 @MainActor
 public struct MacroDetailView: View {
     private let appState: AppState
@@ -260,29 +268,21 @@ public struct MacroDetailView: View {
     private func actionsListView(macro: Macro) -> some View {
         Group {
             if macro.actions.isEmpty {
-                VStack(spacing: 12) {
-                    Image(systemName: "list.bullet.rectangle.portrait")
-                        .font(KeylooTypography.emptyStateIcon)
-                        .foregroundColor(.secondary.opacity(0.6))
-                    SectionHeading(
-                        "No steps yet",
-                        font: KeylooTypography.sectionHeader,
-                        level: .h2
-                    )
-                    Text("Click Record Steps to capture your actions automatically, or add a step below.")
-                        .font(KeylooTypography.callout)
-                        .foregroundColor(.secondary)
-                        .multilineTextAlignment(.center)
-                    HStack(spacing: 10) {
-                        Button("Record Steps") {
-                            appState.startRecording(into: macro.id)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(recordingStore.activeTarget != nil)
-                        addStepMenu(macroID: macro.id)
+                KeylooEmptyStateView(
+                    systemImage: "list.bullet.rectangle.portrait",
+                    title: "No steps yet",
+                    message: "Click Record Steps to capture your actions automatically, or add a step below.",
+                    headingLevel: .h2,
+                    spacing: 12,
+                    actionSpacing: 10
+                ) {
+                    Button("Record Steps") {
+                        appState.startRecording(into: macro.id)
                     }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(recordingStore.activeTarget != nil)
+                    addStepMenu(macroID: macro.id)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 let hasExecuteMacroAction = macro.actions.contains {
                     if case .executeMacro = $0.kind { return true }
@@ -512,6 +512,12 @@ public struct MacroDetailView: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 10)
         .background(Color(nsColor: NSColor.controlBackgroundColor).opacity(0.45))
+        .background(
+            GeometryReader { proxy in
+                Color.clear
+                    .preference(key: DetailFooterHeightPreferenceKey.self, value: proxy.size.height)
+            }
+        )
     }
 
     private func addStepMenu(macroID: UUID) -> some View {
