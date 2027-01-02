@@ -203,8 +203,9 @@ public final class AppState {
     private var lastSyncedGlobalHotkeyRevision: UInt64 = 0
     private let preferencesKey = "app.keyloo.preferences.v1"
     private let userDefaults: UserDefaults
-    private let urlTriggerSecretStore: any URLTriggerSecretStore
-    private let pasteboard: NSPasteboard
+    let urlTriggerSecretStore: any URLTriggerSecretStore
+    let pasteboard: NSPasteboard
+    var isApplyingURLTriggerPreference: Bool = false
 
     public init(
         persistence: MacroStorePersistence = MacroStorePersistence(),
@@ -496,8 +497,11 @@ public final class AppState {
                     self.preferences.hideMainWindowOnClose = false
                     return
                 }
-                if prefs.enableURLTriggers {
-                    _ = self.ensureURLTriggerSecret()
+                if prefs.enableURLTriggers && !self.isApplyingURLTriggerPreference {
+                    if self.ensureURLTriggerSecret() == nil {
+                        self.preferences.enableURLTriggers = false
+                        return
+                    }
                 }
                 self.savePreferences(prefs)
                 self.recorder.insertWaitThresholdSeconds =
@@ -671,7 +675,7 @@ public final class AppState {
         showToast("Reset macro library to starter defaults")
     }
 
-    private func mutateMacro(id macroID: UUID, coalescingKey: String? = nil, _ block: (inout Macro) -> Void) {
+    func mutateMacro(id macroID: UUID, coalescingKey: String? = nil, _ block: (inout Macro) -> Void) {
         guard let idx = macros.firstIndex(where: { $0.id == macroID }) else { return }
         let previousMacro = macros[idx]
         var updatedMacro = previousMacro
@@ -756,9 +760,12 @@ public final class AppState {
                     if existingSecret?.isEmpty ?? true {
                         try urlTriggerSecretStore.saveSecret(trimmed)
                     }
+                    preferencesStore.urlTriggerKeychainError = nil
                     savePreferences(decoded)
                 } catch {
-                    showToast("Failed to migrate URL trigger secret to Keychain: \(error.localizedDescription)")
+                    let guidance = URLTriggerSecretStoreError.userFacingMessage(for: error)
+                    preferencesStore.urlTriggerKeychainError = guidance
+                    showToast("Could not migrate URL trigger token to Keychain. \(guidance)")
                 }
             } else {
                 savePreferences(decoded)
@@ -1367,19 +1374,6 @@ public final class AppState {
         onShowMainWindow?()
     }
 
-    @discardableResult
-    public func copyRunURLFromLauncher(_ macro: Macro) -> (success: Bool, message: String) {
-        guard preferences.enableURLTriggers else {
-            let message = "Enable URL triggers in Settings → General first"
-            AccessibilityAnnouncer.shared.announce(message, priority: .medium)
-            return (false, message)
-        }
-        guard copyRunURL(for: macro) else {
-            return (false, statusMessage ?? "Failed to copy run URL")
-        }
-        return (true, "Copied run URL for \"\(macro.name)\"")
-    }
-
     // MARK: - Conflict Palette
 
     public func showConflictPalette(for tiedMacros: [Macro], keystroke: Keystroke? = nil) {
@@ -1442,131 +1436,7 @@ public final class AppState {
         return running.activate(options: [.activateIgnoringOtherApps])
     }
 
-    // MARK: - URL Scheme & Import/Export
-
-    @discardableResult
-    public func regenerateURLTriggerSecret() -> Bool {
-        let newSecret = MacroURLParser.generateSecretToken()
-        do {
-            try urlTriggerSecretStore.saveSecret(newSecret)
-            showToast("Regenerated URL trigger secret; existing links must be re-copied")
-            return true
-        } catch {
-            showToast("Failed to save URL trigger secret to Keychain: \(error.localizedDescription)")
-            return false
-        }
-    }
-
-    @discardableResult
-    private func ensureURLTriggerSecret() -> String? {
-        do {
-            if let existing = try urlTriggerSecretStore.loadSecret(),
-                !existing.isEmpty
-            {
-                return existing
-            }
-            let generated = MacroURLParser.generateSecretToken()
-            try urlTriggerSecretStore.saveSecret(generated)
-            return generated
-        } catch {
-            showToast("Failed to access URL trigger secret in Keychain: \(error.localizedDescription)")
-            return nil
-        }
-    }
-
-    public func handleIncomingURL(_ url: URL) {
-        if url.isFileURL {
-            let ext = url.pathExtension.lowercased()
-            if ext == "keyloo" || ext == "keysmith" || ext == "json" {
-                importBundle(from: url)
-                return
-            }
-        }
-
-        guard preferences.enableURLTriggers else {
-            showToast("Blocked keyloo:// URL — enable URL triggers in Settings first")
-            return
-        }
-
-        guard let command = MacroURLParser.parse(url) else {
-            showToast("Rejected invalid or unauthorized keyloo:// URL")
-            return
-        }
-
-        let storedSecret: String?
-        do {
-            storedSecret = try urlTriggerSecretStore.loadSecret()
-        } catch {
-            showToast("Failed to read URL trigger secret from Keychain: \(error.localizedDescription)")
-            return
-        }
-
-        guard let storedSecret,
-            !storedSecret.isEmpty,
-            MacroURLParser.constantTimeEquals(command.token, storedSecret)
-        else {
-            showToast("Rejected keyloo:// URL with invalid token")
-            return
-        }
-
-        guard let macro = macros.first(where: { $0.id == command.macroID }) else {
-            showToast("Macro not found for URL")
-            return
-        }
-
-        guard macro.allowURLTrigger else {
-            showToast("URL triggers are disabled for \"\(macro.name)\"")
-            return
-        }
-
-        if preferences.confirmURLTriggers {
-            let alert = NSAlert()
-            alert.alertStyle = .warning
-            alert.messageText = "Run \"\(macro.name)\" from external URL?"
-            let previewSteps = macro.actions.prefix(4).map { "• \($0.summary)" }.joined(separator: "\n")
-            let extraCount = max(0, macro.actions.count - 4)
-            let suffix = extraCount > 0 ? "\n…and \(extraCount) more step(s)" : ""
-            alert.informativeText =
-                "Repeat count: \(command.repeatCount)\nSteps (\(macro.actions.count)):\n\(previewSteps)\(suffix)"
-            alert.addButton(withTitle: "Cancel")
-            alert.addButton(withTitle: "Run Macro")
-            let response = alert.runModal()
-            guard response == .alertSecondButtonReturn else {
-                showToast("Cancelled URL trigger for \"\(macro.name)\"")
-                return
-            }
-        }
-
-        runMacro(macro, repeatCount: command.repeatCount)
-    }
-
-    @discardableResult
-    public func copyRunURL(for macro: Macro) -> Bool {
-        guard preferences.enableURLTriggers else {
-            showToast("Enable URL triggers in Settings → General before copying a run URL")
-            return false
-        }
-        guard let secret = ensureURLTriggerSecret() else {
-            return false
-        }
-        if !macro.allowURLTrigger {
-            mutateMacro(id: macro.id) { current in
-                current.allowURLTrigger = true
-            }
-        }
-        let url = MacroURLParser.makeRunURL(for: macro, token: secret)
-        let item = NSPasteboardItem()
-        item.setString(url.absoluteString, forType: .string)
-        item.setData(Data(), forType: Self.concealedPasteboardType)
-        item.setData(Data(), forType: Self.transientPasteboardType)
-        pasteboard.clearContents()
-        guard pasteboard.writeObjects([item]) else {
-            showToast("Failed to copy run URL to clipboard")
-            return false
-        }
-        showToast("Copied authorized run URL for \"\(macro.name)\"")
-        return true
-    }
+    // MARK: - Import/Export
 
     public func exportMacros(_ list: [Macro], suggestedName: String) {
         let panel = NSSavePanel()

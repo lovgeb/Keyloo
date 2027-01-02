@@ -100,7 +100,11 @@ public struct MacroListSidebar: View {
                             Button("Duplicate") {
                                 appState.duplicateMacro(macro)
                             }
-                            Button("Copy Run URL") {
+                            Button(
+                                preferencesStore.preferences.enableURLTriggers
+                                    ? "Copy Run URL"
+                                    : "Copy Run URL (URL Triggers Off)"
+                            ) {
                                 appState.copyRunURL(for: macro)
                             }
                             Button("Export…") {
