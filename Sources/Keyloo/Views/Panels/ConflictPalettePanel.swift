@@ -71,6 +71,8 @@ private struct ConflictPaletteView: View {
 
                 if let keystroke = store.triggeredKeystroke {
                     KeycapBadge(keystroke.displayString, size: .compact)
+                } else if let typedString = store.triggeredTypedString {
+                    KeycapBadge(typedString.keyword, size: .compact)
                 }
 
                 Spacer(minLength: 8)
@@ -181,7 +183,12 @@ private struct ConflictPaletteView: View {
 
                 let stepCount = entry.macro.actions.count
                 let stepLabel = stepCount == 1 ? "step" : "steps"
-                Text("\(stepCount) \(stepLabel) · \(entry.macro.keyboardShortcutScope.displayName)")
+                let typedScopeName = entry.macro.typedStringTrigger?.scope.displayName
+                let scopeName =
+                    store.triggeredTypedString != nil
+                    ? (typedScopeName ?? entry.macro.keyboardShortcutScope.displayName)
+                    : entry.macro.keyboardShortcutScope.displayName
+                Text("\(stepCount) \(stepLabel) · \(scopeName)")
                     .font(KeylooTypography.footnote)
                     .foregroundColor(isSelected ? KeylooTheme.selectedRowSubtitle : .secondary)
                     .lineLimit(1)

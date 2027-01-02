@@ -14,8 +14,10 @@ public struct MacroDetailView: View {
     public let macroID: UUID
 
     @State private var showScopePicker = false
+    @State private var showTypedStringScopePicker = false
     @State private var showRunHistory = false
     @FocusState private var focusedActionID: UUID?
+    @FocusState private var isTypedStringFieldFocused: Bool
     private var metrics = KeylooScaledMetrics()
 
     public init(appState: AppState, macroID: UUID) {
@@ -47,9 +49,15 @@ public struct MacroDetailView: View {
         if let binding = macroBinding {
             let macro = binding.wrappedValue
             let conflicts = appState.hotkeyConflicts(for: macro)
+            let typedStringConflicts = appState.typedStringConflicts(for: macro)
 
             VStack(spacing: 0) {
-                headerView(binding: binding, macro: macro, conflicts: conflicts)
+                headerView(
+                    binding: binding,
+                    macro: macro,
+                    conflicts: conflicts,
+                    typedStringConflicts: typedStringConflicts
+                )
                 Divider()
                 actionsListView(macro: macro)
                 Divider()
@@ -65,15 +73,30 @@ public struct MacroDetailView: View {
                     priority: hasSevere ? .high : .medium
                 )
             }
+            .onChange(of: typedStringConflicts) { newConflicts in
+                guard !newConflicts.isEmpty else { return }
+                let hasSevere = newConflicts.contains(where: \.isSevere)
+                let summary = newConflicts.map(\.message).joined(separator: " ")
+                AccessibilityAnnouncer.shared.announce(
+                    "Typed string conflict: \(summary)",
+                    priority: hasSevere ? .high : .medium
+                )
+            }
             .onChange(of: focusedActionID) { newValue in
                 appState.focusedActionID = newValue
+            }
+            .onChange(of: isTypedStringFieldFocused) { isFocused in
+                appState.isEditingTypedStringTrigger = isFocused
             }
             .onChange(of: macroID) { _ in
                 focusedActionID = nil
                 appState.focusedActionID = nil
+                isTypedStringFieldFocused = false
+                appState.isEditingTypedStringTrigger = false
             }
             .onDisappear {
                 appState.focusedActionID = nil
+                appState.isEditingTypedStringTrigger = false
             }
         } else {
             Text("Macro not found")
@@ -82,7 +105,12 @@ public struct MacroDetailView: View {
         }
     }
 
-    private func headerView(binding: Binding<Macro>, macro: Macro, conflicts: [HotkeyConflict]) -> some View {
+    private func headerView(
+        binding: Binding<Macro>,
+        macro: Macro,
+        conflicts: [HotkeyConflict],
+        typedStringConflicts: [TypedStringTriggerConflict]
+    ) -> some View {
         let nameBinding = Binding<String>(
             get: { macro.name },
             set: { newName in
@@ -251,10 +279,166 @@ public struct MacroDetailView: View {
                     }
                 }
             }
+
+            typedStringTriggerControls(macro: macro, conflicts: typedStringConflicts)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 16)
         .background(Color(nsColor: NSColor.controlBackgroundColor).opacity(0.45))
+    }
+
+    @ViewBuilder
+    private func typedStringTriggerControls(
+        macro: Macro,
+        conflicts: [TypedStringTriggerConflict]
+    ) -> some View {
+        let keywordBinding = Binding<String>(
+            get: { macro.typedStringTrigger?.keyword ?? "" },
+            set: { newKeyword in
+                var updated = macro
+                if newKeyword.isEmpty {
+                    updated.typedStringTrigger = nil
+                } else if var existing = updated.typedStringTrigger {
+                    existing.keyword = newKeyword
+                    updated.typedStringTrigger = existing
+                } else {
+                    updated.typedStringTrigger = TypedStringTrigger(keyword: newKeyword)
+                }
+                appState.updateMacro(updated, coalescingKey: "macro:\(macro.id.uuidString):typedString")
+            }
+        )
+
+        let scopeBinding = Binding<ShortcutScope>(
+            get: { macro.typedStringTrigger?.scope ?? .global },
+            set: { newScope in
+                guard var existing = macro.typedStringTrigger else { return }
+                var updated = macro
+                existing.scope = newScope
+                updated.typedStringTrigger = existing
+                appState.updateMacro(updated)
+            }
+        )
+
+        let caseSensitiveBinding = Binding<Bool>(
+            get: { macro.typedStringTrigger?.isCaseSensitive ?? false },
+            set: { newValue in
+                guard var existing = macro.typedStringTrigger else { return }
+                var updated = macro
+                existing.isCaseSensitive = newValue
+                updated.typedStringTrigger = existing
+                appState.updateMacro(updated)
+            }
+        )
+
+        let autoDeleteBinding = Binding<Bool>(
+            get: { macro.typedStringTrigger?.autoDelete ?? true },
+            set: { newValue in
+                guard var existing = macro.typedStringTrigger else { return }
+                var updated = macro
+                existing.autoDelete = newValue
+                updated.typedStringTrigger = existing
+                appState.updateMacro(updated)
+            }
+        )
+
+        VStack(alignment: .leading, spacing: 6) {
+            WrappingHStack(horizontalSpacing: 10, verticalSpacing: 6) {
+                LabeledFieldRow(
+                    "Typed String",
+                    labelFont: KeylooTypography.footnoteMedium,
+                    labelColor: .secondary,
+                    spacing: 6
+                ) {
+                    HStack(spacing: 4) {
+                        TextField("e.g. //sig", text: keywordBinding)
+                            .textFieldStyle(.plain)
+                            .font(KeylooTypography.calloutRoundedSemibold)
+                            .focused($isTypedStringFieldFocused)
+                            .frame(minWidth: 96, maxWidth: 140)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .keylooInputSurface()
+                            .accessibilityLabel("Typed string trigger")
+
+                        if macro.typedStringTrigger != nil {
+                            Button {
+                                var updated = macro
+                                updated.typedStringTrigger = nil
+                                appState.updateMacro(updated)
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(KeylooTypography.smallIcon)
+                                    .foregroundColor(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Clear typed string trigger")
+                            .accessibilityLabel("Clear typed string trigger")
+                        }
+                    }
+                }
+
+                if let trigger = macro.typedStringTrigger {
+                    LabeledFieldRow(
+                        "in",
+                        labelFont: KeylooTypography.footnote,
+                        labelColor: .secondary,
+                        spacing: 10
+                    ) {
+                        Button {
+                            showTypedStringScopePicker.toggle()
+                        } label: {
+                            HStack(spacing: 5) {
+                                scopeIcon(trigger.scope)
+                                Text(trigger.scope.displayName)
+                                    .font(KeylooTypography.calloutMedium)
+                                Image(systemName: "chevron.down")
+                                    .font(KeylooTypography.caption2Semibold)
+                                    .foregroundColor(.secondary)
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .keylooInputSurface()
+                        }
+                        .buttonStyle(.interactivePill(cornerRadius: 7))
+                        .accessibilityLabel("Typed string scope")
+                        .accessibilityValue(trigger.scope.displayName)
+                        .popover(isPresented: $showTypedStringScopePicker, arrowEdge: .bottom) {
+                            ScopePickerPopover(
+                                scope: scopeBinding,
+                                browserHostCache: appState.browserHostCache,
+                                permissions: appState.permissions
+                            )
+                        }
+                    }
+
+                    Toggle("Case Sensitive", isOn: caseSensitiveBinding)
+                        .toggleStyle(.checkbox)
+                        .controlSize(.small)
+                        .font(KeylooTypography.footnoteMedium)
+
+                    Toggle("Auto-delete", isOn: autoDeleteBinding)
+                        .toggleStyle(.checkbox)
+                        .controlSize(.small)
+                        .font(KeylooTypography.footnoteMedium)
+                }
+            }
+
+            if !conflicts.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(Array(conflicts.enumerated()), id: \.offset) { _, conflict in
+                        HStack(alignment: .top, spacing: 5) {
+                            Image(systemName: conflict.isSevere ? "exclamationmark.triangle.fill" : "info.circle.fill")
+                                .font(KeylooTypography.smallIcon)
+                                .foregroundColor(conflict.isSevere ? KeylooTheme.recordIcon : KeylooTheme.statusWarning)
+                            Text(conflict.message)
+                                .font(KeylooTypography.footnoteMedium)
+                                .foregroundColor(conflict.isSevere ? KeylooTheme.recordText : KeylooTheme.warningText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private func actionsListView(macro: Macro) -> some View {
