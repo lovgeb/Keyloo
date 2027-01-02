@@ -9,6 +9,7 @@ public struct MacroListSidebar: View {
     @ObservedObject private var selectionStore: MacroSelectionStore
     @ObservedObject private var searchStore: MacroSearchStore
     @ObservedObject private var preferencesStore: PreferencesStore
+    @FocusState private var isSearchFocused: Bool
 
     public init(appState: AppState) {
         self.appState = appState
@@ -30,6 +31,7 @@ public struct MacroListSidebar: View {
                 TextField("Search name or hotkey", text: $searchStore.searchQuery)
                     .textFieldStyle(.plain)
                     .font(KeylooTypography.callout)
+                    .focused($isSearchFocused)
                 if !searchStore.searchQuery.isEmpty {
                     AccessibleIconButton(
                         systemImage: "xmark.circle.fill",
@@ -40,13 +42,14 @@ public struct MacroListSidebar: View {
                     ) {
                         searchStore.searchQuery = ""
                     }
-                    .buttonStyle(.interactiveIcon(cornerRadius: 6))
+                    .buttonStyle(.interactiveIcon(cornerRadius: KeylooTheme.CornerRadius.pill))
                 }
             }
             .frame(minHeight: 24)
             .padding(.horizontal, 9)
             .padding(.vertical, 4)
-            .keylooInputSurface()
+            .keylooInputSurface(isHighlighted: isSearchFocused)
+            .accessibleFocusRing(isFocused: isSearchFocused, cornerRadius: KeylooTheme.CornerRadius.control)
             .padding(.horizontal, 12)
             .padding(.top, 10)
             .padding(.bottom, 8)
@@ -238,22 +241,44 @@ private struct SidebarRecordButton: View {
     }
 
     var body: some View {
-        Button(action: action) {
-            Label(
-                isActiveTarget ? "Stop" : "Record New",
-                systemImage: isActiveTarget ? "stop.fill" : "circle.fill"
-            )
-            .font(KeylooTypography.calloutSemibold)
-            .foregroundColor(KeylooTheme.onAccentText)
-            .frame(maxWidth: .infinity)
-        }
-        .buttonStyle(.borderedProminent)
-        .tint(KeylooTheme.recordFill)
-        .controlSize(.small)
-        .disabled(isDisabled)
-        .help(isActiveTarget ? "Stop recording" : "Record a new macro")
-        .onReceive(recorder.$isRecording.removeDuplicates()) { recording in
-            isRecording = recording
+        buttonView
+            .controlSize(.small)
+            .disabled(isDisabled)
+            .help(isActiveTarget ? "Stop recording" : "Record a new macro")
+            .onReceive(recorder.$isRecording.removeDuplicates()) { recording in
+                isRecording = recording
+            }
+    }
+
+    @ViewBuilder
+    private var buttonView: some View {
+        if isActiveTarget {
+            Button(action: action) {
+                Label {
+                    Text("Stop")
+                } icon: {
+                    Image(systemName: "stop.fill")
+                        .foregroundColor(KeylooTheme.onAccentText)
+                }
+                .font(KeylooTypography.calloutSemibold)
+                .foregroundColor(KeylooTheme.onAccentText)
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(KeylooTheme.recordFill)
+        } else {
+            Button(action: action) {
+                Label {
+                    Text("Record New")
+                } icon: {
+                    Image(systemName: "record.circle")
+                        .foregroundColor(KeylooTheme.recordIcon)
+                }
+                .font(KeylooTypography.calloutMedium)
+                .foregroundColor(KeylooTheme.recordText)
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
         }
     }
 }
@@ -325,6 +350,16 @@ private struct MacroSidebarRow: View {
         isSelected && controlActiveState == .inactive
     }
 
+    private var shortcutBadgeStyle: KeycapBadgeStyle {
+        if isActiveSelection {
+            return .onAccent
+        }
+        if isInactiveSelection {
+            return .onInactiveSelection
+        }
+        return .standard
+    }
+
     private var conflictBadgeKind: ConflictBadgeKind? {
         guard !conflicts.isEmpty else { return nil }
         if conflicts.contains(where: {
@@ -381,6 +416,7 @@ private struct MacroSidebarRow: View {
                         )
                 }
             }
+            .frame(width: metrics.appIconRow, height: metrics.appIconRow)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(macro.name)
@@ -417,45 +453,17 @@ private struct MacroSidebarRow: View {
 
             if let shortcut = macro.keyboardShortcut {
                 let badgeKind = conflictBadgeKind
-                HStack(spacing: 4) {
-                    if let badgeKind {
-                        Image(systemName: badgeKind.iconName)
-                            .font(KeylooTypography.caption2Semibold)
-                            .foregroundColor(badgeKind.iconColor(isActiveSelection: isActiveSelection))
-                            .accessibilityHidden(true)
-                    }
-                    Text(shortcut.displayString)
-                        .font(KeylooTypography.captionRoundedSemibold)
-                        .foregroundColor(
-                            isActiveSelection
-                                ? KeylooTheme.onAccentText
-                                : (isInactiveSelection ? KeylooTheme.inactiveSelectedRowText : .secondary)
-                        )
-                }
-                .padding(.horizontal, 5)
-                .padding(.vertical, 2)
-                .background(
-                    RoundedRectangle(cornerRadius: 5)
-                        .fill(
-                            isActiveSelection
-                                ? KeylooTheme.selectedRowPillFill
-                                : (isInactiveSelection
-                                    ? KeylooTheme.inactiveSelectedRowPillFill
-                                    : Color(nsColor: NSColor.textBackgroundColor))
-                        )
+                KeycapBadge(
+                    shortcut.displayString,
+                    size: .compact,
+                    style: shortcutBadgeStyle,
+                    leadingSystemImage: badgeKind?.iconName,
+                    leadingIconColor: badgeKind?.iconColor(isActiveSelection: isActiveSelection),
+                    borderColorOverride: badgeKind?.borderColor(isActiveSelection: isActiveSelection),
+                    isBorderEmphasized: badgeKind != nil
                 )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 5)
-                        .stroke(
-                            badgeKind?.borderColor(isActiveSelection: isActiveSelection)
-                                ?? (isActiveSelection
-                                    ? KeylooTheme.onAccentText.opacity(0.28)
-                                    : (isInactiveSelection
-                                        ? KeylooTheme.controlBorder
-                                        : Color(nsColor: NSColor.separatorColor))),
-                            lineWidth: badgeKind != nil ? 1.0 : 0.6
-                        )
-                )
+                .fixedSize()
+                .layoutPriority(1)
                 .help(badgeKind != nil ? conflictTooltip : shortcut.displayString)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(
