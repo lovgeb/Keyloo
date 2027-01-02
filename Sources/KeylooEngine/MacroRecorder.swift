@@ -34,6 +34,38 @@ public final class MacroRecorder: ObservableObject {
         }
     }
 
+    private final class KeyInspectionGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var latestSequence: UInt64 = 0
+        private var dropThroughSequence: UInt64 = 0
+
+        func nextSequence() -> UInt64 {
+            lock.withLock {
+                latestSequence &+= 1
+                return latestSequence
+            }
+        }
+
+        func invalidatePending() {
+            lock.withLock {
+                dropThroughSequence = latestSequence
+            }
+        }
+
+        func isInvalidated(_ sequence: UInt64) -> Bool {
+            lock.withLock {
+                sequence <= dropThroughSequence
+            }
+        }
+
+        func reset() {
+            lock.withLock {
+                latestSequence = 0
+                dropThroughSequence = 0
+            }
+        }
+    }
+
     private static let checkpointStride = 64
     private static let doubleEscapeTrimWindow: TimeInterval = 0.45
 
@@ -41,6 +73,7 @@ public final class MacroRecorder: ObservableObject {
     private var incrementalReducer = IncrementalEventReducer()
     private var checkpoints: [(processedCount: Int, checkpoint: IncrementalEventReducer.Checkpoint)] = []
     private var workspaceObserver: NSObjectProtocol?
+    private var workspaceTerminationObserver: NSObjectProtocol?
     private weak var eventMonitor: SystemEventMonitor?
     private var pickElementCompletion: ((MacroActionKind?) -> Void)?
     private let inspectionQueue = DispatchQueue(
@@ -52,8 +85,11 @@ public final class MacroRecorder: ObservableObject {
         qos: .userInitiated
     )
     private let frontmostAppCache = FrontmostAppCache()
+    private let keyInspectionGate = KeyInspectionGate()
     private let elementInspector: @Sendable (CGPoint) -> AXInspectResult
     private let secureFieldChecker: @Sendable () -> Bool
+    private let secureFocusMonitor: SecureFieldFocusMonitor
+    private let isSecureEventInputEnabled: @Sendable () -> Bool
     private var recordingSessionToken: Int = 0
     private var pickingSessionToken: Int = 0
 
@@ -63,7 +99,7 @@ public final class MacroRecorder: ObservableObject {
         return incrementalReducer.pointerGestures
     }
 
-    public init(
+    public convenience init(
         elementInspector: @escaping @Sendable (CGPoint) -> AXInspectResult = {
             AXElementInspector.inspectElement(at: $0)
         },
@@ -71,8 +107,30 @@ public final class MacroRecorder: ObservableObject {
             SecureTextFieldGuard.isFocusedElementSecureTextField()
         }
     ) {
+        self.init(
+            elementInspector: elementInspector,
+            secureFieldChecker: secureFieldChecker,
+            secureFocusMonitor: SecureFieldFocusMonitor(),
+            isSecureEventInputEnabled: { SecureTextFieldGuard.isSecureEventInputEnabled() }
+        )
+    }
+
+    init(
+        elementInspector: @escaping @Sendable (CGPoint) -> AXInspectResult = {
+            AXElementInspector.inspectElement(at: $0)
+        },
+        secureFieldChecker: @escaping @Sendable () -> Bool = {
+            SecureTextFieldGuard.isFocusedElementSecureTextField()
+        },
+        secureFocusMonitor: SecureFieldFocusMonitor,
+        isSecureEventInputEnabled: @escaping @Sendable () -> Bool = {
+            SecureTextFieldGuard.isSecureEventInputEnabled()
+        }
+    ) {
         self.elementInspector = elementInspector
         self.secureFieldChecker = secureFieldChecker
+        self.secureFocusMonitor = secureFocusMonitor
+        self.isSecureEventInputEnabled = isSecureEventInputEnabled
     }
 
     public func attach(to monitor: SystemEventMonitor) {
@@ -88,11 +146,20 @@ public final class MacroRecorder: ObservableObject {
         let ignoreBundleID = self.ignoreBundleID
         let inspectElement = self.elementInspector
         let isSecureField = self.secureFieldChecker
+        let isSecureEventInput = self.isSecureEventInputEnabled
+        let focusMonitor = self.secureFocusMonitor
+        let keyGate = self.keyInspectionGate
         let inspectionQueue = self.inspectionQueue
         let keyInspectionQueue = self.keyInspectionQueue
         let frontmostCache = self.frontmostAppCache
 
-        frontmostCache.set(AXElementInspector.frontmostAppReference())
+        keyGate.reset()
+        focusMonitor.onSecureFocusEvent = {
+            keyGate.invalidatePending()
+        }
+        let frontmostApp = NSWorkspace.shared.frontmostApplication
+        frontmostCache.set(frontmostApp.map { AXElementInspector.appReference(from: $0) })
+        focusMonitor.start(frontmostPID: frontmostApp?.processIdentifier, refreshQueue: keyInspectionQueue)
 
         rawEvents = []
         checkpoints = []
@@ -109,8 +176,37 @@ public final class MacroRecorder: ObservableObject {
         isRecording = true
 
         eventMonitor?.keyObserver = { [weak self] keystroke, chars, timestamp in
+            if isSecureEventInput() {
+                keyGate.invalidatePending()
+                return
+            }
+
+            let focusDecision = focusMonitor.evaluateSynchronously()
+            if focusDecision.shouldDrop {
+                keyGate.invalidatePending()
+                if focusDecision.shouldVerifyOnNavigation, Self.isFocusTransitionKey(keystroke.key) {
+                    keyInspectionQueue.async {
+                        focusMonitor.verifyFocusedElementIfNeeded(expectedGeneration: focusDecision.generation)
+                    }
+                }
+                return
+            }
+
+            let sequence = keyGate.nextSequence()
             keyInspectionQueue.async {
-                guard !isSecureField() else { return }
+                guard !keyGate.isInvalidated(sequence) else { return }
+                guard !isSecureEventInput() else {
+                    keyGate.invalidatePending()
+                    return
+                }
+                guard !focusMonitor.evaluateSynchronously().shouldDrop else {
+                    keyGate.invalidatePending()
+                    return
+                }
+                guard !isSecureField() else {
+                    keyGate.invalidatePending()
+                    return
+                }
                 let app = frontmostCache.get()
                 if let bundleID = app?.bundleID,
                     bundleID.caseInsensitiveCompare(ignoreBundleID) == .orderedSame
@@ -130,7 +226,12 @@ public final class MacroRecorder: ObservableObject {
         }
 
         eventMonitor?.mouseClickObserver = { [weak self] button, modifiers, location, timestamp in
+            let cachedSecureGeneration: UInt64? =
+                focusMonitor.isSecureFieldFocused ? focusMonitor.currentGeneration : nil
             inspectionQueue.async {
+                if let expectedGeneration = cachedSecureGeneration {
+                    focusMonitor.verifyFocusedElementIfNeeded(expectedGeneration: expectedGeneration)
+                }
                 let inspection = inspectElement(location)
                 let resolvedApp = inspection.app ?? frontmostCache.get()
                 if let bundleID = resolvedApp?.bundleID,
@@ -224,6 +325,10 @@ public final class MacroRecorder: ObservableObject {
             }
             let appRef = AXElementInspector.appReference(from: runningApp)
             frontmostCache.set(appRef)
+            focusMonitor.updateFrontmostApplication(
+                pid: runningApp.processIdentifier,
+                refreshQueue: keyInspectionQueue
+            )
             let event = RecordedRawEvent(
                 timestamp: Date().timeIntervalSince1970,
                 app: appRef,
@@ -233,6 +338,17 @@ public final class MacroRecorder: ObservableObject {
                 guard let self = self, self.recordingSessionToken == sessionToken else { return }
                 self.append(event)
             }
+        }
+
+        workspaceTerminationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { note in
+            guard let runningApp = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
+                return
+            }
+            focusMonitor.handleApplicationTerminated(pid: runningApp.processIdentifier)
         }
     }
 
@@ -254,6 +370,9 @@ public final class MacroRecorder: ObservableObject {
         recordingSessionToken &+= 1
         isRecording = false
         startedAt = nil
+        secureFocusMonitor.onSecureFocusEvent = nil
+        secureFocusMonitor.stop()
+        keyInspectionGate.reset()
         eventMonitor?.trackPointerGestures = false
         eventMonitor?.keyObserver = nil
         eventMonitor?.mouseClickObserver = nil
@@ -263,6 +382,10 @@ public final class MacroRecorder: ObservableObject {
         if let observer = workspaceObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
             workspaceObserver = nil
+        }
+        if let observer = workspaceTerminationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            workspaceTerminationObserver = nil
         }
 
         rawEvents = []
@@ -385,6 +508,15 @@ public final class MacroRecorder: ObservableObject {
             if processed % Self.checkpointStride == 0 {
                 checkpoints.append((processedCount: processed, checkpoint: incrementalReducer.makeCheckpoint()))
             }
+        }
+    }
+
+    nonisolated private static func isFocusTransitionKey(_ key: KeyCode) -> Bool {
+        switch key {
+        case .tab, .return, .keypadEnter, .escape:
+            return true
+        default:
+            return false
         }
     }
 
