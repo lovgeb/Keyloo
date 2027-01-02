@@ -350,6 +350,269 @@ final class KeysmithAndBackupRestoreTests: XCTestCase {
         XCTAssertEqual(Set(keptBothResult.map(\.id)).count, 2)
     }
 
+    func testDuplicateDetectionPrecedenceNormalizationAndEmptyNames() {
+        let duplicateID = UUID()
+        let firstNameID = UUID()
+        let secondNameID = UUID()
+        let differentCountID = UUID()
+        let overlapNameID = UUID()
+        let overlapTargetID = UUID()
+
+        let existingMacros = [
+            Macro(
+                id: duplicateID,
+                name: "First Duplicate UUID",
+                actions: [MacroAction(kind: .typedText(text: "first-uuid"))]
+            ),
+            Macro(
+                id: duplicateID,
+                name: "Second Duplicate UUID",
+                actions: [MacroAction(kind: .typedText(text: "second-uuid"))]
+            ),
+            Macro(
+                id: overlapNameID,
+                name: "Overlap Name",
+                actions: [MacroAction(kind: .typedText(text: "overlap-name"))]
+            ),
+            Macro(
+                id: overlapTargetID,
+                name: "Unrelated Name",
+                actions: [
+                    MacroAction(kind: .typedText(text: "a")),
+                    MacroAction(kind: .typedText(text: "b"))
+                ]
+            ),
+            Macro(
+                id: firstNameID,
+                name: "  \tCafé Standup\n ",
+                actions: [
+                    MacroAction(kind: .typedText(text: "step-1")),
+                    MacroAction(kind: .typedText(text: "step-2"))
+                ]
+            ),
+            Macro(
+                id: secondNameID,
+                name: "CAFÉ STANDUP",
+                actions: [
+                    MacroAction(kind: .typedText(text: "other-1")),
+                    MacroAction(kind: .typedText(text: "other-2"))
+                ]
+            ),
+            Macro(
+                id: differentCountID,
+                name: "café standup",
+                actions: [MacroAction(kind: .typedText(text: "single"))]
+            ),
+            Macro(
+                id: UUID(),
+                name: "",
+                actions: [MacroAction(kind: .typedText(text: "empty"))]
+            ),
+            Macro(
+                id: UUID(),
+                name: "   \t\n  ",
+                actions: [MacroAction(kind: .typedText(text: "whitespace"))]
+            )
+        ]
+
+        let incomingMacros = [
+            // 0: Matches first existing macro with duplicateID
+            Macro(
+                id: duplicateID,
+                name: "Incoming Same UUID",
+                actions: []
+            ),
+            // 1: ID match takes precedence over earlier name-and-action-count match
+            Macro(
+                id: overlapTargetID,
+                name: "Overlap Name",
+                actions: [MacroAction(kind: .typedText(text: "overlap"))]
+            ),
+            // 2: Matches first existing macro with trimmed/case-folded name and 2 actions
+            Macro(
+                id: UUID(),
+                name: "\n  café standup\t",
+                actions: [
+                    MacroAction(kind: .typedText(text: "x")),
+                    MacroAction(kind: .typedText(text: "y"))
+                ]
+            ),
+            // 3: Same folded name with 1 action matches differentCountID
+            Macro(
+                id: UUID(),
+                name: "CAFÉ STANDUP",
+                actions: [MacroAction(kind: .typedText(text: "z"))]
+            ),
+            // 4: Empty name never matches by name-and-action-count
+            Macro(
+                id: UUID(),
+                name: "",
+                actions: [MacroAction(kind: .typedText(text: "new-empty"))]
+            ),
+            // 5: Whitespace-only name never matches by name-and-action-count
+            Macro(
+                id: UUID(),
+                name: " \n\t ",
+                actions: [MacroAction(kind: .typedText(text: "new-ws"))]
+            )
+        ]
+
+        let plan = MacroImporter.prepareImport(
+            bundle: MacroExportBundle(macros: incomingMacros),
+            existingMacros: existingMacros,
+            installedBundleIDs: [],
+            mode: .restoreBackup
+        )
+
+        XCTAssertEqual(plan.items.count, 6)
+        XCTAssertEqual(
+            plan.items[0].duplicateMatch,
+            MacroImportDuplicateMatch(
+                existingMacroID: duplicateID,
+                existingMacroName: "First Duplicate UUID",
+                reason: .matchingID
+            )
+        )
+        XCTAssertEqual(
+            plan.items[1].duplicateMatch,
+            MacroImportDuplicateMatch(
+                existingMacroID: overlapTargetID,
+                existingMacroName: "Unrelated Name",
+                reason: .matchingID
+            )
+        )
+        XCTAssertEqual(
+            plan.items[2].duplicateMatch,
+            MacroImportDuplicateMatch(
+                existingMacroID: firstNameID,
+                existingMacroName: "  \tCafé Standup\n ",
+                reason: .matchingNameAndActionCount
+            )
+        )
+        XCTAssertEqual(
+            plan.items[3].duplicateMatch,
+            MacroImportDuplicateMatch(
+                existingMacroID: differentCountID,
+                existingMacroName: "café standup",
+                reason: .matchingNameAndActionCount
+            )
+        )
+        XCTAssertNil(plan.items[4].duplicateMatch)
+        XCTAssertNil(plan.items[5].duplicateMatch)
+    }
+
+    func testApplyImportPlanMultiItemReplacementsAndIDUpdates() {
+        let id0 = UUID()
+        let id1 = UUID()
+        let id2 = UUID()
+        let reassignedID = UUID()
+        let finalID = UUID()
+        let addedID = UUID()
+
+        let existing0 = Macro(
+            id: id0,
+            name: "Alpha",
+            actions: [MacroAction(kind: .typedText(text: "old-0"))]
+        )
+        let existing1 = Macro(
+            id: id1,
+            name: "Beta",
+            actions: [MacroAction(kind: .typedText(text: "old-1"))]
+        )
+        let existing2 = Macro(
+            id: id2,
+            name: "Gamma",
+            actions: [MacroAction(kind: .typedText(text: "old-2"))]
+        )
+
+        let incomingReplace0 = Macro(
+            id: reassignedID,
+            name: "  alpha ",
+            actions: [MacroAction(kind: .typedText(text: "new-0"))]
+        )
+        let incomingSkip1 = Macro(
+            id: id1,
+            name: "Beta",
+            actions: [MacroAction(kind: .typedText(text: "skipped-1"))]
+        )
+        let incomingReplace2 = Macro(
+            id: id2,
+            name: "Gamma Updated",
+            actions: [MacroAction(kind: .typedText(text: "new-2"))]
+        )
+        let incomingAdded = Macro(
+            id: addedID,
+            name: "Delta",
+            actions: [MacroAction(kind: .typedText(text: "added"))]
+        )
+
+        let plan = MacroImporter.prepareImport(
+            bundle: MacroExportBundle(macros: [incomingReplace2, incomingReplace0, incomingSkip1, incomingAdded]),
+            existingMacros: [existing0, existing1, existing2],
+            installedBundleIDs: [],
+            mode: .restoreBackup,
+            duplicateResolutions: [2: .skip]
+        )
+
+        let merged = MacroImporter.applyImportPlan(plan, to: [existing0, existing1, existing2])
+        XCTAssertEqual(merged.count, 4)
+        XCTAssertEqual(merged[0].id, addedID)
+        XCTAssertEqual(merged[1].id, reassignedID)
+        XCTAssertEqual(merged[1].actions.first?.kind, .typedText(text: "new-0"))
+        XCTAssertEqual(merged[2].id, id1)
+        XCTAssertEqual(merged[2].actions.first?.kind, .typedText(text: "old-1"))
+        XCTAssertEqual(merged[3].id, id2)
+        XCTAssertEqual(merged[3].actions.first?.kind, .typedText(text: "new-2"))
+
+        // Chained replacements where the second item targets the UUID introduced by the first replacement
+        let step1Macro = Macro(
+            id: reassignedID,
+            name: "Step 1",
+            actions: [MacroAction(kind: .typedText(text: "step-1"))]
+        )
+        let step2Macro = Macro(
+            id: finalID,
+            name: "Step 2",
+            actions: [MacroAction(kind: .typedText(text: "step-2"))]
+        )
+        let chainedPlan = MacroImportPlan(
+            importedMacros: [step1Macro, step2Macro],
+            idMapping: [:],
+            hotkeyConflicts: [],
+            missingAppBundleIDs: [],
+            items: [
+                MacroImportItem(
+                    index: 0,
+                    originalMacroID: reassignedID,
+                    macro: step1Macro,
+                    duplicateMatch: MacroImportDuplicateMatch(
+                        existingMacroID: id0,
+                        existingMacroName: "Alpha",
+                        reason: .matchingNameAndActionCount
+                    ),
+                    resolution: .replaceExisting
+                ),
+                MacroImportItem(
+                    index: 1,
+                    originalMacroID: finalID,
+                    macro: step2Macro,
+                    duplicateMatch: MacroImportDuplicateMatch(
+                        existingMacroID: reassignedID,
+                        existingMacroName: "Step 1",
+                        reason: .matchingID
+                    ),
+                    resolution: .replaceExisting
+                )
+            ]
+        )
+
+        let chainedResult = MacroImporter.applyImportPlan(chainedPlan, to: [existing0, existing1])
+        XCTAssertEqual(chainedResult.count, 2)
+        XCTAssertEqual(chainedResult[0].id, finalID)
+        XCTAssertEqual(chainedResult[0].name, "Step 2")
+        XCTAssertEqual(chainedResult[1].id, id1)
+    }
+
     // MARK: - End-to-End AppState URL Trigger & Undo Verification
 
     @MainActor

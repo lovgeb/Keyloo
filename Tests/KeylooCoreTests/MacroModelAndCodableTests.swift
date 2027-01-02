@@ -944,6 +944,57 @@ final class MacroModelAndCodableTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(plan.strippedHotkeys.count, 50)
         XCTAssertLessThan(
             elapsed, 2.0, "Indexed prepareImport for 500+500 macros should complete well under 2s (took \(elapsed)s)")
+
+        // Also benchmark 500-by-500 duplicate detection (mix of ID and trimmed/case-folded name matches)
+        // and applying 500 in-place replacements.
+        var duplicateIncoming: [Macro] = []
+        duplicateIncoming.reserveCapacity(importCount)
+        for i in 0..<importCount {
+            let existing = existingMacros[i]
+            let incomingID = i.isMultiple(of: 2) ? existing.id : UUID()
+            let incomingName = i.isMultiple(of: 2) ? existing.name : "  EXISTING \(i)  "
+            duplicateIncoming.append(
+                Macro(
+                    id: incomingID,
+                    name: incomingName,
+                    actions: [],
+                    keyboardShortcut: existing.keyboardShortcut,
+                    keyboardShortcutScope: existing.keyboardShortcutScope
+                )
+            )
+        }
+
+        let dupPrepareStart = CFAbsoluteTimeGetCurrent()
+        let replacePlan = MacroImporter.prepareImport(
+            bundle: MacroExportBundle(macros: duplicateIncoming),
+            existingMacros: existingMacros,
+            installedBundleIDs: [],
+            globalActions: globalActions,
+            mode: .restoreBackup
+        )
+        let dupPrepareElapsed = CFAbsoluteTimeGetCurrent() - dupPrepareStart
+
+        XCTAssertEqual(replacePlan.duplicateCount, importCount)
+        XCTAssertEqual(replacePlan.replaceCount, importCount)
+        XCTAssertLessThan(
+            dupPrepareElapsed,
+            2.0,
+            "Indexed prepareImport for 500 duplicates should complete under 2s (took \(dupPrepareElapsed)s)"
+        )
+
+        let applyStart = CFAbsoluteTimeGetCurrent()
+        let applied = MacroImporter.applyImportPlan(replacePlan, to: existingMacros)
+        let applyElapsed = CFAbsoluteTimeGetCurrent() - applyStart
+
+        XCTAssertEqual(applied.count, existingCount)
+        XCTAssertEqual(applied[0].id, duplicateIncoming[0].id)
+        XCTAssertEqual(applied[1].id, duplicateIncoming[1].id)
+        XCTAssertEqual(applied[existingCount - 1].id, duplicateIncoming[importCount - 1].id)
+        XCTAssertLessThan(
+            applyElapsed,
+            2.0,
+            "Indexed applyImportPlan for 500 replacements should complete well under 2s (took \(applyElapsed)s)"
+        )
     }
 
     func testMacroRunLogBackwardCompatibleDecodingAndRoundTrip() throws {
