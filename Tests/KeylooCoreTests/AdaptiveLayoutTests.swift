@@ -118,4 +118,18 @@ final class AdaptiveLayoutTests: XCTestCase {
         )
         XCTAssertFalse(KeylooLayoutBounds.preferencesAutosaveName.isEmpty)
     }
+
+    func testOnboardingMinimumSizeAndAutosaveBounds() {
+        XCTAssertEqual(KeylooLayoutBounds.onboardingMinSize.width, 540, accuracy: 0.5)
+        XCTAssertEqual(KeylooLayoutBounds.onboardingMinSize.height, 480, accuracy: 0.5)
+        XCTAssertGreaterThanOrEqual(
+            KeylooLayoutBounds.onboardingIdealSize.width,
+            KeylooLayoutBounds.onboardingMinSize.width
+        )
+        XCTAssertGreaterThanOrEqual(
+            KeylooLayoutBounds.onboardingIdealSize.height,
+            KeylooLayoutBounds.onboardingMinSize.height
+        )
+        XCTAssertFalse(KeylooLayoutBounds.onboardingAutosaveName.isEmpty)
+    }
 }

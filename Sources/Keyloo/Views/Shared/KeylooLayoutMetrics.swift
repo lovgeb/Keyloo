@@ -52,6 +52,11 @@ public enum KeylooLayoutBounds {
     public static let preferencesIdealSize = NSSize(width: 560, height: 420)
     public static let preferencesAutosaveName = "KeylooPreferencesWindowFrame"
 
+    // MARK: - Onboarding Window
+    public static let onboardingMinSize = NSSize(width: 540, height: 480)
+    public static let onboardingIdealSize = NSSize(width: 580, height: 520)
+    public static let onboardingAutosaveName = "KeylooOnboardingWindowFrame"
+
     // MARK: - Quick Launcher Panel
     public static let quickLauncherMinSize = NSSize(width: 540, height: 360)
     public static let quickLauncherIdealSize = NSSize(width: 580, height: 380)

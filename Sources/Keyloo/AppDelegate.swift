@@ -13,6 +13,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private var continueCyborgMenuItem: NSMenuItem?
     private var mainWindow: NSWindow?
     private var preferencesWindow: NSWindow?
+    private var onboardingWindow: NSWindow?
+    private let onboardingFlowState = OnboardingFlowState()
     private var hudPanel: FloatingHUDPanel?
     private var quickLauncherPanel: QuickLauncherPanel?
     private var conflictPalettePanel: ConflictPalettePanel?
@@ -23,9 +25,24 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         setupMainMenu()
         appState.refreshLoginItemStatus()
         syncStatusBarItem()
-        if !appState.preferences.showMenuBarIcon {
+        let route = BackgroundModePolicy.launchWindowRoute(
+            hasCompletedOnboarding: appState.preferences.hasCompletedOnboarding,
+            hasStoredPreferences: appState.hasStoredPreferencesPayload,
+            isAccessibilityTrusted: appState.permissions.isAccessibilityTrusted,
+            showMenuBarIcon: appState.preferences.showMenuBarIcon
+        )
+        switch route {
+        case .onboarding:
+            showOnboardingWindow()
+        case .mainWindow:
+            if appState.hasStoredPreferencesPayload && appState.permissions.isAccessibilityTrusted {
+                appState.markOnboardingCompleted()
+            }
             showMainWindow()
-        } else {
+        case .menuBarOnly:
+            if appState.hasStoredPreferencesPayload && appState.permissions.isAccessibilityTrusted {
+                appState.markOnboardingCompleted()
+            }
             syncActivationPolicy()
         }
     }
@@ -71,6 +88,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             syncActivationPolicy(excluding: sender)
             return false
         }
+        if sender === onboardingWindow {
+            appState.markOnboardingCompleted()
+            sender.orderOut(nil)
+            syncActivationPolicy(excluding: sender)
+            return false
+        }
         return true
     }
 
@@ -96,6 +119,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private func wireCallbacks() {
         appState.onShowMainWindow = { [weak self] in self?.showMainWindow() }
         appState.onShowPreferences = { [weak self] in self?.showPreferencesWindow() }
+        appState.onShowOnboarding = { [weak self] in self?.showOnboardingWindow() }
         appState.onShowQuickLauncher = { [weak self] in self?.showQuickLauncherPanel() }
         appState.onHideQuickLauncher = { [weak self] in self?.quickLauncherPanel?.hidePanel() }
         appState.onShowConflictPalette = { [weak self] in self?.showConflictPalettePanel() }
@@ -122,6 +146,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         return standardWindows.contains { $0 !== closingWindow && $0.isVisible }
     }
 
+    private func hasVisibleOnboardingWindow(excluding closingWindow: NSWindow? = nil) -> Bool {
+        guard let onboardingWindow, onboardingWindow !== closingWindow else { return false }
+        return onboardingWindow.isVisible
+    }
+
     private func ensureRegularActivationPolicy() {
         if NSApp.activationPolicy() != .regular {
             NSApp.setActivationPolicy(.regular)
@@ -131,6 +160,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private func syncActivationPolicy(excluding closingWindow: NSWindow? = nil) {
         let mode = BackgroundModePolicy.activationMode(
             hasVisibleStandardWindow: hasVisibleStandardWindow(excluding: closingWindow),
+            hasVisibleOnboardingWindow: hasVisibleOnboardingWindow(excluding: closingWindow),
             showMenuBarIcon: appState.preferences.showMenuBarIcon
         )
         let targetPolicy: NSApplication.ActivationPolicy = (mode == .regular) ? .regular : .accessory
@@ -182,6 +212,50 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         ensureRegularActivationPolicy()
         preferencesWindow?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    public func showOnboardingWindow() {
+        onboardingFlowState.reset()
+        if onboardingWindow == nil {
+            let onboardingView = OnboardingWindowView(
+                appState: appState,
+                flowState: onboardingFlowState,
+                onOpenEditor: { [weak self] in
+                    self?.completeOnboarding(openEditor: true)
+                },
+                onStayInMenuBar: { [weak self] in
+                    self?.completeOnboarding(openEditor: false)
+                }
+            )
+            let hosting = NSHostingController(rootView: onboardingView)
+            let window = NSWindow(contentViewController: hosting)
+            window.title = "Welcome to Keyloo"
+            window.styleMask = [.titled, .closable, .resizable]
+            window.minSize = KeylooLayoutBounds.onboardingMinSize
+            window.setContentSize(KeylooLayoutBounds.onboardingIdealSize)
+            window.center()
+            window.delegate = self
+            window.setFrameAutosaveName(KeylooLayoutBounds.onboardingAutosaveName)
+            window.isReleasedWhenClosed = false
+            onboardingWindow = window
+        }
+        appState.refreshLoginItemStatus()
+        appState.permissions.refresh()
+        ensureRegularActivationPolicy()
+        onboardingWindow?.center()
+        onboardingWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func completeOnboarding(openEditor: Bool) {
+        appState.markOnboardingCompleted()
+        let closingWindow = onboardingWindow
+        closingWindow?.orderOut(nil)
+        if openEditor {
+            showMainWindow()
+        } else {
+            syncActivationPolicy(excluding: closingWindow)
+        }
     }
 
     private func showHUDPanel() {
@@ -249,12 +323,16 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         }
 
         let hostWindow: NSWindow?
-        if let prefs = preferencesWindow, prefs.isVisible && prefs.isKeyWindow {
+        if let onboarding = onboardingWindow, onboarding.isVisible && onboarding.isKeyWindow {
+            hostWindow = onboarding
+        } else if let prefs = preferencesWindow, prefs.isVisible && prefs.isKeyWindow {
             hostWindow = prefs
         } else if let main = mainWindow, main.isVisible {
             hostWindow = main
         } else if let prefs = preferencesWindow, prefs.isVisible {
             hostWindow = prefs
+        } else if let onboarding = onboardingWindow, onboarding.isVisible {
+            hostWindow = onboarding
         } else {
             hostWindow = nil
         }
@@ -285,6 +363,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             withTitle: "About Keyloo", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
             keyEquivalent: "")
         appMenu.addItem(.separator())
+        let welcomeItem = NSMenuItem(
+            title: "Show Welcome Guide",
+            action: #selector(menuShowWelcomeGuide),
+            keyEquivalent: ""
+        )
+        welcomeItem.target = self
+        appMenu.addItem(welcomeItem)
         let prefsItem = NSMenuItem(title: "Settings…", action: #selector(menuOpenPreferences), keyEquivalent: ",")
         prefsItem.target = self
         appMenu.addItem(prefsItem)
@@ -463,20 +548,34 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         guard let button = statusItem?.button else { return }
         let symbolName: String
         let description: String
+        let isTemplate: Bool
+        let tintColor: NSColor?
         if appState.recorder.isRecording {
             symbolName = "record.circle.fill"
             description = "Keyloo (Recording)"
+            isTemplate = false
+            tintColor = .systemRed
         } else if appState.runner.isRunning {
             symbolName = "play.circle.fill"
             description = "Keyloo (Running Macro)"
+            isTemplate = true
+            tintColor = nil
+        } else if !appState.permissions.isAccessibilityTrusted {
+            symbolName = "exclamationmark.triangle.fill"
+            description = "Keyloo (Accessibility Permission Required)"
+            isTemplate = false
+            tintColor = .systemOrange
         } else {
             symbolName = "command.square.fill"
             description = "Keyloo"
+            isTemplate = true
+            tintColor = nil
         }
         let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: description)
-        img?.isTemplate = !appState.recorder.isRecording
+        img?.isTemplate = isTemplate
         button.image = img
-        button.contentTintColor = appState.recorder.isRecording ? .systemRed : nil
+        button.contentTintColor = tintColor
+        button.toolTip = description
     }
 
     public func menuNeedsUpdate(_ menu: NSMenu) {
@@ -494,6 +593,21 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     private func populateStatusMenu(_ menu: NSMenu) {
         menu.removeAllItems()
+
+        if !appState.permissions.isAccessibilityTrusted {
+            let permissionItem = NSMenuItem(
+                title: "Accessibility Permission Required",
+                action: #selector(menuRequestAccessibilityPermission),
+                keyEquivalent: ""
+            )
+            permissionItem.target = self
+            permissionItem.image = NSImage(
+                systemSymbolName: "exclamationmark.triangle.fill",
+                accessibilityDescription: "Warning"
+            )
+            menu.addItem(permissionItem)
+            menu.addItem(.separator())
+        }
 
         let openItem = NSMenuItem(title: "Open Keyloo Editor", action: #selector(menuOpenEditor), keyEquivalent: "")
         openItem.target = self
@@ -551,6 +665,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
         menu.addItem(.separator())
 
+        let welcomeItem = NSMenuItem(
+            title: "Show Welcome Guide",
+            action: #selector(menuShowWelcomeGuide),
+            keyEquivalent: ""
+        )
+        welcomeItem.target = self
+        menu.addItem(welcomeItem)
+
         let prefsItem = NSMenuItem(title: "Settings…", action: #selector(menuOpenPreferences), keyEquivalent: ",")
         prefsItem.target = self
         menu.addItem(prefsItem)
@@ -578,6 +700,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     @objc private func menuOpenEditor() { showMainWindow() }
+    @objc private func menuShowWelcomeGuide() { showOnboardingWindow() }
+    @objc private func menuRequestAccessibilityPermission() { appState.permissions.requestAccessibilityPrompt() }
     @objc private func menuQuickLauncher() { appState.showQuickLauncher() }
     @objc private func menuToggleRecord() { appState.toggleQuickRecord() }
     @objc private func menuContinueCyborgWait() { appState.runner.resumeCyborgWait() }
