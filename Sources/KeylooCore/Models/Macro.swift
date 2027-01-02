@@ -504,6 +504,16 @@ public enum MacroImporter {
         var isPrivileged: Bool { appleScript || appleShortcut }
     }
 
+    private struct DuplicateNameKey: Hashable {
+        let normalizedName: String
+        let actionCount: Int
+    }
+
+    private struct DuplicateLookup {
+        let byID: [UUID: Macro]
+        let byNameAndCount: [DuplicateNameKey: Macro]
+    }
+
     private static func buildHotkeyConflictLookup(
         existingMacros: [Macro],
         globalActions: [(name: String, keystroke: Keystroke)]
@@ -529,6 +539,33 @@ public enum MacroImporter {
         return (globalActionsByKeystroke, macrosByHotkeyBucket)
     }
 
+    private static func normalizedDuplicateName(_ name: String) -> String? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return trimmed.folding(options: .caseInsensitive, locale: nil)
+    }
+
+    private static func buildDuplicateLookup(existingMacros: [Macro]) -> DuplicateLookup {
+        var byID: [UUID: Macro] = [:]
+        byID.reserveCapacity(existingMacros.count)
+        var byNameAndCount: [DuplicateNameKey: Macro] = [:]
+        byNameAndCount.reserveCapacity(existingMacros.count)
+
+        for existing in existingMacros {
+            if byID[existing.id] == nil {
+                byID[existing.id] = existing
+            }
+            if let normalizedName = normalizedDuplicateName(existing.name) {
+                let key = DuplicateNameKey(normalizedName: normalizedName, actionCount: existing.actions.count)
+                if byNameAndCount[key] == nil {
+                    byNameAndCount[key] = existing
+                }
+            }
+        }
+
+        return DuplicateLookup(byID: byID, byNameAndCount: byNameAndCount)
+    }
+
     private static func resolveDuplicateActions(
         bundle: MacroExportBundle,
         existingMacros: [Macro],
@@ -539,6 +576,7 @@ public enum MacroImporter {
         resolvedActions: [MacroDuplicateResolution],
         claimedReplaceTargets: Set<UUID>
     ) {
+        let duplicateLookup = buildDuplicateLookup(existingMacros: existingMacros)
         var duplicateMatches: [MacroImportDuplicateMatch?] = []
         duplicateMatches.reserveCapacity(bundle.macros.count)
         var resolvedActions: [MacroDuplicateResolution] = []
@@ -546,7 +584,7 @@ public enum MacroImporter {
         var claimedReplaceTargets = Set<UUID>()
 
         for (index, incoming) in bundle.macros.enumerated() {
-            let match = findDuplicateMatch(for: incoming, in: existingMacros)
+            let match = findDuplicateMatch(for: incoming, in: duplicateLookup)
             duplicateMatches.append(match)
 
             let requestedResolution: MacroDuplicateResolution
@@ -1041,6 +1079,13 @@ public enum MacroImporter {
         }
 
         var next = existingMacros
+        var indexByID: [UUID: Int] = [:]
+        indexByID.reserveCapacity(next.count)
+        for (index, macro) in next.enumerated() {
+            if indexByID[macro.id] == nil {
+                indexByID[macro.id] = index
+            }
+        }
         var additions: [Macro] = []
 
         for item in plan.items {
@@ -1052,10 +1097,21 @@ public enum MacroImporter {
                 if !keepSafeHotkeys {
                     macro.keyboardShortcut = nil
                 }
-                if let match = item.duplicateMatch,
-                    let existingIndex = next.firstIndex(where: { $0.id == match.existingMacroID })
-                {
+                if let match = item.duplicateMatch, let existingIndex = indexByID[match.existingMacroID] {
+                    let previousID = next[existingIndex].id
                     next[existingIndex] = macro
+                    if macro.id != previousID {
+                        if indexByID[previousID] == existingIndex {
+                            indexByID.removeValue(forKey: previousID)
+                        }
+                        if let existingMappedIndex = indexByID[macro.id] {
+                            if existingIndex < existingMappedIndex {
+                                indexByID[macro.id] = existingIndex
+                            }
+                        } else {
+                            indexByID[macro.id] = existingIndex
+                        }
+                    }
                 } else {
                     additions.append(macro)
                 }
@@ -1076,9 +1132,9 @@ public enum MacroImporter {
 
     private static func findDuplicateMatch(
         for incoming: Macro,
-        in existingMacros: [Macro]
+        in lookup: DuplicateLookup
     ) -> MacroImportDuplicateMatch? {
-        if let exactIDMatch = existingMacros.first(where: { $0.id == incoming.id }) {
+        if let exactIDMatch = lookup.byID[incoming.id] {
             return MacroImportDuplicateMatch(
                 existingMacroID: exactIDMatch.id,
                 existingMacroName: exactIDMatch.name,
@@ -1086,15 +1142,10 @@ public enum MacroImporter {
             )
         }
 
-        let normalizedIncomingName = incoming.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalizedIncomingName.isEmpty else { return nil }
+        guard let normalizedIncomingName = normalizedDuplicateName(incoming.name) else { return nil }
 
-        if let nameAndCountMatch = existingMacros.first(where: { existing in
-            existing.actions.count == incoming.actions.count
-                && existing.name
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                    .caseInsensitiveCompare(normalizedIncomingName) == .orderedSame
-        }) {
+        let key = DuplicateNameKey(normalizedName: normalizedIncomingName, actionCount: incoming.actions.count)
+        if let nameAndCountMatch = lookup.byNameAndCount[key] {
             return MacroImportDuplicateMatch(
                 existingMacroID: nameAndCountMatch.id,
                 existingMacroName: nameAndCountMatch.name,
