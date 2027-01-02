@@ -1,3 +1,4 @@
+import AppKit
 import KeylooCore
 import KeylooEngine
 import SwiftUI
@@ -250,6 +251,7 @@ public struct PreferencesView: View {
                     globalActions: globalActions
                 )
             } ?? []
+        let announcement = conflictAnnouncement(for: conflicts)
 
         return VStack(alignment: .leading, spacing: 6) {
             LabeledContent(label) {
@@ -261,6 +263,13 @@ public struct PreferencesView: View {
 
             hotkeyConflictList(conflicts)
         }
+        .announceStatus(
+            announcement.message,
+            priority: announcement.priority,
+            debounce: 0,
+            key: "preferences.hotkey-conflict.\(actionName)",
+            announceOnAppear: false
+        )
     }
 
     private func requiredHotkeyRow(
@@ -277,6 +286,7 @@ public struct PreferencesView: View {
             against: macros,
             globalActions: globalActions
         )
+        let announcement = conflictAnnouncement(for: conflicts)
 
         return VStack(alignment: .leading, spacing: 6) {
             LabeledContent(label) {
@@ -288,6 +298,24 @@ public struct PreferencesView: View {
 
             hotkeyConflictList(conflicts)
         }
+        .announceStatus(
+            announcement.message,
+            priority: announcement.priority,
+            debounce: 0,
+            key: "preferences.hotkey-conflict.\(actionName)",
+            announceOnAppear: false
+        )
+    }
+
+    private func conflictAnnouncement(
+        for conflicts: [HotkeyConflict]
+    ) -> (message: String?, priority: NSAccessibilityPriorityLevel) {
+        guard !conflicts.isEmpty else {
+            return (nil, .medium)
+        }
+        let hasSevere = conflicts.contains(where: \.isSevere)
+        let summary = conflicts.map(\.message).joined(separator: " ")
+        return ("Hotkey conflict: \(summary)", hasSevere ? .high : .medium)
     }
 
     @ViewBuilder
@@ -295,16 +323,12 @@ public struct PreferencesView: View {
         if !conflicts.isEmpty {
             VStack(alignment: .leading, spacing: 3) {
                 ForEach(Array(conflicts.enumerated()), id: \.offset) { _, conflict in
-                    HStack(alignment: .top, spacing: 5) {
-                        Image(systemName: conflict.isSevere ? "exclamationmark.triangle.fill" : "info.circle.fill")
-                            .font(KeylooTypography.smallIcon)
-                            .foregroundColor(conflict.isSevere ? KeylooTheme.recordIcon : KeylooTheme.statusWarning)
-                            .accessibilityHidden(true)
-                        Text(conflict.message)
-                            .font(KeylooTypography.footnoteMedium)
-                            .foregroundColor(conflict.isSevere ? KeylooTheme.recordText : KeylooTheme.warningText)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                    InlineValidationBanner(
+                        conflict.message,
+                        style: conflict.isSevere ? .error : .info,
+                        font: KeylooTypography.footnoteMedium,
+                        announcesStatus: false
+                    )
                 }
             }
         }
