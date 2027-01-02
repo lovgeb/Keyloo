@@ -475,6 +475,187 @@ final class MacroRecorderTests: XCTestCase {
         XCTAssertEqual(result.actions[0].kind, .typedText(text: "ok"))
     }
 
+    @MainActor
+    func testRapidKeystrokesDuringSlowSecureFieldCheckDoNotLeakWhenFocusLeavesMidFlight() async {
+        let isSecure = LockedFlag()
+        isSecure.set(true)
+        let firstInspectionStarted = LockedFlag()
+        let allowFirstInspectionToFinish = DispatchSemaphore(value: 0)
+        let inspectionCount = LockedCounter()
+        let monitor = SystemEventMonitor()
+        let recorder = MacroRecorder(
+            elementInspector: { _ in AXInspectResult() },
+            secureFieldChecker: {
+                let count = inspectionCount.increment()
+                if count == 1 {
+                    firstInspectionStarted.set()
+                    _ = allowFirstInspectionToFinish.wait(timeout: .now() + 2.0)
+                    return true
+                }
+                return isSecure.value
+            }
+        )
+        recorder.ignoreBundleID = keylooApp.bundleID
+        recorder.attach(to: monitor)
+        recorder.startRecording()
+
+        // Emit rapid password keystrokes while the first async inspection is blocked on keyInspectionQueue.
+        monitor.keyObserver?(Keystroke(key: .s), "s", 710.00)
+        let started = await waitUntil { firstInspectionStarted.value }
+        XCTAssertTrue(started)
+
+        monitor.keyObserver?(Keystroke(key: .e), "e", 710.02)
+        monitor.keyObserver?(Keystroke(key: .c), "c", 710.04)
+        monitor.keyObserver?(Keystroke(key: .r), "r", 710.06)
+        monitor.keyObserver?(Keystroke(key: .e), "e", 710.08)
+        monitor.keyObserver?(Keystroke(key: .t), "t", 710.10)
+        monitor.keyObserver?(Keystroke(key: .return), "\r", 710.12)
+
+        // Focus leaves the password field before queued keystrokes run on keyInspectionQueue.
+        isSecure.set(false)
+        allowFirstInspectionToFinish.signal()
+
+        // Wait briefly for queued blocks to drain, then verify zero password characters leaked.
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        XCTAssertTrue(
+            recorder.liveActions.isEmpty,
+            "Queued password keystrokes must not leak when focus leaves before inspection finishes"
+        )
+        XCTAssertEqual(
+            inspectionCount.value,
+            1,
+            "Pending queued keystrokes should be invalidated without re-evaluating secureFieldChecker"
+        )
+
+        // Subsequent normal keystrokes after the secure burst finishes should still be recorded.
+        monitor.keyObserver?(Keystroke(key: .o), "o", 711.0)
+        monitor.keyObserver?(Keystroke(key: .k), "k", 711.1)
+        let recordedNormal = await waitUntil { recorder.liveActions.first?.kind == .typedText(text: "ok") }
+        XCTAssertTrue(recordedNormal)
+
+        let result = recorder.stopRecording()
+        XCTAssertEqual(result.actions.count, 1)
+        XCTAssertEqual(result.actions[0].kind, .typedText(text: "ok"))
+    }
+
+    @MainActor
+    func testSynchronousSecureEventInputAndFocusCacheDropPasswordKeystrokesUnder1ms() async {
+        let clock = LockedClock(initial: 1_000.0)
+        let secureEventInput = LockedFlag()
+        let axBackend = MockAXFocusObserverBackend()
+        let focusMonitor = SecureFieldFocusMonitor(
+            backend: axBackend,
+            postSecureTransitionWindow: 0.15,
+            nowProvider: { clock.now }
+        )
+        let fallbackCalls = LockedCounter()
+        let monitor = SystemEventMonitor()
+        let recorder = MacroRecorder(
+            elementInspector: { _ in AXInspectResult() },
+            secureFieldChecker: {
+                fallbackCalls.increment()
+                return false
+            },
+            secureFocusMonitor: focusMonitor,
+            isSecureEventInputEnabled: { secureEventInput.value }
+        )
+        recorder.ignoreBundleID = keylooApp.bundleID
+        recorder.attach(to: monitor)
+        recorder.startRecording()
+
+        let refreshQueue = DispatchQueue(label: "test.secureFocus.refresh")
+        focusMonitor.updateFrontmostApplication(pid: 4242, refreshQueue: refreshQueue)
+        let handle = axBackend.latestHandle(for: 4242)
+        XCTAssertNotNil(handle)
+
+        // 1. AXObserver reports secure text field focused -> keystrokes dropped synchronously in < 1 ms.
+        handle?.emit(isSecure: true)
+        let start = DispatchTime.now().uptimeNanoseconds
+        monitor.keyObserver?(Keystroke(key: .p), "p", 720.00)
+        monitor.keyObserver?(Keystroke(key: .w), "w", 720.01)
+        monitor.keyObserver?(Keystroke(key: .d), "d", 720.02)
+        let elapsedSeconds = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000_000.0
+        XCTAssertLessThan(elapsedSeconds, 0.001)
+
+        // 2. Focus leaves secure field; keystrokes inside the 0.15s transition window are still dropped.
+        handle?.emit(isSecure: false)
+        clock.advance(by: 0.05)
+        monitor.keyObserver?(Keystroke(key: .x), "x", 720.07)
+
+        // 3. After the transition window expires, normal typing is recorded.
+        clock.advance(by: 0.20)
+        monitor.keyObserver?(Keystroke(key: .h), "h", 720.30)
+        monitor.keyObserver?(Keystroke(key: .i), "i", 720.31)
+        let recorded = await waitUntil {
+            fallbackCalls.value == 2 && recorder.liveActions.first?.kind == .typedText(text: "hi")
+        }
+        XCTAssertTrue(recorded)
+
+        // 4. Synchronous Carbon Secure Event Input drops keystrokes immediately without calling fallback.
+        let callsBeforeSecureInput = fallbackCalls.value
+        secureEventInput.set(true)
+        monitor.keyObserver?(Keystroke(key: .z), "z", 720.40)
+        secureEventInput.set(false)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(fallbackCalls.value, callsBeforeSecureInput)
+
+        // 5. App termination cleanly invalidates the active AXObserver handle.
+        focusMonitor.handleApplicationTerminated(pid: 4242)
+        XCTAssertTrue(handle?.isInvalidated ?? false)
+
+        let result = recorder.stopRecording()
+        XCTAssertEqual(result.actions.count, 1)
+        XCTAssertEqual(result.actions[0].kind, .typedText(text: "hi"))
+    }
+
+    @MainActor
+    func testFocusCacheSelfHealsWhenAppFailsToEmitBlurNotification() async {
+        let clock = LockedClock(initial: 2_000.0)
+        let axBackend = MockAXFocusObserverBackend()
+        axBackend.focusedElementIsSecure = true
+        let focusMonitor = SecureFieldFocusMonitor(
+            backend: axBackend,
+            postSecureTransitionWindow: 0.15,
+            nowProvider: { clock.now }
+        )
+        let monitor = SystemEventMonitor()
+        let recorder = MacroRecorder(
+            elementInspector: { _ in AXInspectResult() },
+            secureFieldChecker: { false },
+            secureFocusMonitor: focusMonitor,
+            isSecureEventInputEnabled: { false }
+        )
+        recorder.ignoreBundleID = keylooApp.bundleID
+        recorder.attach(to: monitor)
+        recorder.startRecording()
+
+        let refreshQueue = DispatchQueue(label: "test.secureFocus.selfHeal")
+        focusMonitor.updateFrontmostApplication(pid: 5150, refreshQueue: refreshQueue)
+        let handle = axBackend.latestHandle(for: 5150)
+        XCTAssertNotNil(handle)
+
+        // App notifies focus entered password field, then focus moves away without emitting a blur notification.
+        handle?.emit(isSecure: true)
+        monitor.keyObserver?(Keystroke(key: .p), "p", 730.00)
+
+        axBackend.focusedElementIsSecure = false
+        // Pressing Tab drops the Tab keystroke and triggers async verification that clears the stale secure flag.
+        monitor.keyObserver?(Keystroke(key: .tab), "\t", 730.05)
+
+        let cleared = await waitUntil { !focusMonitor.isSecureFieldFocused }
+        XCTAssertTrue(cleared, "Expected Tab navigation to re-verify and clear stale secure focus state")
+
+        monitor.keyObserver?(Keystroke(key: .o), "o", 730.20)
+        monitor.keyObserver?(Keystroke(key: .k), "k", 730.21)
+        let recorded = await waitUntil { recorder.liveActions.first?.kind == .typedText(text: "ok") }
+        XCTAssertTrue(recorded)
+
+        let result = recorder.stopRecording()
+        XCTAssertEqual(result.actions.count, 1)
+        XCTAssertEqual(result.actions[0].kind, .typedText(text: "ok"))
+        XCTAssertTrue(handle?.isInvalidated ?? false)
+    }
+
     func testSecureTextFieldGuardWithMockAXAttributeProvider() {
         let provider = MockSecureFieldProvider()
 
@@ -695,5 +876,80 @@ private struct MockSecureFieldProvider: AXAttributeProvider {
 
     func copyElementArray(_ element: MockSecureFieldElement, _ attribute: String) -> [MockSecureFieldElement]? {
         nil
+    }
+}
+
+private final class LockedClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _now: TimeInterval
+
+    init(initial: TimeInterval) {
+        self._now = initial
+    }
+
+    var now: TimeInterval {
+        lock.withLock { _now }
+    }
+
+    func advance(by delta: TimeInterval) {
+        lock.withLock { _now += delta }
+    }
+}
+
+private final class MockAXFocusObserverHandle: AXFocusObserverHandle, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _isInvalidated: Bool = false
+    private let onFocusChanged: @Sendable (Bool) -> Void
+
+    init(onFocusChanged: @escaping @Sendable (Bool) -> Void) {
+        self.onFocusChanged = onFocusChanged
+    }
+
+    var isInvalidated: Bool {
+        lock.withLock { _isInvalidated }
+    }
+
+    func emit(isSecure: Bool) {
+        guard !isInvalidated else { return }
+        onFocusChanged(isSecure)
+    }
+
+    func invalidate() {
+        lock.withLock { _isInvalidated = true }
+    }
+}
+
+private final class MockAXFocusObserverBackend: AXFocusObserverBackend, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _trusted: Bool = true
+    private var _focusedElementIsSecure: Bool = false
+    private var handlesByPID: [pid_t: [MockAXFocusObserverHandle]] = [:]
+
+    var focusedElementIsSecure: Bool {
+        get { lock.withLock { _focusedElementIsSecure } }
+        set { lock.withLock { _focusedElementIsSecure = newValue } }
+    }
+
+    func isAccessibilityTrusted() -> Bool {
+        lock.withLock { _trusted }
+    }
+
+    func observeFocusedElementChanges(
+        pid: pid_t,
+        onFocusChanged: @escaping @Sendable (_ isSecure: Bool) -> Void
+    ) -> AXFocusObserverHandle? {
+        let handle = MockAXFocusObserverHandle(onFocusChanged: onFocusChanged)
+        lock.withLock {
+            handlesByPID[pid, default: []].append(handle)
+        }
+        return handle
+    }
+
+    func isFocusedElementSecureTextField() -> Bool {
+        lock.withLock { _focusedElementIsSecure }
+    }
+
+    func latestHandle(for pid: pid_t) -> MockAXFocusObserverHandle? {
+        lock.withLock { handlesByPID[pid]?.last }
     }
 }
