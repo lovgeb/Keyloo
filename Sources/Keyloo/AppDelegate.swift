@@ -165,11 +165,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
     public func showPreferencesWindow() {
         if preferencesWindow == nil {
-            let prefsView = PreferencesView(appState: appState)
-            let hosting = NSHostingController(rootView: prefsView)
-            let window = NSWindow(contentViewController: hosting)
-            window.title = "Keyloo Settings"
+            let tabController = PreferencesTabViewController(appState: appState)
+            let window = NSWindow(contentViewController: tabController)
+            window.title = tabController.activeTabTitle
             window.styleMask = [.titled, .closable, .resizable]
+            window.toolbarStyle = .preference
             window.minSize = KeylooLayoutBounds.preferencesMinSize
             window.setContentSize(KeylooLayoutBounds.preferencesIdealSize)
             window.center()

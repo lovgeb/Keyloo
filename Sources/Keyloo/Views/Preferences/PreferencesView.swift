@@ -1,57 +1,132 @@
+import AppKit
 import KeylooCore
 import KeylooEngine
 import SwiftUI
 
+public enum PreferencesTab: String, CaseIterable, Sendable {
+    case general
+    case hotkeys
+    case permissions
+    case backup
+
+    public var title: String {
+        switch self {
+        case .general:
+            return "General"
+        case .hotkeys:
+            return "Hotkeys"
+        case .permissions:
+            return "Permissions"
+        case .backup:
+            return "Import / Export"
+        }
+    }
+
+    public var symbolName: String {
+        switch self {
+        case .general:
+            return "gearshape"
+        case .hotkeys:
+            return "command"
+        case .permissions:
+            return "lock.shield"
+        case .backup:
+            return "arrow.up.arrow.down"
+        }
+    }
+}
+
+@MainActor
+public final class PreferencesTabViewController: NSTabViewController {
+    public init(appState: AppState) {
+        super.init(nibName: nil, bundle: nil)
+        tabStyle = .toolbar
+        transitionOptions = []
+
+        for tab in PreferencesTab.allCases {
+            let hostingController = NSHostingController(
+                rootView: PreferencesView(appState: appState, tab: tab)
+            )
+            hostingController.sizingOptions = []
+            let item = NSTabViewItem(viewController: hostingController)
+            item.identifier = tab.rawValue
+            item.label = tab.title
+            item.image = NSImage(systemSymbolName: tab.symbolName, accessibilityDescription: tab.title)
+            addTabViewItem(item)
+        }
+    }
+
+    @available(*, unavailable)
+    public required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    public var activeTabTitle: String {
+        guard selectedTabViewItemIndex >= 0, selectedTabViewItemIndex < tabViewItems.count else {
+            return PreferencesTab.general.title
+        }
+        return tabViewItems[selectedTabViewItemIndex].label
+    }
+
+    override public func viewWillAppear() {
+        super.viewWillAppear()
+        view.window?.title = activeTabTitle
+    }
+
+    override public func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
+        super.tabView(tabView, didSelect: tabViewItem)
+        view.window?.title = tabViewItem?.label ?? PreferencesTab.general.title
+    }
+}
+
 @MainActor
 public struct PreferencesView: View {
     private let appState: AppState
-    @ObservedObject private var preferencesStore: PreferencesStore
-    @ObservedObject private var libraryStore: MacroLibraryStore
-    private var metrics = KeylooScaledMetrics()
+    private let tab: PreferencesTab
 
-    public init(appState: AppState) {
+    public init(appState: AppState, tab: PreferencesTab = .general) {
         self.appState = appState
-        self._preferencesStore = ObservedObject(wrappedValue: appState.preferencesStore)
-        self._libraryStore = ObservedObject(wrappedValue: appState.libraryStore)
+        self.tab = tab
+    }
+
+    public static func shouldHighlightGrantAccess(isAccessibilityTrusted: Bool) -> Bool {
+        !isAccessibilityTrusted
     }
 
     public var body: some View {
-        TabView {
-            generalTab
-                .tabItem {
-                    Label("General", systemImage: "gearshape")
-                }
-
-            hotkeysTab
-                .tabItem {
-                    Label("Hotkeys", systemImage: "command")
-                }
-
-            PermissionsTabView(permissions: appState.permissions)
-                .tabItem {
-                    Label("Permissions", systemImage: "lock.shield")
-                }
-
-            BackupTabView(appState: appState, libraryStore: appState.libraryStore)
-                .tabItem {
-                    Label("Import / Export", systemImage: "arrow.up.arrow.down")
-                }
-        }
-        .padding(16)
-        .frame(
-            minWidth: KeylooLayoutBounds.preferencesMinSize.width,
-            idealWidth: KeylooLayoutBounds.preferencesIdealSize.width,
-            maxWidth: .infinity,
-            minHeight: KeylooLayoutBounds.preferencesMinSize.height,
-            idealHeight: KeylooLayoutBounds.preferencesIdealSize.height,
-            maxHeight: .infinity
-        )
-        .onAppear {
-            appState.refreshLoginItemStatus()
-        }
+        tabContent
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onAppear {
+                appState.refreshLoginItemStatus()
+            }
     }
 
-    private var generalTab: some View {
+    @ViewBuilder
+    private var tabContent: some View {
+        switch tab {
+        case .general:
+            GeneralTabView(appState: appState, preferencesStore: appState.preferencesStore)
+        case .hotkeys:
+            HotkeysTabView(
+                appState: appState,
+                preferencesStore: appState.preferencesStore,
+                libraryStore: appState.libraryStore
+            )
+        case .permissions:
+            PermissionsTabView(permissions: appState.permissions)
+        case .backup:
+            BackupTabView(appState: appState, libraryStore: appState.libraryStore)
+        }
+    }
+}
+
+@MainActor
+private struct GeneralTabView: View {
+    let appState: AppState
+    @ObservedObject var preferencesStore: PreferencesStore
+    var metrics = KeylooScaledMetrics()
+
+    var body: some View {
         Form {
             Section("General") {
                 Toggle(
@@ -62,34 +137,42 @@ public struct PreferencesView: View {
                     ))
                 loginItemStatusNotice
 
-                Toggle("Show Keyloo icon in the menu bar", isOn: $preferencesStore.preferences.showMenuBarIcon)
-                    .disabled(
-                        !BackgroundModePolicy.canDisableMenuBarIcon(
-                            hideMainWindowOnClose: preferencesStore.preferences.hideMainWindowOnClose
-                        ))
-                Toggle(
-                    "Keep running in menu bar when editor window is closed",
-                    isOn: $preferencesStore.preferences.hideMainWindowOnClose
-                )
-                .disabled(!preferencesStore.preferences.showMenuBarIcon)
-
-                if preferencesStore.preferences.hideMainWindowOnClose {
-                    Text(
-                        "Turn off \"Keep running in menu bar when editor window is closed\" "
-                            + "before hiding the menu bar icon."
-                    )
-                    .font(KeylooTypography.caption)
-                    .foregroundColor(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                } else if !preferencesStore.preferences.showMenuBarIcon {
-                    Text(
-                        "Closing the editor window will quit Keyloo and stop global hotkeys "
-                            + "while the menu bar icon is hidden."
-                    )
-                    .font(KeylooTypography.caption)
-                    .foregroundColor(KeylooTheme.warningText)
-                    .fixedSize(horizontal: false, vertical: true)
+                Toggle(isOn: $preferencesStore.preferences.showMenuBarIcon) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Show Keyloo icon in the menu bar")
+                        if !preferencesStore.preferences.hideMainWindowOnClose
+                            && !preferencesStore.preferences.showMenuBarIcon
+                        {
+                            Text(
+                                "Closing the editor window will quit Keyloo and stop global hotkeys "
+                                    + "while the menu bar icon is hidden."
+                            )
+                            .font(KeylooTypography.caption)
+                            .foregroundColor(KeylooTheme.warningText)
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 }
+                .disabled(
+                    !BackgroundModePolicy.canDisableMenuBarIcon(
+                        hideMainWindowOnClose: preferencesStore.preferences.hideMainWindowOnClose
+                    ))
+
+                Toggle(isOn: $preferencesStore.preferences.hideMainWindowOnClose) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Keep running in menu bar when editor window is closed")
+                        if preferencesStore.preferences.hideMainWindowOnClose {
+                            Text(
+                                "Turn off \"Keep running in menu bar when editor window is closed\" "
+                                    + "before hiding the menu bar icon."
+                            )
+                            .font(KeylooTypography.caption)
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                .disabled(!preferencesStore.preferences.showMenuBarIcon)
 
                 Toggle(
                     "Abort running macro when wiggling the mouse rapidly",
@@ -126,15 +209,11 @@ public struct PreferencesView: View {
                     Toggle(
                         "Ask for confirmation before running URL triggers",
                         isOn: $preferencesStore.preferences.confirmURLTriggers)
-                    LabeledContent {
+                    LabeledContent("URL authorization token") {
                         Button("Regenerate Token") {
                             appState.regenerateURLTriggerSecret()
                         }
-                        .controlSize(.small)
-                    } label: {
-                        Text("URL authorization token")
-                            .font(KeylooTypography.caption)
-                            .foregroundColor(.secondary)
+                        .controlSize(.regular)
                     }
                 }
             }
@@ -159,7 +238,7 @@ public struct PreferencesView: View {
                 Button("Open Login Items") {
                     appState.openLoginItemsSettings()
                 }
-                .controlSize(.small)
+                .controlSize(.regular)
             }
         case .unavailable(let reason):
             HStack(spacing: 8) {
@@ -175,14 +254,21 @@ public struct PreferencesView: View {
                 Button("Open Login Items") {
                     appState.openLoginItemsSettings()
                 }
-                .controlSize(.small)
+                .controlSize(.regular)
             }
         case .disabled, .enabled:
             EmptyView()
         }
     }
+}
 
-    private var hotkeysTab: some View {
+@MainActor
+private struct HotkeysTabView: View {
+    let appState: AppState
+    @ObservedObject var preferencesStore: PreferencesStore
+    @ObservedObject var libraryStore: MacroLibraryStore
+
+    var body: some View {
         let allGlobalActions = preferencesStore.globalActionDefinitions
         let macros = libraryStore.macros
 
@@ -369,12 +455,13 @@ private struct PermissionsTabView: View {
         Form {
             Section("Accessibility") {
                 permissionRow(
-                    title: "Accessibility",
                     description:
                         "Required to record keystrokes/clicks, detect global hotkeys, and inspect UI elements.",
                     status: permissions.isAccessibilityTrusted ? .granted : .notGranted,
                     primaryTitle: "Grant Access",
-                    prominentPrimary: true,
+                    prominentPrimary: PreferencesView.shouldHighlightGrantAccess(
+                        isAccessibilityTrusted: permissions.isAccessibilityTrusted
+                    ),
                     secondaryTitle: "Open Settings",
                     onPrimary: { permissions.requestAccessibilityPrompt() },
                     onSecondary: { permissions.openAccessibilitySettings() }
@@ -383,7 +470,6 @@ private struct PermissionsTabView: View {
 
             Section("Automation (AppleEvents)") {
                 permissionRow(
-                    title: "Automation (AppleEvents)",
                     description:
                         "Needed when running AppleScript steps or matching website scopes "
                         + "in Safari, Chrome, Arc, Brave, or Edge. macOS prompts per app on first use.",
@@ -407,16 +493,15 @@ private struct PermissionsTabView: View {
         if prominent {
             Button(title, action: action)
                 .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .controlSize(.regular)
         } else {
             Button(title, action: action)
                 .buttonStyle(.bordered)
-                .controlSize(.small)
+                .controlSize(.regular)
         }
     }
 
     private func permissionRow(
-        title: String,
         description: String,
         status: PermissionCardStatus,
         primaryTitle: String,
@@ -432,25 +517,7 @@ private struct PermissionsTabView: View {
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 6) {
-                ViewThatFits(in: .horizontal) {
-                    HStack {
-                        SectionHeading(
-                            title,
-                            font: KeylooTypography.sectionHeader,
-                            level: .h2
-                        )
-                        StatusBadge(status.badgeTitle, tone: status.badgeTone)
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        SectionHeading(
-                            title,
-                            font: KeylooTypography.sectionHeader,
-                            level: .h2
-                        )
-                        .fixedSize(horizontal: false, vertical: true)
-                        StatusBadge(status.badgeTitle, tone: status.badgeTone)
-                    }
-                }
+                StatusBadge(status.badgeTitle, tone: status.badgeTone)
                 Text(description)
                     .font(KeylooTypography.callout)
                     .foregroundColor(.secondary)
@@ -461,7 +528,7 @@ private struct PermissionsTabView: View {
                         if let sec = secondaryTitle, let onSec = onSecondary {
                             Button(sec, action: onSec)
                                 .buttonStyle(.bordered)
-                                .controlSize(.small)
+                                .controlSize(.regular)
                         }
                     }
                     VStack(alignment: .leading, spacing: 6) {
@@ -469,7 +536,7 @@ private struct PermissionsTabView: View {
                         if let sec = secondaryTitle, let onSec = onSecondary {
                             Button(sec, action: onSec)
                                 .buttonStyle(.bordered)
-                                .controlSize(.small)
+                                .controlSize(.regular)
                         }
                     }
                 }
@@ -527,6 +594,7 @@ private struct BackupTabView: View {
             Label("Export All Macros…", systemImage: "square.and.arrow.up")
         }
         .buttonStyle(.borderedProminent)
+        .controlSize(.regular)
         .disabled(libraryStore.macros.isEmpty)
 
         Button {
@@ -535,5 +603,6 @@ private struct BackupTabView: View {
             Label("Import .keyloo / .keysmith…", systemImage: "square.and.arrow.down")
         }
         .buttonStyle(.bordered)
+        .controlSize(.regular)
     }
 }
