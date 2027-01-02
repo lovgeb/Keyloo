@@ -702,6 +702,7 @@ private struct ImportConfirmationSheet: View {
         switch kind {
         case .appleScript: return "AppleScript"
         case .appleShortcut: return "Apple Shortcut"
+        case .shellScript: return "Shell Script"
         case .openURL: return "Open URL"
         case .invalidURL: return "Blocked Invalid URL"
         case .unverifiedBrowser: return "Stripped Unverified Browser"

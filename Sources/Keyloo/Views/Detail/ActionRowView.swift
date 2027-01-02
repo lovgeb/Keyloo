@@ -779,6 +779,23 @@ public struct ActionRowView: View, Equatable {
                 cancelCompile()
             }
 
+        case .executeShellScript(
+            let script,
+            let shell,
+            let timeoutSeconds,
+            let outputMode,
+            let trimTrailingNewline
+        ):
+            ShellScriptActionEditor(
+                script: script,
+                shell: shell,
+                timeoutSeconds: timeoutSeconds,
+                outputMode: outputMode,
+                trimTrailingNewline: trimTrailingNewline
+            ) { updatedKind, coalescingField in
+                updateKind(updatedKind, coalescingField: coalescingField)
+            }
+
         case .executeAppleShortcut(let shortcutName):
             HStack(spacing: metrics.controlSpacing) {
                 if availableShortcuts.isEmpty {

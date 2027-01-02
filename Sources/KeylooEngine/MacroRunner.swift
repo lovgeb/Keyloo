@@ -89,13 +89,45 @@ public protocol MacroActionExecutor: Sendable {
 private final class CancellationFlag: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
+    private var onCancelHandlers: [UUID: @Sendable () -> Void] = [:]
 
     var isCancelled: Bool {
         lock.withLock { cancelled }
     }
 
+    func registerOnCancel(_ handler: @escaping @Sendable () -> Void) -> UUID? {
+        let token = UUID()
+        let alreadyCancelled: Bool = lock.withLock {
+            if cancelled {
+                return true
+            }
+            onCancelHandlers[token] = handler
+            return false
+        }
+        if alreadyCancelled {
+            handler()
+            return nil
+        }
+        return token
+    }
+
+    func unregisterOnCancel(_ token: UUID) {
+        lock.withLock {
+            _ = onCancelHandlers.removeValue(forKey: token)
+        }
+    }
+
     func cancel() {
-        lock.withLock { cancelled = true }
+        let handlers: [@Sendable () -> Void] = lock.withLock {
+            guard !cancelled else { return [] }
+            cancelled = true
+            let pending = Array(onCancelHandlers.values)
+            onCancelHandlers.removeAll()
+            return pending
+        }
+        for handler in handlers {
+            handler()
+        }
     }
 }
 
@@ -164,6 +196,17 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
         }
         var openDefaultURL: @Sendable (URL) -> Void = { url in
             NSWorkspace.shared.open(url)
+        }
+        var postUnicodeCharacter: @Sendable (Character) -> Void = { ch in
+            LiveMacroActionExecutor.postLiveUnicodeCharacter(ch)
+        }
+        var runShellScript: @Sendable (String, ShellInterpreter, Double) async throws -> ShellScriptExecutionResult = {
+            script, shell, timeoutSeconds in
+            try await ShellScriptService.execute(
+                script: script,
+                shell: shell,
+                timeoutSeconds: timeoutSeconds
+            )
         }
 
         static var live: Dependencies {
@@ -449,6 +492,22 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
                 throw MacroRunnerError.scriptError(error.localizedDescription)
             }
 
+        case .executeShellScript(
+            let script,
+            let shell,
+            let timeoutSeconds,
+            let outputMode,
+            let trimTrailingNewline
+        ):
+            try await executeShellScript(
+                script: script,
+                shell: shell,
+                timeoutSeconds: timeoutSeconds,
+                outputMode: outputMode,
+                trimTrailingNewline: trimTrailingNewline,
+                isAborted: isAborted
+            )
+
         case .executeMacro:
             // Handled directly by MacroRunner with cycle detection.
             break
@@ -642,20 +701,71 @@ public final class LiveMacroActionExecutor: MacroActionExecutor, @unchecked Send
         }
     }
 
-    private func typeUnicodeText(_ text: String, isAborted: @Sendable () -> Bool) async throws {
+    private static func postLiveUnicodeCharacter(_ ch: Character) {
         let source = CGEventSource(stateID: .hidSystemState)
+        let utf16 = Array(String(ch).utf16)
+        if let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true) {
+            down.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
+            down.post(tap: .cghidEventTap)
+        }
+        if let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) {
+            up.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
+            up.post(tap: .cghidEventTap)
+        }
+    }
+
+    private func typeUnicodeText(_ text: String, isAborted: @Sendable () -> Bool) async throws {
         for ch in text {
             if isAborted() || Task.isCancelled { throw MacroRunnerError.aborted }
-            let utf16 = Array(String(ch).utf16)
-            if let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true) {
-                down.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
-                down.post(tap: .cghidEventTap)
-            }
-            if let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) {
-                up.keyboardSetUnicodeString(stringLength: utf16.count, unicodeString: utf16)
-                up.post(tap: .cghidEventTap)
-            }
+            dependencies.postUnicodeCharacter(ch)
             try await sleepCancellable(seconds: 0.008, isAborted: isAborted)
+        }
+    }
+
+    private func executeShellScript(
+        script: String,
+        shell: ShellInterpreter,
+        timeoutSeconds: Double,
+        outputMode: ShellOutputMode,
+        trimTrailingNewline: Bool,
+        isAborted: @Sendable () -> Bool
+    ) async throws {
+        if isAborted() || Task.isCancelled { throw MacroRunnerError.aborted }
+
+        let result: ShellScriptExecutionResult
+        do {
+            result = try await dependencies.runShellScript(
+                script,
+                shell,
+                MacroLimits.clampShellTimeoutSeconds(timeoutSeconds)
+            )
+        } catch is CancellationError {
+            throw MacroRunnerError.aborted
+        } catch MacroRunnerError.aborted {
+            throw MacroRunnerError.aborted
+        } catch {
+            throw MacroRunnerError.scriptError(error.localizedDescription)
+        }
+
+        if isAborted() || Task.isCancelled { throw MacroRunnerError.aborted }
+
+        let output = ShellScriptService.formattedOutput(
+            result.stdout,
+            trimTrailingNewline: trimTrailingNewline
+        )
+
+        switch outputMode {
+        case .ignore:
+            break
+        case .copyToClipboard:
+            pasteboard.clearContents()
+            pasteboard.setString(output, forType: .string)
+        case .pasteResult:
+            try ensureAccessibility()
+            try await paste(text: output, strategy: .customText, isAborted: isAborted)
+        case .typeResult:
+            try ensureAccessibility()
+            try await typeUnicodeText(output, isAborted: isAborted)
         }
     }
 
@@ -1247,13 +1357,29 @@ public final class MacroRunner: ObservableObject {
                 )
 
             default:
-                try await executor.execute(
-                    action: action,
-                    in: macro,
-                    isAborted: {
-                        cancelFlag.isCancelled || Task.isCancelled
+                let currentExecutor = executor
+                let stepTask = Task {
+                    try await currentExecutor.execute(
+                        action: action,
+                        in: macro,
+                        isAborted: {
+                            cancelFlag.isCancelled || Task.isCancelled
+                        }
+                    )
+                }
+                let cancelRegistration = cancelFlag.registerOnCancel {
+                    stepTask.cancel()
+                }
+                defer {
+                    if let cancelRegistration {
+                        cancelFlag.unregisterOnCancel(cancelRegistration)
                     }
-                )
+                }
+                try await withTaskCancellationHandler {
+                    try await stepTask.value
+                } onCancel: {
+                    stepTask.cancel()
+                }
                 executedCount += 1
             }
         }

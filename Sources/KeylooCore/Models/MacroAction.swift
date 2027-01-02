@@ -36,6 +36,56 @@ public enum MouseButtonType: String, Codable, CaseIterable, Hashable, Sendable {
     }
 }
 
+public enum ShellInterpreter: String, Codable, CaseIterable, Hashable, Sendable {
+    case zsh
+    case bash
+    case sh
+    case python3
+
+    public var displayName: String {
+        switch self {
+        case .zsh: return "Zsh"
+        case .bash: return "Bash"
+        case .sh: return "sh"
+        case .python3: return "Python 3"
+        }
+    }
+
+    public var executablePath: String {
+        switch self {
+        case .zsh: return "/bin/zsh"
+        case .bash: return "/bin/bash"
+        case .sh: return "/bin/sh"
+        case .python3: return "/usr/bin/python3"
+        }
+    }
+
+    public var placeholderScript: String {
+        switch self {
+        case .zsh, .bash, .sh:
+            return "echo \"Hello from Keyloo\""
+        case .python3:
+            return "print(\"Hello from Keyloo\")"
+        }
+    }
+}
+
+public enum ShellOutputMode: String, Codable, CaseIterable, Hashable, Sendable {
+    case ignore
+    case copyToClipboard
+    case pasteResult
+    case typeResult
+
+    public var displayName: String {
+        switch self {
+        case .ignore: return "Ignore output"
+        case .copyToClipboard: return "Copy to clipboard"
+        case .pasteResult: return "Paste result"
+        case .typeResult: return "Type result"
+        }
+    }
+}
+
 public enum ClickCoordinateDefaults {
     public static let windowRelative = RelativePoint(x: 100, y: 100, baseCorner: .topLeft)
     public static let screenPoint = CodablePoint(x: 400, y: 300)
@@ -64,6 +114,13 @@ public enum MacroActionKind: Codable, Hashable, Sendable {
     case cyborgWait(prompt: String, continueOnEnter: Bool)
     case executeAppleScript(script: String)
     case executeAppleShortcut(shortcutName: String)
+    case executeShellScript(
+        script: String,
+        shell: ShellInterpreter,
+        timeoutSeconds: Double,
+        outputMode: ShellOutputMode,
+        trimTrailingNewline: Bool
+    )
     case executeMacro(macroID: UUID)
     case openURL(urlString: String, browserBundleID: String?)
 
@@ -82,6 +139,7 @@ public enum MacroActionKind: Codable, Hashable, Sendable {
         case .cyborgWait: return "Pause for User"
         case .executeAppleScript: return "Run AppleScript"
         case .executeAppleShortcut: return "Run Shortcut"
+        case .executeShellScript: return "Run Shell Script"
         case .executeMacro: return "Run Macro"
         case .openURL: return "Open URL"
         }
@@ -102,6 +160,7 @@ public enum MacroActionKind: Codable, Hashable, Sendable {
         case .cyborgWait: return "hand.raised"
         case .executeAppleScript: return "applescript"
         case .executeAppleShortcut: return "bolt.square"
+        case .executeShellScript: return "terminal"
         case .executeMacro: return "play.square.stack"
         case .openURL: return "safari"
         }
@@ -175,6 +234,16 @@ public enum MacroActionKind: Codable, Hashable, Sendable {
             return firstLine.isEmpty ? "Run AppleScript" : "AppleScript: \(firstLine.prefix(36))"
         case .executeAppleShortcut(let name):
             return name.isEmpty ? "Run Apple Shortcut" : "Shortcut: \(name)"
+        case .executeShellScript(let script, let shell, _, _, _):
+            let firstLine =
+                script
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .first { !$0.isEmpty } ?? ""
+            if firstLine.isEmpty {
+                return "Run \(shell.displayName) script"
+            }
+            return "\(shell.displayName): \(firstLine.prefix(36))"
         case .executeMacro:
             return "Run another macro"
         case .openURL(let urlString, let browserBundleID):
@@ -194,6 +263,20 @@ public enum MacroActionKind: Codable, Hashable, Sendable {
         switch self {
         case .manualWait(let seconds):
             return .manualWait(seconds: MacroLimits.clampWaitSeconds(seconds))
+        case .executeShellScript(
+            let script,
+            let shell,
+            let timeoutSeconds,
+            let outputMode,
+            let trimTrailingNewline
+        ):
+            return .executeShellScript(
+                script: script,
+                shell: shell,
+                timeoutSeconds: MacroLimits.clampShellTimeoutSeconds(timeoutSeconds),
+                outputMode: outputMode,
+                trimTrailingNewline: trimTrailingNewline
+            )
         case .systemClick(
             let button,
             let clickCount,
