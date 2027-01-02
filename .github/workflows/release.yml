@@ -18,7 +18,24 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.version || github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  shell-check:
+    name: Shell script check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Check shell script syntax
+        run: bash -n scripts/*.sh .githooks/*
+      - name: Run ShellCheck
+        run: shellcheck -S warning scripts/*.sh .githooks/*
+      - name: Validate plist files (Linux)
+        run: bash scripts/validate.sh plist
+
   build-and-package:
     name: Build and package (macOS)
     runs-on: ${{ inputs.macos_runner || vars.MACOS_RUNNER || 'macos-15-intel' }}
@@ -46,7 +63,7 @@ jobs:
           fi
           VERSION="$(bash scripts/validate.sh semver "$RAW_INPUT")"
           RAW_TAG="v${VERSION}"
-          ARCH="$(uname -m)"
+          ARCH="universal"
           ARCHIVE_NAME="Keyloo-${VERSION}-macos-${ARCH}.zip"
           {
             echo "tag=${RAW_TAG}"
@@ -55,17 +72,22 @@ jobs:
             echo "arch=${ARCH}"
             echo "archive_name=${ARCHIVE_NAME}"
           } >> "$GITHUB_OUTPUT"
-      - name: Validate Info.plist and entitlements
-        run: bash scripts/validate.sh plist
+      - name: Ensure SwiftLint is installed
+        run: |
+          if ! command -v swiftlint >/dev/null 2>&1; then
+            brew install swiftlint
+          fi
+          swiftlint version
+          swift format --version
+      - name: Lint and check Swift formatting
+        run: make lint-swift
       - name: Run tests
         run: swift test -j 4
-      - name: Build release archive and checksums
+      - name: Build universal release archive and checksums
         env:
           RELEASE_VERSION: ${{ steps.version.outputs.version }}
           RELEASE_BUILD: ${{ steps.version.outputs.build_number }}
         run: make release-archive
-      - name: Verify Hardened Runtime and entitlements
-        run: bash scripts/validate.sh bundle .build/Keyloo.app
       - name: Upload release artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -77,7 +99,7 @@ jobs:
 
   publish-and-attest:
     name: Attest and publish GitHub Release
-    needs: build-and-package
+    needs: [shell-check, build-and-package]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -123,7 +145,7 @@ jobs:
           Optionally verify GitHub build provenance attestation:
 
           \`\`\`bash
-          gh attestation verify ${ARCHIVE_NAME} --owner lovgeb
+          gh attestation verify ${ARCHIVE_NAME} --owner ${GITHUB_REPOSITORY_OWNER}
           \`\`\`
 
           > **Note:** Release builds are ad-hoc signed with Hardened Runtime enabled (not notarized with a paid Apple Developer ID certificate). macOS Gatekeeper may prompt on first launch; right-click \`Keyloo.app\` and choose **Open**, or allow it in **System Settings → Privacy & Security**.
@@ -139,5 +161,8 @@ jobs:
           )
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
             create_args+=(--target "$RELEASE_TARGET")
+          fi
+          if [[ "$RELEASE_VERSION" == *-* ]]; then
+            create_args+=(--prerelease)
           fi
           gh release create "${create_args[@]}"

@@ -22,11 +22,18 @@ A fast, native macOS macro & keyboard-shortcut automation app built in SwiftUI a
 Requires macOS 13+ and Xcode / Swift 5.9+.
 
 ```bash
-# Install local pre-commit and pre-push git hooks (zero external dependencies)
+# Install local pre-commit (shell, plist, and staged Swift lint/format) and pre-push git hooks
+# Requires SwiftLint on macOS: brew install swiftlint
 make install-hooks
 
-# Lint shell scripts and plist files
+# Run all lint checks (SwiftLint, strict swift format, shell checks, and plist validation)
 make lint
+
+# Run strict SwiftLint and Apple swift format checks only
+make lint-swift
+
+# Format Swift files in place using .swift-format
+make format
 
 # Strict shell syntax + ShellCheck analysis (install via: brew install shellcheck)
 make lint-shell
@@ -43,7 +50,7 @@ make bundle
 # Run all required local checks sequentially (lint, build, test, bundle)
 make check
 
-# Build a versioned release zip archive and SHA256SUMS.txt under .build/release/
+# Build a versioned universal (Apple Silicon + Intel) release zip archive and SHA256SUMS.txt under .build/release/
 RELEASE_VERSION=1.0.0 RELEASE_BUILD=1 make release-archive
 
 # Launch the packaged app
@@ -52,7 +59,7 @@ make run
 
 ## Releases & Verification
 
-Prebuilt macOS archives (`Keyloo-<version>-macos-<arch>.zip`) and `SHA256SUMS.txt` are published on [GitHub Releases](https://github.com/lovgeb/Keyloo/releases) when a semantic version tag (`v*.*.*`) is pushed.
+Prebuilt universal macOS archives (`Keyloo-<version>-macos-universal.zip`, supporting both Apple Silicon and Intel Macs) and `SHA256SUMS.txt` are published on [GitHub Releases](https://github.com/lovgeb/Keyloo/releases) when a semantic version tag (`v*.*.*`) is pushed.
 
 After downloading the release `.zip` and `SHA256SUMS.txt`, verify the archive integrity:
 
@@ -61,7 +68,7 @@ After downloading the release `.zip` and `SHA256SUMS.txt`, verify the archive in
 shasum -a 256 -c SHA256SUMS.txt
 
 # Optionally verify GitHub build provenance attestation (requires GitHub CLI `gh`)
-gh attestation verify Keyloo-<version>-macos-<arch>.zip --owner lovgeb
+gh attestation verify Keyloo-<version>-macos-universal.zip --owner lovgeb
 ```
 
 > **Gatekeeper notice:** Release builds are ad-hoc signed with macOS Hardened Runtime enabled (not notarized with a paid Apple Developer ID certificate). On first launch, macOS Gatekeeper may display a warning; right-click `Keyloo.app` and select **Open**, or allow it under **System Settings → Privacy & Security**.

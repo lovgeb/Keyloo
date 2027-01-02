@@ -6,7 +6,7 @@ usage() {
 Usage:
   scripts/validate.sh plist [files...]
   scripts/validate.sh semver <version>
-  scripts/validate.sh bundle [app_path]
+  scripts/validate.sh bundle [--universal] [app_path]
   scripts/validate.sh format [paths...]
 EOF
 }
@@ -40,7 +40,7 @@ validate_semver() {
 
   local raw="$1"
   local normalized="${raw#v}"
-  if [[ ! "$normalized" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+  if [[ ! "$normalized" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
     echo "Error: invalid semantic version: $raw" >&2
     exit 1
   fi
@@ -49,6 +49,28 @@ validate_semver() {
 }
 
 validate_bundle() {
+  local require_universal=0
+  if [[ "${BUILD_UNIVERSAL:-0}" == "1" ]]; then
+    require_universal=1
+  fi
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --universal)
+        require_universal=1
+        shift
+        ;;
+      -*)
+        echo "Error: unknown option for bundle: $1" >&2
+        usage
+        exit 1
+        ;;
+      *)
+        break
+        ;;
+    esac
+  done
+
   if [[ $# -gt 1 ]]; then
     echo "Error: bundle accepts at most one app path argument" >&2
     usage
@@ -71,6 +93,23 @@ validate_bundle() {
   if ! grep -Fq 'com.apple.security.automation.apple-events' <<< "$entitlements"; then
     echo "Error: com.apple.security.automation.apple-events entitlement missing from signed bundle $app_path" >&2
     exit 1
+  fi
+
+  if [[ "$require_universal" -eq 1 ]]; then
+    local app_name
+    app_name="$(basename "$app_path" .app)"
+    local bin_path="$app_path/Contents/MacOS/$app_name"
+    if [[ ! -x "$bin_path" ]]; then
+      echo "Error: executable not found in bundle at $bin_path" >&2
+      exit 1
+    fi
+
+    local archs
+    archs="$(lipo -archs "$bin_path")"
+    if [[ " $archs " != *" arm64 "* || " $archs " != *" x86_64 "* ]]; then
+      echo "Error: universal bundle $app_path must contain both arm64 and x86_64 slices (found: $archs)" >&2
+      exit 1
+    fi
   fi
 }
 
