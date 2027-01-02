@@ -258,6 +258,20 @@ private struct FloatingHUDView: View {
             && feedbackStore.browserScopeNotice?.showsOpenSettingsButton == true
     }
 
+    private var isShowingEmphasizedBorder: Bool {
+        isShowingFailure || isShowingBrowserScopeWarning
+    }
+
+    private var surfaceBorderColor: Color? {
+        if isShowingFailure {
+            return KeylooTheme.recordIcon
+        }
+        if isShowingBrowserScopeWarning {
+            return KeylooTheme.statusWarning
+        }
+        return nil
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: metrics.controlSpacing) {
             if recorder.isRecording {
@@ -283,20 +297,10 @@ private struct FloatingHUDView: View {
             maxHeight: maxPanelHeight(),
             alignment: .leading
         )
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(.ultraThickMaterial)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(
-                    isShowingFailure
-                        ? KeylooTheme.recordIcon.opacity(0.65)
-                        : (isShowingBrowserScopeWarning
-                            ? KeylooTheme.statusWarning.opacity(0.65)
-                            : KeylooTheme.floatingPanelBorder),
-                    lineWidth: (isShowingFailure || isShowingBrowserScopeWarning) ? 1.2 : 0.8
-                )
+        .keylooFloatingPanelSurface(
+            borderColor: surfaceBorderColor,
+            isEmphasized: isShowingEmphasizedBorder,
+            lineWidth: isShowingEmphasizedBorder ? 1.2 : 0.8
         )
         .background(
             GeometryReader { proxy in

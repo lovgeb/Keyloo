@@ -6,6 +6,7 @@ import SwiftUI
 /// SwiftUI views drop `@ObservedObject` subscriptions and local event monitors in the background.
 public class FloatingHostingPanel: NSPanel {
     public let defaultSize: NSSize
+    public let isInteractive: Bool
     private let hostingController: NSHostingController<AnyView>
     private let makePlaceholderContent: () -> AnyView
     public private(set) var isContentMounted: Bool = false
@@ -14,9 +15,11 @@ public class FloatingHostingPanel: NSPanel {
         contentSize: NSSize,
         styleMask: NSWindow.StyleMask,
         sizingOptions: NSHostingSizingOptions = [],
+        isInteractive: Bool = false,
         makePlaceholderContent: (() -> AnyView)? = nil
     ) {
         self.defaultSize = contentSize
+        self.isInteractive = isInteractive
         let placeholderBuilder =
             makePlaceholderContent ?? {
                 AnyView(EmptyView().frame(width: contentSize.width, height: contentSize.height))
@@ -41,6 +44,28 @@ public class FloatingHostingPanel: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
 
         contentViewController = hostingController
+
+        if isInteractive {
+            titleVisibility = .hidden
+            titlebarAppearsTransparent = true
+            standardWindowButton(.closeButton)?.isHidden = true
+            standardWindowButton(.miniaturizeButton)?.isHidden = true
+            standardWindowButton(.zoomButton)?.isHidden = true
+        }
+    }
+
+    public override var canBecomeKey: Bool { isInteractive ? true : super.canBecomeKey }
+    public override var canBecomeMain: Bool { isInteractive ? false : super.canBecomeMain }
+
+    public func presentCenteredInUpperThird() {
+        if let screen = NSScreen.main {
+            let visible = screen.visibleFrame
+            let x = visible.midX - frame.width / 2
+            let y = visible.midY + visible.height * 0.12 - frame.height / 2
+            setFrameOrigin(NSPoint(x: x, y: y))
+        }
+        makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     public func mountContentIfNeeded(_ makeContent: () -> AnyView) {
