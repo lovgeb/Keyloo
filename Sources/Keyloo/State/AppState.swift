@@ -881,6 +881,17 @@ public final class AppState {
         persistMacros(syncMacroHotkeys: movedShortcutBearingMacro)
     }
 
+    public func canMoveMacro(at index: Int, offset: Int) -> Bool {
+        guard offset != 0,
+            searchStore.searchQuery.isEmpty,
+            macros.indices.contains(index)
+        else {
+            return false
+        }
+        let (targetIndex, overflow) = index.addingReportingOverflow(offset)
+        return !overflow && macros.indices.contains(targetIndex)
+    }
+
     public func canMoveMacro(id macroID: UUID, offset: Int) -> Bool {
         guard offset != 0,
             searchStore.searchQuery.isEmpty,
@@ -888,8 +899,7 @@ public final class AppState {
         else {
             return false
         }
-        let targetIndex = currentIndex + offset
-        return targetIndex >= 0 && targetIndex < macros.count
+        return canMoveMacro(at: currentIndex, offset: offset)
     }
 
     @discardableResult

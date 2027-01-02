@@ -195,4 +195,72 @@ final class AppStateReorderingTests: XCTestCase {
         XCTAssertTrue(appState.moveActionDown(id: a1.id, in: macro.id))
         XCTAssertEqual(appState.macros[0].actions[1].id, a1.id)
     }
+
+    func testCanMoveMacroAtIndexMatchesIDAcrossSearchQueries() throws {
+        let m1 = Macro(name: "Alpha")
+        let m2 = Macro(name: "Beta")
+        let m3 = Macro(name: "Gamma")
+        let appState = try makeAppState(macros: [m1, m2, m3])
+
+        let queries = ["", "Alpha", "   ", "\t\n"]
+        let offsets = [-2, -1, 0, 1, 2]
+
+        for query in queries {
+            appState.searchStore.searchQuery = query
+            let filtered = appState.searchStore.filteredMacros(from: appState.macros)
+
+            for (index, macro) in filtered.enumerated() {
+                for offset in offsets {
+                    let expected = appState.canMoveMacro(id: macro.id, offset: offset)
+                    let actual = appState.canMoveMacro(at: index, offset: offset)
+                    XCTAssertEqual(
+                        actual,
+                        expected,
+                        "Mismatch for query='\(query)' index=\(index) offset=\(offset)"
+                    )
+                }
+            }
+        }
+    }
+
+    func testCanMoveMacroAtIndexBoundariesAndEdgeCases() throws {
+        // Empty library
+        let emptyState = try makeAppState(macros: [])
+        XCTAssertFalse(emptyState.canMoveMacro(at: 0, offset: -1))
+        XCTAssertFalse(emptyState.canMoveMacro(at: 0, offset: 1))
+        XCTAssertFalse(emptyState.canMoveMacro(at: 0, offset: 0))
+
+        // Single-item library
+        let singleState = try makeAppState(macros: [Macro(name: "Solo")])
+        XCTAssertFalse(singleState.canMoveMacro(at: 0, offset: -1))
+        XCTAssertFalse(singleState.canMoveMacro(at: 0, offset: 1))
+        XCTAssertFalse(singleState.canMoveMacro(at: 0, offset: 0))
+
+        // Multi-item library boundaries, out-of-bounds indices, zero & extreme offsets
+        let multiState = try makeAppState(macros: [
+            Macro(name: "First"),
+            Macro(name: "Second"),
+            Macro(name: "Third")
+        ])
+        XCTAssertFalse(multiState.canMoveMacro(at: 0, offset: -1))
+        XCTAssertTrue(multiState.canMoveMacro(at: 0, offset: 1))
+        XCTAssertTrue(multiState.canMoveMacro(at: 1, offset: -1))
+        XCTAssertTrue(multiState.canMoveMacro(at: 1, offset: 1))
+        XCTAssertTrue(multiState.canMoveMacro(at: 2, offset: -1))
+        XCTAssertFalse(multiState.canMoveMacro(at: 2, offset: 1))
+
+        // Zero offset
+        XCTAssertFalse(multiState.canMoveMacro(at: 1, offset: 0))
+
+        // Out-of-bounds indices
+        XCTAssertFalse(multiState.canMoveMacro(at: -1, offset: 1))
+        XCTAssertFalse(multiState.canMoveMacro(at: -1, offset: -1))
+        XCTAssertFalse(multiState.canMoveMacro(at: 3, offset: -1))
+        XCTAssertFalse(multiState.canMoveMacro(at: 3, offset: 1))
+        XCTAssertFalse(multiState.canMoveMacro(at: 100, offset: -1))
+
+        // Extreme offsets must not overflow
+        XCTAssertFalse(multiState.canMoveMacro(at: 1, offset: Int.max))
+        XCTAssertFalse(multiState.canMoveMacro(at: 1, offset: Int.min))
+    }
 }
