@@ -49,9 +49,15 @@ public final class ConflictPalettePanel: FloatingHostingPanel {
 
 @MainActor
 private struct ConflictPaletteView: View {
+    private enum FocusTarget: Hashable {
+        case row(UUID)
+        case dismissButton
+    }
+
     let appState: AppState
     @ObservedObject var store: ConflictPaletteStore
     @State private var selectedIndex: Int = 0
+    @FocusState private var focusedField: FocusTarget?
     var metrics = KeylooScaledMetrics()
 
     var body: some View {
@@ -80,7 +86,8 @@ private struct ConflictPaletteView: View {
                 } label: {
                     KeycapBadge("ESC", size: .compact)
                 }
-                .buttonStyle(.interactiveSubtle(cornerRadius: 5))
+                .buttonStyle(.interactiveSubtle(cornerRadius: 5, isFocused: focusedField == .dismissButton))
+                .focused($focusedField, equals: .dismissButton)
                 .accessibilityLabel("Dismiss Conflict Palette")
             }
             .padding(.horizontal, 16)
@@ -93,13 +100,22 @@ private struct ConflictPaletteView: View {
                     LazyVStack(spacing: 2) {
                         ForEach(Array(store.entries.enumerated()), id: \.element.id) { idx, entry in
                             let isSelected = idx == selectedIndex
+                            let isFocused = focusedField == .row(entry.id)
                             Button {
                                 selectedIndex = idx
                                 appState.runMacroFromConflictPalette(entry.macro)
                             } label: {
                                 paletteRow(entry: entry, isSelected: isSelected)
                             }
-                            .buttonStyle(.interactiveRow(isSelected: isSelected, cornerRadius: 9, prominence: .filled))
+                            .buttonStyle(
+                                InteractiveRowButtonStyle(
+                                    isSelected: isSelected,
+                                    cornerRadius: 9,
+                                    prominence: .filled,
+                                    isFocused: isFocused
+                                )
+                            )
+                            .focused($focusedField, equals: .row(entry.id))
                             .id(entry.id)
                             .accessibilityElement(children: .combine)
                             .accessibilityLabel(accessibilityRowLabel(for: entry, index: idx))
@@ -112,6 +128,7 @@ private struct ConflictPaletteView: View {
                 .onChange(of: selectedIndex) { newIdx in
                     if newIdx >= 0 && newIdx < store.entries.count {
                         proxy.scrollTo(store.entries[newIdx].id, anchor: .center)
+                        syncFocusToSelection()
                         announceSelection(at: newIdx)
                     }
                 }
@@ -149,10 +166,27 @@ private struct ConflictPaletteView: View {
         .keylooFloatingPanelSurface(lineWidth: 0.8)
         .onAppear {
             selectedIndex = 0
+            syncFocusToSelection()
             announceSelection(at: 0)
+        }
+        .onChange(of: store.isVisible) { isVisible in
+            if isVisible {
+                syncFocusToSelection()
+            } else {
+                focusedField = nil
+            }
         }
         .onChange(of: store.entries) { newEntries in
             selectedIndex = QuickLauncherMatcher.clampedSelectionIndex(selectedIndex, resultCount: newEntries.count)
+            syncFocusToSelection()
+        }
+        .onChange(of: focusedField) { newFocus in
+            if case .row(let id) = newFocus,
+                let idx = store.entries.firstIndex(where: { $0.id == id }),
+                idx != selectedIndex
+            {
+                selectedIndex = idx
+            }
         }
         .background(
             KeyHandlingBridge(isActive: store.isVisible) { event in
@@ -213,15 +247,20 @@ private struct ConflictPaletteView: View {
     }
 
     private func handleKeyDown(_ event: NSEvent) -> Bool {
-        let blockedModifiers: NSEvent.ModifierFlags = [.command, .control, .option]
-        let hasBlockedModifier = !blockedModifiers.isDisjoint(with: event.modifierFlags)
+        let action = ConflictPaletteKeyAction.evaluate(
+            keyCode: event.keyCode,
+            modifiers: Self.modifierFlags(from: event.modifierFlags),
+            charactersIgnoringModifiers: event.charactersIgnoringModifiers,
+            isARepeat: event.isARepeat,
+            triggeredKeystroke: store.triggeredKeystroke,
+            entries: store.entries
+        )
 
-        switch event.keyCode {
-        case KeyCode.escape.virtualKeyCode:
+        switch action {
+        case .dismiss:
             appState.hideConflictPalette(restorePreviousApp: true)
             return true
-        case KeyCode.downArrow.virtualKeyCode:
-            guard !hasBlockedModifier else { return false }
+        case .moveSelectionDown:
             if !store.entries.isEmpty {
                 selectedIndex = QuickLauncherMatcher.nextSelectionIndex(
                     from: selectedIndex,
@@ -230,8 +269,7 @@ private struct ConflictPaletteView: View {
                 )
             }
             return true
-        case KeyCode.upArrow.virtualKeyCode:
-            guard !hasBlockedModifier else { return false }
+        case .moveSelectionUp:
             if !store.entries.isEmpty {
                 selectedIndex = QuickLauncherMatcher.nextSelectionIndex(
                     from: selectedIndex,
@@ -240,23 +278,38 @@ private struct ConflictPaletteView: View {
                 )
             }
             return true
-        case KeyCode.return.virtualKeyCode, KeyCode.keypadEnter.virtualKeyCode:
-            guard !hasBlockedModifier else { return false }
+        case .runSelected:
             runSelected()
             return true
-        default:
-            guard !hasBlockedModifier else { return false }
-            let character =
-                KeyCode(keyCode: event.keyCode)?.character(withShift: false)
-                ?? event.charactersIgnoringModifiers
-            guard let character, !character.isEmpty,
-                let matched = ConflictPaletteAllocator.entry(matchingCharacter: character, in: store.entries)
-            else {
-                return false
-            }
+        case .runEntry(let matched):
             appState.runMacroFromConflictPalette(matched.macro)
             return true
+        case .consume:
+            return true
+        case .passThrough:
+            return false
         }
+    }
+
+    private func syncFocusToSelection() {
+        guard store.isVisible, selectedIndex >= 0, selectedIndex < store.entries.count else {
+            focusedField = nil
+            return
+        }
+        let target = FocusTarget.row(store.entries[selectedIndex].id)
+        if focusedField != target {
+            focusedField = target
+        }
+    }
+
+    private static func modifierFlags(from flags: NSEvent.ModifierFlags) -> ModifierFlags {
+        var result: ModifierFlags = []
+        if flags.contains(.control) { result.insert(.control) }
+        if flags.contains(.option) { result.insert(.option) }
+        if flags.contains(.shift) { result.insert(.shift) }
+        if flags.contains(.command) { result.insert(.command) }
+        if flags.contains(.function) { result.insert(.function) }
+        return result
     }
 
     private func runSelected() {
