@@ -57,12 +57,6 @@ public final class MacroRecorder: ObservableObject {
     private var recordingSessionToken: Int = 0
     private var pickingSessionToken: Int = 0
 
-    /// Snapshot of currently captured drag and scroll gestures during live recording.
-    public var livePointerGestures: [RecordedPointerGesture] {
-        guard isRecording else { return [] }
-        return incrementalReducer.pointerGestures
-    }
-
     public init(
         elementInspector: @escaping @Sendable (CGPoint) -> AXInspectResult = {
             AXElementInspector.inspectElement(at: $0)
@@ -120,7 +114,7 @@ public final class MacroRecorder: ObservableObject {
                 let event = RecordedRawEvent(
                     timestamp: timestamp,
                     app: app,
-                    payload: .keyDown(keystroke: keystroke, characters: chars, clipboardText: nil)
+                    payload: .keyDown(keystroke: keystroke, characters: chars)
                 )
                 Task { @MainActor [weak self] in
                     guard let self = self, self.recordingSessionToken == sessionToken else { return }
@@ -389,7 +383,7 @@ public final class MacroRecorder: ObservableObject {
     }
 
     private static func isPlainEscape(_ event: RecordedRawEvent) -> Bool {
-        if case .keyDown(let keystroke, _, _) = event.payload {
+        if case .keyDown(let keystroke, _) = event.payload {
             return keystroke.key == .escape && keystroke.modifiers.hotkeyComparable.isEmpty
         }
         return false

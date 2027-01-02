@@ -21,7 +21,6 @@ public enum URLTriggerSecretStoreError: LocalizedError, Equatable {
 public protocol URLTriggerSecretStore {
     func loadSecret() throws -> String?
     func saveSecret(_ secret: String) throws
-    func deleteSecret() throws
 }
 
 public struct KeychainURLTriggerSecretStore: URLTriggerSecretStore, Sendable {
@@ -90,13 +89,6 @@ public struct KeychainURLTriggerSecretStore: URLTriggerSecretStore, Sendable {
         let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
         guard addStatus == errSecSuccess else {
             throw URLTriggerSecretStoreError.keychainError(addStatus)
-        }
-    }
-
-    public func deleteSecret() throws {
-        let status = SecItemDelete(baseQuery as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else {
-            throw URLTriggerSecretStoreError.keychainError(status)
         }
     }
 }

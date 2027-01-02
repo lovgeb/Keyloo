@@ -4,8 +4,7 @@ public struct RecordedRawEvent: Equatable, Sendable {
     public enum Payload: Equatable, Sendable {
         case keyDown(
             keystroke: Keystroke,
-            characters: String?,
-            clipboardText: String?
+            characters: String?
         )
         case mouseClick(
             button: MouseButtonType,

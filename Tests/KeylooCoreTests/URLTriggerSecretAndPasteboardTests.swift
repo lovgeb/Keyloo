@@ -10,7 +10,6 @@ private final class InMemoryURLTriggerSecretStore: URLTriggerSecretStore {
     var storedSecret: String?
     var loadError: Error?
     var saveError: Error?
-    var deleteError: Error?
     private(set) var saveHistory: [String] = []
 
     init(initialSecret: String? = nil) {
@@ -30,13 +29,6 @@ private final class InMemoryURLTriggerSecretStore: URLTriggerSecretStore {
         }
         storedSecret = secret
         saveHistory.append(secret)
-    }
-
-    func deleteSecret() throws {
-        if let deleteError {
-            throw deleteError
-        }
-        storedSecret = nil
     }
 }
 

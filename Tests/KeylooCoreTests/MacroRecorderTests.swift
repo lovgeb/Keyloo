@@ -618,7 +618,7 @@ final class MacroRecorderTests: XCTestCase {
                     RecordedRawEvent(
                         timestamp: ts,
                         app: notesApp,
-                        payload: .keyDown(keystroke: Keystroke(key: key), characters: char, clipboardText: nil)
+                        payload: .keyDown(keystroke: Keystroke(key: key), characters: char)
                     )
                 )
             }
