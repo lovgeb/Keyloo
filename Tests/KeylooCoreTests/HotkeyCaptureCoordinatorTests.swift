@@ -309,4 +309,57 @@ final class HotkeyCaptureCoordinatorTests: XCTestCase {
         XCTAssertEqual(required.mode, .requiredKeystroke)
         XCTAssertFalse(required.allowsClear)
     }
+
+    func testHotkeyRecorderClearButtonReservationDuringCapture() {
+        // Clearable with keystroke: visible when idle, stays in layout but hidden when capturing
+        let idleWithKey = HotkeyRecorderView.clearButtonLayoutState(
+            allowsClear: true,
+            hasKeystroke: true,
+            isCapturing: false
+        )
+        XCTAssertTrue(idleWithKey.inLayout)
+        XCTAssertTrue(idleWithKey.isVisible)
+
+        let capturingWithKey = HotkeyRecorderView.clearButtonLayoutState(
+            allowsClear: true,
+            hasKeystroke: true,
+            isCapturing: true
+        )
+        XCTAssertTrue(capturingWithKey.inLayout)
+        XCTAssertFalse(capturingWithKey.isVisible)
+
+        // Clearable without keystroke: never in layout
+        let idleEmpty = HotkeyRecorderView.clearButtonLayoutState(
+            allowsClear: true,
+            hasKeystroke: false,
+            isCapturing: false
+        )
+        XCTAssertFalse(idleEmpty.inLayout)
+        XCTAssertFalse(idleEmpty.isVisible)
+
+        let capturingEmpty = HotkeyRecorderView.clearButtonLayoutState(
+            allowsClear: true,
+            hasKeystroke: false,
+            isCapturing: true
+        )
+        XCTAssertFalse(capturingEmpty.inLayout)
+        XCTAssertFalse(capturingEmpty.isVisible)
+
+        // Required mode: never in layout even with a keystroke
+        let requiredIdle = HotkeyRecorderView.clearButtonLayoutState(
+            allowsClear: false,
+            hasKeystroke: true,
+            isCapturing: false
+        )
+        XCTAssertFalse(requiredIdle.inLayout)
+        XCTAssertFalse(requiredIdle.isVisible)
+
+        let requiredCapturing = HotkeyRecorderView.clearButtonLayoutState(
+            allowsClear: false,
+            hasKeystroke: true,
+            isCapturing: true
+        )
+        XCTAssertFalse(requiredCapturing.inLayout)
+        XCTAssertFalse(requiredCapturing.isVisible)
+    }
 }

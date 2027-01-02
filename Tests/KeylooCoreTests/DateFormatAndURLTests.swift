@@ -1,4 +1,5 @@
 import CoreGraphics
+import Keyloo
 import KeylooCore
 import KeylooEngine
 import XCTest
@@ -80,6 +81,45 @@ final class DateFormatAndURLTests: XCTestCase {
         XCTAssertEqual(DateFormatPart.literal("/").accessibleTokenName, "slash")
         XCTAssertEqual(DateFormatPart.literal(":").accessibleTokenName, "colon")
         XCTAssertEqual(DateFormatPart.literal("T").accessibleTokenName, "T")
+    }
+
+    func testDateFormatPopoverPreviewAndLiteralValidation() throws {
+        var comps = DateComponents()
+        comps.year = 2026
+        comps.month = 12
+        comps.day = 30
+        comps.timeZone = TimeZone(secondsFromGMT: 0)
+        let date = try XCTUnwrap(Calendar(identifier: .gregorian).date(from: comps))
+        let utc = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+
+        // Empty parts or empty literal yield nil preview so no collapsed badge renders
+        XCTAssertNil(DateFormatEditorPopover.previewText(for: DateFormatSpec(parts: []), date: date, timeZone: utc))
+        XCTAssertNil(
+            DateFormatEditorPopover.previewText(for: DateFormatSpec(parts: [.literal("")]), date: date, timeZone: utc)
+        )
+
+        // Non-empty formats and whitespace-only literals remain valid previews
+        XCTAssertEqual(
+            DateFormatEditorPopover.previewText(for: .isoDate, date: date, timeZone: utc),
+            "2026-12-30"
+        )
+        XCTAssertEqual(
+            DateFormatEditorPopover.previewText(for: DateFormatSpec(parts: [.literal(" ")]), date: date, timeZone: utc),
+            " "
+        )
+
+        // Custom literal validation blocks only empty strings and allows whitespace separators
+        XCTAssertFalse(DateFormatEditorPopover.canAppendCustomLiteral(""))
+        XCTAssertTrue(DateFormatEditorPopover.canAppendCustomLiteral(" "))
+        XCTAssertTrue(DateFormatEditorPopover.canAppendCustomLiteral("-"))
+
+        var spec = DateFormatSpec(parts: [.yearFull])
+        DateFormatEditorPopover.appendCustomLiteral("", to: &spec)
+        XCTAssertEqual(spec.parts, [.yearFull])
+
+        DateFormatEditorPopover.appendCustomLiteral(" ", to: &spec)
+        DateFormatEditorPopover.appendCustomLiteral("-", to: &spec)
+        XCTAssertEqual(spec.parts, [.yearFull, .literal(" "), .literal("-")])
     }
 
     func testMacroURLParserValidAndInvalidURLs() throws {
