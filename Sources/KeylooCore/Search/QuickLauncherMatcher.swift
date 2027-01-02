@@ -85,12 +85,59 @@ public struct QuickLauncherResult: Identifiable, Equatable, Sendable {
     }
 }
 
+public enum QuickLauncherScopeFilter: String, CaseIterable, Identifiable, Equatable, Hashable, Sendable {
+    case all
+    case currentContext
+    case global
+
+    public var id: Self { self }
+
+    public var displayName: String {
+        switch self {
+        case .all:
+            return "All"
+        case .currentContext:
+            return "Current"
+        case .global:
+            return "Global"
+        }
+    }
+}
+
 public enum QuickLauncherMatcher {
+    /// Upper bound for the frecency bonus, strictly below `contextBonus` (40)
+    /// and below `contextBonus - shortcutBonus` (30) so active context and exact matches remain authoritative.
+    public static let maxFrecencyBonus: Int = 28
+
+    private static let frecencyHalfLifeSeconds: TimeInterval = 7 * 24 * 60 * 60
+    private static let frecencyDecayRate: Double = log(2.0) / frecencyHalfLifeSeconds
+    private static let frecencySaturationHalfPoint: Double = 4.0
+
+    /// Computes a bounded exponential-decay frecency bonus from persisted run logs.
+    /// Returns `0` when `runLogs` is empty and clamps future timestamps to zero age.
+    public static func frecencyBonus(
+        for runLogs: [MacroRunLog],
+        referenceDate: Date = Date()
+    ) -> Int {
+        guard !runLogs.isEmpty else { return 0 }
+        let referenceTimestamp = referenceDate.timeIntervalSinceReferenceDate
+        var decayedSum = 0.0
+        for log in runLogs {
+            let ageSeconds = max(0.0, referenceTimestamp - log.startedAt.timeIntervalSinceReferenceDate)
+            decayedSum += exp(-ageSeconds * frecencyDecayRate)
+        }
+        guard decayedSum > 0 else { return 0 }
+        let scaled = Double(maxFrecencyBonus) * decayedSum / (decayedSum + frecencySaturationHalfPoint)
+        return min(maxFrecencyBonus, Int(scaled.rounded()))
+    }
+
     public static func match(
         query: String,
         in macros: [Macro],
         activeAppBundleID: String?,
-        activeWebsiteHost: String?
+        activeWebsiteHost: String?,
+        scopeFilter: QuickLauncherScopeFilter = .all,
+        referenceDate: Date = Date()
     ) -> [QuickLauncherResult] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let queryChars: [Character] = trimmed.isEmpty ? [] : Array(trimmed)
@@ -114,12 +161,23 @@ public enum QuickLauncherMatcher {
             } else {
                 contextMatchKind = .none
             }
+
+            switch scopeFilter {
+            case .all:
+                break
+            case .currentContext:
+                guard contextMatchKind != .none else { return nil }
+            case .global:
+                guard macro.keyboardShortcutScope.isGlobal else { return nil }
+            }
+
             let contextBonus = contextMatchKind != .none ? 40 : 0
+            let frecency = frecencyBonus(for: macro.runLogs, referenceDate: referenceDate)
 
             if trimmed.isEmpty {
                 return QuickLauncherResult(
                     macro: macro,
-                    score: contextBonus + (macro.keyboardShortcut != nil ? 10 : 0),
+                    score: contextBonus + (macro.keyboardShortcut != nil ? 10 : 0) + frecency,
                     contextMatchKind: contextMatchKind
                 )
             }
@@ -139,7 +197,7 @@ public enum QuickLauncherMatcher {
 
             return QuickLauncherResult(
                 macro: macro,
-                score: bestTextScore + contextBonus,
+                score: bestTextScore + contextBonus + frecency,
                 contextMatchKind: contextMatchKind
             )
         }

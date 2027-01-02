@@ -59,10 +59,15 @@ private struct QuickLauncherView: View {
         case closeButton
     }
 
+    private static let previewAutoHideWidthThreshold: CGFloat = KeylooLayoutBounds.quickLauncherMinSize.width + 20
+    private static let footerShortcutHint = "↑↓  ↩ Run  ⇧↩ Repeat  ⌘E Edit  ⌘I Preview  ⌘⇧C URL  ⎋"
+
     let appState: AppState
     @ObservedObject var libraryStore: MacroLibraryStore
     @ObservedObject var launcherStore: LauncherStore
     @State private var query: String = ""
+    @State private var scopeFilter: QuickLauncherScopeFilter = .all
+    @State private var isPreviewVisible: Bool = true
     @State private var selectedIndex: Int = 0
     @State private var cachedResults: [QuickLauncherResult] = []
     @State private var inlineStatusMessage: String?
@@ -92,6 +97,21 @@ private struct QuickLauncherView: View {
                         selectedIndex = 0
                         refreshResults(query: newQuery)
                     }
+
+                Picker("Scope Filter", selection: $scopeFilter) {
+                    ForEach(QuickLauncherScopeFilter.allCases) { filter in
+                        Text(filter.displayName).tag(filter)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .controlSize(.small)
+                .fixedSize()
+                .accessibilityLabel("Scope filter")
+                .onChange(of: scopeFilter) { newFilter in
+                    selectedIndex = 0
+                    refreshResults(scopeFilter: newFilter)
+                }
 
                 Button {
                     appState.hideQuickLauncher(restorePreviousApp: true)
@@ -126,66 +146,37 @@ private struct QuickLauncherView: View {
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
                     } else {
-                        Text("No matching macros")
+                        Text(emptyStateTitle)
                             .font(KeylooTypography.bodyMedium)
                             .foregroundColor(.secondary)
-                        Button("Clear Search") {
+                        if let subtitle = emptyStateSubtitle {
+                            Text(subtitle)
+                                .font(KeylooTypography.footnote)
+                                .foregroundColor(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                        Button(emptyStateResetButtonTitle) {
                             query = ""
+                            scopeFilter = .all
                             focusedField = .search
                         }
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                     }
                 }
+                .padding(.horizontal, 20)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(spacing: 2) {
-                            ForEach(Array(cachedResults.enumerated()), id: \.element.id) { idx, item in
-                                let isSelected = idx == selectedIndex
-                                let isFocused = focusedField == .row(item.id)
-                                Button {
-                                    selectedIndex = idx
-                                    appState.runMacroFromLauncher(item.macro)
-                                } label: {
-                                    launcherRow(item: item, isSelected: isSelected)
-                                }
-                                .buttonStyle(
-                                    InteractiveRowButtonStyle(
-                                        isSelected: isSelected,
-                                        cornerRadius: 9,
-                                        prominence: .filled,
-                                        isFocused: isFocused
-                                    )
-                                )
-                                .focused($focusedField, equals: .row(item.id))
-                                .id(item.id)
-                                .accessibilityElement(children: .combine)
-                                .accessibilityAddTraits(isSelected ? .isSelected : [])
-                                .contextMenu {
-                                    Button("Run") {
-                                        appState.runMacroFromLauncher(item.macro)
-                                    }
-                                    Button("Repeat…") {
-                                        appState.repeatMacroFromLauncher(item.macro)
-                                    }
-                                    Button("Edit in Keyloo") {
-                                        appState.editMacroFromLauncher(item.macro)
-                                    }
-                                    Divider()
-                                    Button("Copy Run URL") {
-                                        copyRunURL(for: item.macro)
-                                    }
-                                }
-                            }
-                        }
-                        .padding(8)
-                    }
-                    .onChange(of: selectedIndex) { newIdx in
-                        if newIdx >= 0 && newIdx < cachedResults.count {
-                            proxy.scrollTo(cachedResults[newIdx].id, anchor: .center)
-                            announceSelection(at: newIdx)
+                GeometryReader { geometry in
+                    let showsPreview = isPreviewVisible && geometry.size.width > Self.previewAutoHideWidthThreshold
+                    HStack(spacing: 0) {
+                        resultsList
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        if showsPreview, let macro = selectedMacro {
+                            Divider()
+                            previewPane(for: macro)
+                                .frame(width: min(260, max(210, floor(geometry.size.width * 0.4))))
+                                .frame(maxHeight: .infinity)
                         }
                     }
                 }
@@ -197,7 +188,7 @@ private struct QuickLauncherView: View {
                 HStack(spacing: 10) {
                     footerLeading
                     Spacer(minLength: 8)
-                    Text("↑↓  ↩ Run  ⇧↩ Repeat  ⌘E Edit  ⌘⇧C URL  ⎋")
+                    Text(Self.footerShortcutHint)
                         .font(KeylooTypography.footnote)
                         .foregroundColor(.secondary)
                         .lineLimit(1)
@@ -205,7 +196,7 @@ private struct QuickLauncherView: View {
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     footerLeading
-                    Text("↑↓  ↩ Run  ⇧↩ Repeat  ⌘E Edit  ⌘⇧C URL  ⎋")
+                    Text(Self.footerShortcutHint)
                         .font(KeylooTypography.footnote)
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -299,6 +290,12 @@ private struct QuickLauncherView: View {
                         return true
                     }
                     return false
+                case KeyCode.i.virtualKeyCode:
+                    if mods == .command {
+                        isPreviewVisible.toggle()
+                        return true
+                    }
+                    return false
                 case KeyCode.c.virtualKeyCode:
                     if mods == [.command, .shift] {
                         copyRunURLSelected()
@@ -310,6 +307,245 @@ private struct QuickLauncherView: View {
                 }
             }
         )
+    }
+
+    private var resultsList: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 2) {
+                    ForEach(Array(cachedResults.enumerated()), id: \.element.id) { idx, item in
+                        let isSelected = idx == selectedIndex
+                        let isFocused = focusedField == .row(item.id)
+                        Button {
+                            selectedIndex = idx
+                            appState.runMacroFromLauncher(item.macro)
+                        } label: {
+                            launcherRow(item: item, isSelected: isSelected)
+                        }
+                        .buttonStyle(
+                            InteractiveRowButtonStyle(
+                                isSelected: isSelected,
+                                cornerRadius: 9,
+                                prominence: .filled,
+                                isFocused: isFocused
+                            )
+                        )
+                        .focused($focusedField, equals: .row(item.id))
+                        .id(item.id)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                        .contextMenu {
+                            Button("Run") {
+                                appState.runMacroFromLauncher(item.macro)
+                            }
+                            Button("Repeat…") {
+                                appState.repeatMacroFromLauncher(item.macro)
+                            }
+                            Button("Edit in Keyloo") {
+                                appState.editMacroFromLauncher(item.macro)
+                            }
+                            Divider()
+                            Button("Copy Run URL") {
+                                copyRunURL(for: item.macro)
+                            }
+                        }
+                    }
+                }
+                .padding(8)
+            }
+            .onChange(of: selectedIndex) { newIdx in
+                if newIdx >= 0 && newIdx < cachedResults.count {
+                    proxy.scrollTo(cachedResults[newIdx].id, anchor: .center)
+                    announceSelection(at: newIdx)
+                }
+            }
+        }
+    }
+
+    private func previewPane(for macro: Macro) -> some View {
+        let enabledCount = macro.actions.filter(\.isEnabled).count
+        let latestRun = macro.runLogs.max(by: { $0.startedAt < $1.startedAt })
+
+        return VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(macro.name)
+                    .font(KeylooTypography.calloutSemibold)
+                    .foregroundColor(.primary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: 6) {
+                    previewScopeIcon(macro.keyboardShortcutScope)
+                    Text(macro.keyboardShortcutScope.displayName)
+                        .font(KeylooTypography.footnote)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 4)
+                    if let shortcut = macro.keyboardShortcut {
+                        KeycapBadge(shortcut.displayString, size: .compact)
+                    }
+                }
+
+                HStack(spacing: 5) {
+                    if let latestRun = latestRun {
+                        Image(
+                            systemName: latestRun.succeeded
+                                ? "checkmark.circle.fill"
+                                : (latestRun.aborted ? "stop.circle.fill" : "xmark.circle.fill")
+                        )
+                        .font(KeylooTypography.caption)
+                        .foregroundColor(
+                            latestRun.succeeded
+                                ? KeylooTheme.statusSuccess
+                                : (latestRun.aborted ? KeylooTheme.statusWarning : KeylooTheme.recordIcon)
+                        )
+                        .accessibilityHidden(true)
+                        Text("Last run \(latestRun.startedAt.formatted(date: .abbreviated, time: .shortened))")
+                            .font(KeylooTypography.caption)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    } else {
+                        Image(systemName: "clock")
+                            .font(KeylooTypography.caption)
+                            .foregroundColor(.secondary)
+                            .accessibilityHidden(true)
+                        Text("Never run")
+                            .font(KeylooTypography.caption)
+                            .foregroundColor(.secondary)
+                    }
+                }
+            }
+            .padding(12)
+
+            Divider()
+
+            HStack {
+                Text(
+                    enabledCount < macro.actions.count
+                        ? "STEPS (\(enabledCount)/\(macro.actions.count))"
+                        : "STEPS (\(macro.actions.count))"
+                )
+                .font(KeylooTypography.captionSemibold)
+                .foregroundColor(.secondary)
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 8)
+            .padding(.bottom, 4)
+
+            if macro.actions.isEmpty {
+                VStack(spacing: 6) {
+                    Image(systemName: "list.bullet.rectangle.portrait")
+                        .font(KeylooTypography.bannerIcon)
+                        .foregroundColor(.secondary.opacity(0.55))
+                        .accessibilityHidden(true)
+                    Text("No steps configured")
+                        .font(KeylooTypography.footnoteMedium)
+                        .foregroundColor(.secondary)
+                    Text("Press ⌘E to add actions in Keyloo.")
+                        .font(KeylooTypography.caption)
+                        .foregroundColor(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 6) {
+                        ForEach(Array(macro.actions.enumerated()), id: \.element.id) { index, action in
+                            previewStepRow(index: index, action: action)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                }
+            }
+        }
+        .background(Color(nsColor: NSColor.controlBackgroundColor).opacity(0.35))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Macro preview")
+    }
+
+    @ViewBuilder
+    private func previewScopeIcon(_ scope: ShortcutScope) -> some View {
+        switch scope {
+        case .global:
+            Image(systemName: "globe")
+                .font(KeylooTypography.smallIcon)
+                .foregroundColor(KeylooTheme.accentText)
+                .accessibilityHidden(true)
+        case .app(let bundleID, _):
+            AppIconView(bundleID: bundleID, size: metrics.appIconSmall)
+        case .website:
+            Image(systemName: "link")
+                .font(KeylooTypography.smallIcon)
+                .foregroundColor(KeylooTheme.accentText)
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func previewStepRow(index: Int, action: MacroAction) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Text("\(index + 1).")
+                .font(KeylooTypography.caption2)
+                .foregroundColor(.secondary)
+                .frame(minWidth: 16, alignment: .trailing)
+
+            Image(systemName: action.kind.sfSymbolName)
+                .font(KeylooTypography.smallIcon)
+                .foregroundColor(action.isEnabled ? KeylooTheme.accentText : .secondary)
+                .frame(width: 14, alignment: .center)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(action.summary)
+                    .font(KeylooTypography.footnote)
+                    .foregroundColor(action.isEnabled ? .primary : .secondary)
+                    .strikethrough(!action.isEnabled, color: .secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !action.isEnabled {
+                    Text("Disabled")
+                        .font(KeylooTypography.caption2Semibold)
+                        .foregroundColor(.secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(Color.secondary.opacity(0.14)))
+                }
+            }
+        }
+        .opacity(action.isEnabled ? 1.0 : 0.72)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var hasActiveContext: Bool {
+        launcherStore.activeAppWhenLauncherOpened != nil || launcherStore.activeWebsiteWhenLauncherOpened != nil
+    }
+
+    private var emptyStateTitle: String {
+        if scopeFilter == .currentContext && !hasActiveContext {
+            return "No active app or website"
+        }
+        return "No matching macros"
+    }
+
+    private var emptyStateSubtitle: String? {
+        if scopeFilter == .currentContext && !hasActiveContext {
+            return "Switch to an app or website, or reset the scope filter."
+        }
+        return nil
+    }
+
+    private var emptyStateResetButtonTitle: String {
+        let hasQuery = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if hasQuery && scopeFilter != .all {
+            return "Clear Search & Filter"
+        }
+        if scopeFilter != .all {
+            return "Show All Macros"
+        }
+        return "Clear Search"
     }
 
     private func launcherRow(item: QuickLauncherResult, isSelected: Bool) -> some View {
@@ -397,9 +633,10 @@ private struct QuickLauncherView: View {
         inlineStatusMessage = nil
         inlineStatusIsError = false
         query = ""
+        scopeFilter = .all
         selectedIndex = 0
         focusedField = .search
-        refreshResults(query: "")
+        refreshResults(query: "", scopeFilter: .all)
     }
 
     private func activeContextText(app: AppReference, websiteHost: String?) -> String {
@@ -429,14 +666,19 @@ private struct QuickLauncherView: View {
         )
     }
 
-    private func refreshResults(query: String? = nil) {
+    private func refreshResults(
+        query: String? = nil,
+        scopeFilter: QuickLauncherScopeFilter? = nil
+    ) {
         guard launcherStore.isQuickLauncherVisible else { return }
         let activeQuery = query ?? self.query
+        let activeScopeFilter = scopeFilter ?? self.scopeFilter
         let updated = QuickLauncherMatcher.match(
             query: activeQuery,
             in: libraryStore.macros,
             activeAppBundleID: launcherStore.activeAppWhenLauncherOpened?.bundleID,
-            activeWebsiteHost: launcherStore.activeWebsiteWhenLauncherOpened
+            activeWebsiteHost: launcherStore.activeWebsiteWhenLauncherOpened,
+            scopeFilter: activeScopeFilter
         )
         cachedResults = updated
         selectedIndex = QuickLauncherMatcher.clampedSelectionIndex(selectedIndex, resultCount: updated.count)
