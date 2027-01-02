@@ -1211,14 +1211,7 @@ public final class AppState {
     }
 
     public func runMacro(_ macro: Macro, repeatCount: Int? = nil) {
-        if isQuickLauncherVisible {
-            hideQuickLauncher()
-        }
-        if isConflictPaletteVisible {
-            hideConflictPalette()
-        }
-        wiggleDetector.reset()
-        runner.launchInBackground(macro: macro, repeatCount: repeatCount, allMacros: macros)
+        launchMacro(macro, repeatCount: repeatCount, executionScope: .full)
     }
 
     private func resolveLastRecordedMacro() -> Macro? {
@@ -1767,15 +1760,9 @@ extension AppState {
         selectionStore.highlightAction(actionID)
     }
 
-    public func retryFailedMacro(_ failure: MacroRunFailure) {
-        guard let macro = macros.first(where: { $0.id == failure.macroID }) else {
-            dismissRunFailure()
-            showToast("That macro no longer exists")
-            return
-        }
+    func cancelPendingErrorHUDDismiss() {
         errorHUDDismissTask?.cancel()
         errorHUDDismissTask = nil
-        runMacro(macro)
     }
 }
 

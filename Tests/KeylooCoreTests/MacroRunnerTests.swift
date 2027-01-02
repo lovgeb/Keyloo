@@ -1750,3 +1750,159 @@ final class MacroRunnerTests: XCTestCase {
         XCTAssertFalse(runner.isRunning)
     }
 }
+
+private final class SelectiveFailExecutor: MacroActionExecutor, @unchecked Sendable {
+    private let lock = NSLock()
+    let failingActionID: UUID?
+    var recorded: [MacroActionKind] = []
+    init(failingActionID: UUID? = nil) { self.failingActionID = failingActionID }
+    func execute(action: MacroAction, in macro: Macro, isAborted: @Sendable () -> Bool) async throws {
+        if action.id == failingActionID { throw MacroRunnerError.elementNotFound("Target") }
+        lock.withLock { recorded.append(action.kind) }
+    }
+}
+
+extension MacroRunnerTests {
+    @MainActor
+    func testSingleStepRunsTargetOnceSkipsLogAndReportsError() async {
+        let disabledStep = MacroAction(kind: .typedText(text: "DisabledTarget"), isEnabled: false)
+        let macro = Macro(
+            name: "Single Step",
+            actions: [
+                MacroAction(kind: .typedText(text: "S1")), disabledStep, MacroAction(kind: .typedText(text: "S3"))
+            ],
+            repeatCount: 3
+        )
+        let okExec = SelectiveFailExecutor()
+        let okRunner = MacroRunner(executor: okExec)
+        var appendedCount = 0
+        okRunner.onRunLogAppended = { _, _ in appendedCount += 1 }
+
+        let okLog = await okRunner.run(
+            macro: macro, allMacros: [macro], executionScope: .singleStep(actionID: disabledStep.id))
+        XCTAssertTrue(okLog.succeeded)
+        XCTAssertEqual(okLog.executedActionCount, 1)
+        XCTAssertEqual(okExec.recorded, [.typedText(text: "DisabledTarget")])
+        XCTAssertEqual(okRunner.totalSteps, 1)
+        XCTAssertEqual(okRunner.currentStepIndex, 1)
+        XCTAssertEqual(okRunner.totalIterations, 1)
+        XCTAssertEqual(appendedCount, 0)
+
+        let failRunner = MacroRunner(executor: SelectiveFailExecutor(failingActionID: disabledStep.id))
+        failRunner.onRunLogAppended = { _, _ in appendedCount += 1 }
+        let failLog = await failRunner.run(
+            macro: macro,
+            allMacros: [macro],
+            executionScope: .singleStep(actionID: disabledStep.id)
+        )
+        XCTAssertFalse(failLog.succeeded)
+        XCTAssertEqual(failLog.failedActionID, disabledStep.id)
+        XCTAssertEqual(failLog.failedStepIndex, 2)
+        XCTAssertEqual(failRunner.lastFailure?.failedStepIndex, 2)
+        XCTAssertEqual(failRunner.lastFailure?.totalSteps, 3)
+        XCTAssertEqual(appendedCount, 0)
+
+        let missingLog = await okRunner.run(
+            macro: macro, allMacros: [macro], executionScope: .singleStep(actionID: UUID()))
+        XCTAssertTrue(missingLog.succeeded)
+        XCTAssertEqual(missingLog.executedActionCount, 0)
+        XCTAssertEqual(okRunner.totalSteps, 0)
+    }
+
+    @MainActor
+    func testSingleStepRespectsCancellation() async {
+        let mock = MockExecutor()
+        let runner = MacroRunner(executor: mock)
+        let waitStep = MacroAction(kind: .cyborgWait(prompt: "Pause", continueOnEnter: true))
+        let macro = Macro(name: "Cancel Single", actions: [MacroAction(kind: .typedText(text: "A")), waitStep])
+
+        let task = Task { @MainActor in
+            await runner.run(macro: macro, allMacros: [macro], executionScope: .singleStep(actionID: waitStep.id))
+        }
+        for _ in 0..<50 where !runner.isWaitingForCyborg {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertTrue(runner.isWaitingForCyborg)
+        runner.abort()
+        let abortedLog = await task.value
+        XCTAssertTrue(abortedLog.aborted)
+        XCTAssertTrue(mock.recorded.isEmpty)
+    }
+
+    @MainActor
+    func testFromStepSkipsPriorAndReportsAccurateStepIndex() async {
+        let step2 = MacroAction(kind: .typedText(text: "S2"))
+        let step3Disabled = MacroAction(kind: .typedText(text: "S3"), isEnabled: false)
+        let step4 = MacroAction(kind: .typedText(text: "S4"))
+        let macro = Macro(
+            name: "From Step",
+            actions: [MacroAction(kind: .typedText(text: "S1")), step2, step3Disabled, step4],
+            repeatCount: 3
+        )
+
+        let okExec = SelectiveFailExecutor()
+        let okRunner = MacroRunner(executor: okExec)
+        var appendedCount = 0
+        okRunner.onRunLogAppended = { _, _ in appendedCount += 1 }
+
+        let okLog = await okRunner.run(macro: macro, allMacros: [macro], executionScope: .fromStep(actionID: step2.id))
+        XCTAssertTrue(okLog.succeeded)
+        XCTAssertEqual(okLog.executedActionCount, 2)
+        XCTAssertEqual(okExec.recorded, [.typedText(text: "S2"), .typedText(text: "S4")])
+        XCTAssertEqual(okRunner.totalSteps, 2)
+        XCTAssertEqual(okRunner.currentStepIndex, 2)
+        XCTAssertEqual(okRunner.totalIterations, 1)
+        XCTAssertEqual(appendedCount, 1)
+
+        let failRunner = MacroRunner(executor: SelectiveFailExecutor(failingActionID: step4.id))
+        let failLog = await failRunner.run(
+            macro: macro, allMacros: [macro], executionScope: .fromStep(actionID: step2.id))
+        XCTAssertFalse(failLog.succeeded)
+        XCTAssertEqual(failLog.failedActionID, step4.id)
+        XCTAssertEqual(failLog.failedStepIndex, 4)
+        XCTAssertEqual(failRunner.lastFailure?.failedStepIndex, 4)
+        XCTAssertEqual(failRunner.lastFailure?.totalSteps, 4)
+
+        let missingLog = await okRunner.run(
+            macro: macro, allMacros: [macro], executionScope: .fromStep(actionID: UUID()))
+        XCTAssertTrue(missingLog.succeeded)
+        XCTAssertEqual(missingLog.executedActionCount, 0)
+    }
+
+    @MainActor
+    func testScopedNestedMacroEnforcesDepthLimit() async {
+        let mock = MockExecutor()
+        let runner = MacroRunner(executor: mock)
+        let child = Macro(name: "Child", actions: [MacroAction(kind: .typedText(text: "Nested"))])
+        let callAction = MacroAction(kind: .executeMacro(macroID: child.id))
+        let parent = Macro(name: "Parent", actions: [MacroAction(kind: .typedText(text: "Before")), callAction])
+
+        let singleLog = await runner.run(
+            macro: parent,
+            allMacros: [parent, child],
+            executionScope: .singleStep(actionID: callAction.id)
+        )
+        XCTAssertTrue(singleLog.succeeded)
+        XCTAssertEqual(mock.recorded, [.typedText(text: "Nested")])
+
+        var chain: [Macro] = []
+        var nextID: UUID?
+        for idx in stride(from: MacroLimits.maxNestingDepth + 2, through: 0, by: -1) {
+            let id = UUID()
+            let actions = nextID.map { [MacroAction(kind: .executeMacro(macroID: $0))] } ?? []
+            chain.append(Macro(id: id, name: "M\(idx)", actions: actions))
+            nextID = id
+        }
+        guard let root = chain.last, let rootStep = root.actions.first else {
+            return XCTFail("Expected non-empty nesting chain")
+        }
+        let depthLog = await runner.run(
+            macro: root,
+            allMacros: chain,
+            executionScope: .singleStep(actionID: rootStep.id)
+        )
+        XCTAssertFalse(depthLog.succeeded)
+        XCTAssertEqual(depthLog.errorKind, .executionLimitExceeded)
+        XCTAssertEqual(depthLog.failedStepIndex, 1)
+    }
+}

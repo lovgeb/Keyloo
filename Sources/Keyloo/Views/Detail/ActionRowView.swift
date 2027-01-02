@@ -53,6 +53,8 @@ public struct ActionRowView: View, Equatable {
     private let hotkeyCaptureCoordinator: HotkeyCaptureCoordinator
     private let onRefreshShortcuts: @MainActor () -> Void
     private let onOpenAccessibility: @MainActor () -> Void
+    private let onRunSingleStep: @MainActor () -> Void
+    private let onRunFromStep: @MainActor () -> Void
     private let onRetryMacro: @MainActor () -> Void
 
     @State private var showDatePopover = false
@@ -91,6 +93,8 @@ public struct ActionRowView: View, Equatable {
         hotkeyCaptureCoordinator: HotkeyCaptureCoordinator = .shared,
         onRefreshShortcuts: @escaping @MainActor () -> Void,
         onOpenAccessibility: @escaping @MainActor () -> Void = {},
+        onRunSingleStep: @escaping @MainActor () -> Void = {},
+        onRunFromStep: @escaping @MainActor () -> Void = {},
         onRetryMacro: @escaping @MainActor () -> Void = {}
     ) {
         self.index = index
@@ -120,6 +124,8 @@ public struct ActionRowView: View, Equatable {
         self.hotkeyCaptureCoordinator = hotkeyCaptureCoordinator
         self.onRefreshShortcuts = onRefreshShortcuts
         self.onOpenAccessibility = onOpenAccessibility
+        self.onRunSingleStep = onRunSingleStep
+        self.onRunFromStep = onRunFromStep
         self.onRetryMacro = onRetryMacro
     }
 
@@ -291,6 +297,12 @@ public struct ActionRowView: View, Equatable {
         .contextMenu {
             rowMenuItems
         }
+        .accessibilityAction(named: Text("Run This Step")) {
+            onRunSingleStep()
+        }
+        .accessibilityAction(named: Text("Run From Here")) {
+            onRunFromStep()
+        }
         .accessibilityAction(named: Text("Duplicate Step")) {
             onDuplicate()
         }
@@ -311,6 +323,13 @@ public struct ActionRowView: View, Equatable {
 
     @ViewBuilder
     private var rowMenuItems: some View {
+        Button("Run This Step") {
+            onRunSingleStep()
+        }
+        Button("Run From Here") {
+            onRunFromStep()
+        }
+        Divider()
         Button("Duplicate Step") {
             onDuplicate()
         }
@@ -369,80 +388,6 @@ public struct ActionRowView: View, Equatable {
         Button("Delete Step", role: .destructive) {
             onDelete()
         }
-    }
-
-    private func failureBanner(_ failure: ActionStepFailureInfo) -> some View {
-        let isClickAction: Bool = {
-            if case .systemClick = action.kind { return true }
-            return false
-        }()
-
-        let messageRow = HStack(alignment: .top, spacing: 6) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(KeylooTypography.smallIcon)
-                .foregroundColor(KeylooTheme.recordIcon)
-                .padding(.top, 1)
-                .accessibilityHidden(true)
-            Text(failure.message)
-                .font(KeylooTypography.footnoteMedium)
-                .foregroundColor(KeylooTheme.recordText)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-
-        let recoveryButtons = HStack(spacing: metrics.compactSpacing) {
-            if failure.errorKind == .accessibilityPermissionMissing {
-                Button("Open Accessibility") {
-                    onOpenAccessibility()
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(KeylooTheme.accentFill)
-                .controlSize(.small)
-
-                Button("Retry Macro") {
-                    onRetryMacro()
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            } else if failure.errorKind == .elementNotFound && isClickAction {
-                Button("Re-pick Element") {
-                    onRepickClickElement()
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(KeylooTheme.accentFill)
-                .controlSize(.small)
-
-                Button("Retry Macro") {
-                    onRetryMacro()
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            } else {
-                Button("Retry Macro") {
-                    onRetryMacro()
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(KeylooTheme.accentFill)
-                .controlSize(.small)
-            }
-        }
-
-        return ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: metrics.controlSpacing) {
-                messageRow
-                Spacer(minLength: metrics.compactSpacing)
-                recoveryButtons
-            }
-            VStack(alignment: .leading, spacing: metrics.compactSpacing) {
-                messageRow
-                recoveryButtons
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(
-            RoundedRectangle(cornerRadius: KeylooTheme.CornerRadius.control, style: .continuous)
-                .fill(KeylooTheme.destructiveSubtleFill)
-        )
     }
 
     @ViewBuilder
@@ -1573,6 +1518,100 @@ public struct ActionRowView: View, Equatable {
                 )
             }
         }
+    }
+}
+
+extension ActionRowView {
+    private func failureBanner(_ failure: ActionStepFailureInfo) -> some View {
+        let isClickAction: Bool = {
+            if case .systemClick = action.kind { return true }
+            return false
+        }()
+
+        let messageRow = HStack(alignment: .top, spacing: 6) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(KeylooTypography.smallIcon)
+                .foregroundColor(KeylooTheme.recordIcon)
+                .padding(.top, 1)
+                .accessibilityHidden(true)
+            Text(failure.message)
+                .font(KeylooTypography.footnoteMedium)
+                .foregroundColor(KeylooTheme.recordText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+
+        let recoveryButtons = HStack(spacing: metrics.compactSpacing) {
+            if failure.errorKind == .accessibilityPermissionMissing {
+                Button("Open Accessibility") {
+                    onOpenAccessibility()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(KeylooTheme.accentFill)
+                .controlSize(.small)
+
+                Button("Retry From Step") {
+                    onRunFromStep()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button("Retry Macro") {
+                    onRetryMacro()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            } else if failure.errorKind == .elementNotFound && isClickAction {
+                Button("Re-pick Element") {
+                    onRepickClickElement()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(KeylooTheme.accentFill)
+                .controlSize(.small)
+
+                Button("Retry From Step") {
+                    onRunFromStep()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button("Retry Macro") {
+                    onRetryMacro()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            } else {
+                Button("Retry From Step") {
+                    onRunFromStep()
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(KeylooTheme.accentFill)
+                .controlSize(.small)
+
+                Button("Retry Macro") {
+                    onRetryMacro()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        }
+
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: metrics.controlSpacing) {
+                messageRow
+                Spacer(minLength: metrics.compactSpacing)
+                recoveryButtons
+            }
+            VStack(alignment: .leading, spacing: metrics.compactSpacing) {
+                messageRow
+                recoveryButtons
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: KeylooTheme.CornerRadius.control, style: .continuous)
+                .fill(KeylooTheme.destructiveSubtleFill)
+        )
     }
 }
 

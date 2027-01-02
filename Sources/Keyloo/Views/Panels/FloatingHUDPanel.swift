@@ -53,6 +53,9 @@ public final class FloatingHUDPanel: FloatingHostingPanel {
                     onRetryFailure: { [weak appState] failure in
                         appState?.retryFailedMacro(failure)
                     },
+                    onRetryFailureFromStep: { [weak appState] failure in
+                        appState?.retryFailedStep(failure)
+                    },
                     onInspectFailure: { [weak appState] failure in
                         appState?.inspectFailure(failure)
                     },
@@ -230,6 +233,7 @@ private struct FloatingHUDView: View {
     let onOpenAutomationSettings: @MainActor () -> Void
     let onDismissBrowserScopeNotice: @MainActor () -> Void
     let onRetryFailure: @MainActor (MacroRunFailure) -> Void
+    let onRetryFailureFromStep: @MainActor (MacroRunFailure) -> Void
     let onInspectFailure: @MainActor (MacroRunFailure) -> Void
     let onDismissFailure: @MainActor () -> Void
     let onErrorHUDHoverChanged: @MainActor (Bool) -> Void
@@ -372,6 +376,18 @@ private struct FloatingHUDView: View {
             .accessibilityLabel("Dismiss macro error")
 
             if failure.errorKind == .accessibilityPermissionMissing {
+                if failure.failedActionID != nil {
+                    Button("Retry From Step") {
+                        onRetryFailureFromStep(failure)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .accessibilityLabel(
+                        failure.failedStepIndex.map { "Retry \(failure.macroName) from step \($0)" }
+                            ?? "Retry \(failure.macroName) from failed step"
+                    )
+                }
+
                 Button("Open Settings") {
                     onOpenAccessibility()
                 }
@@ -387,13 +403,33 @@ private struct FloatingHUDView: View {
                 .controlSize(.small)
                 .accessibilityLabel("Open \(failure.macroName) in editor")
 
-                Button("Retry") {
-                    onRetryFailure(failure)
+                if failure.failedActionID != nil {
+                    Button("Retry") {
+                        onRetryFailure(failure)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .accessibilityLabel("Retry \(failure.macroName)")
+
+                    Button("Retry From Step") {
+                        onRetryFailureFromStep(failure)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(KeylooTheme.accentFill)
+                    .controlSize(.small)
+                    .accessibilityLabel(
+                        failure.failedStepIndex.map { "Retry \(failure.macroName) from step \($0)" }
+                            ?? "Retry \(failure.macroName) from failed step"
+                    )
+                } else {
+                    Button("Retry") {
+                        onRetryFailure(failure)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(KeylooTheme.accentFill)
+                    .controlSize(.small)
+                    .accessibilityLabel("Retry \(failure.macroName)")
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(KeylooTheme.accentFill)
-                .controlSize(.small)
-                .accessibilityLabel("Retry \(failure.macroName)")
             }
         }
 
