@@ -27,6 +27,7 @@ final class KeylooColorPaletteTests: XCTestCase {
     func testLightModePairsMeetWCAG22AA() {
         let white = KeylooColorPalette.lightSurface
         let lightControl = KeylooColorPalette.lightControlSurface
+        let lightWindow = KeylooColorPalette.lightWindowSurface
         let onAccent = KeylooColorPalette.onAccentText.resolved(for: .light)
 
         // Filled buttons & selected rows
@@ -52,14 +53,20 @@ final class KeylooColorPaletteTests: XCTestCase {
         // Record / destructive text on light control surface and subtle tint
         let recordText = KeylooColorPalette.recordText.resolved(for: .light)
         let destructiveTintBg = KeylooColorPalette.destructiveSubtleFill.resolved(for: .light).composited(over: white)
+        let destructiveWindowBg = KeylooColorPalette.destructiveSubtleFill.resolved(for: .light)
+            .composited(over: lightWindow)
         XCTAssertGreaterThanOrEqual(recordText.contrastRatio(against: lightControl), wcagAANormalTextMinimum)
         XCTAssertGreaterThanOrEqual(recordText.contrastRatio(against: destructiveTintBg), wcagAANormalTextMinimum)
+        XCTAssertGreaterThanOrEqual(recordText.contrastRatio(against: destructiveWindowBg), wcagAANormalTextMinimum)
 
         // Warning text on white and subtle tint
         let warningText = KeylooColorPalette.warningText.resolved(for: .light)
         let warningTintBg = KeylooColorPalette.warningSubtleFill.resolved(for: .light).composited(over: white)
+        let warningWindowBg = KeylooColorPalette.warningSubtleFill.resolved(for: .light)
+            .composited(over: lightWindow)
         XCTAssertGreaterThanOrEqual(warningText.contrastRatio(against: white), wcagAANormalTextMinimum)
         XCTAssertGreaterThanOrEqual(warningText.contrastRatio(against: warningTintBg), wcagAANormalTextMinimum)
+        XCTAssertGreaterThanOrEqual(warningText.contrastRatio(against: warningWindowBg), wcagAANormalTextMinimum)
 
         // Success text on white and subtle tint
         let successText = KeylooColorPalette.successText.resolved(for: .light)
@@ -436,6 +443,7 @@ final class KeylooColorPaletteTests: XCTestCase {
     func testInteractiveHoverAndPressedTokensPreserveTextContrast() {
         let surfaces: [(KeylooAppearanceVariant, SRGBColor, SRGBColor)] = [
             (.light, KeylooColorPalette.lightSurface, SRGBColor(hex: 0x000000)),
+            (.light, KeylooColorPalette.lightWindowSurface, SRGBColor(hex: 0x000000)),
             (.lightHighContrast, KeylooColorPalette.lightSurface, SRGBColor(hex: 0x000000)),
             (.dark, KeylooColorPalette.darkSurface, SRGBColor(hex: 0xFFFFFF)),
             (.darkHighContrast, KeylooColorPalette.darkSurface, SRGBColor(hex: 0xFFFFFF))

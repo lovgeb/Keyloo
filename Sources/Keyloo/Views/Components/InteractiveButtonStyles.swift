@@ -336,14 +336,11 @@ public struct InteractiveSubtleButtonStyle: ButtonStyle {
                 isHovered: state.activeHover,
                 isPressed: state.activePress
             )
-            let pressOverlay: Color = state.activePress ? KeylooTheme.interactivePressedFill : .clear
 
             configuration.label
                 .frame(minWidth: minWidth, minHeight: minHeight)
                 .background(shape.fill(bgFill))
-                .overlay(shape.fill(pressOverlay).allowsHitTesting(false))
                 .contentShape(Rectangle())
-                .opacity(state.activePress ? 0.85 : 1.0)
         }
     }
 }

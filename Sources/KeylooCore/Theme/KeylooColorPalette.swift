@@ -174,7 +174,7 @@ public enum KeylooColorPalette {
 
     /// Destructive/record foreground text on neutral or subtle tinted surfaces.
     public static let recordText = DynamicSRGBColor(
-        light: SRGBColor(hex: 0xB8242A),
+        light: SRGBColor(hex: 0xA61E24),
         dark: SRGBColor(hex: 0xFF7A7A),
         lightHighContrast: SRGBColor(hex: 0x8F151A),
         darkHighContrast: SRGBColor(hex: 0xFF9E9E)
@@ -190,7 +190,7 @@ public enum KeylooColorPalette {
 
     /// Warning foreground text and icons (conflict warnings, permission not granted).
     public static let warningText = DynamicSRGBColor(
-        light: SRGBColor(hex: 0x9A4D00),
+        light: SRGBColor(hex: 0x8A4500),
         dark: SRGBColor(hex: 0xFFB340),
         lightHighContrast: SRGBColor(hex: 0x6E3600),
         darkHighContrast: SRGBColor(hex: 0xFFD073)
