@@ -427,14 +427,33 @@ final class InteractiveButtonStylesTests: XCTestCase {
 
     @MainActor
     func testPublicButtonStyleAPIsRemainConstructible() {
-        _ = InteractivePillButtonStyle()
-        _ = InteractivePillButtonStyle(
+        let defaultPill = InteractivePillButtonStyle()
+        XCTAssertEqual(InteractivePillButtonStyle.defaultMinWidth, 24)
+        XCTAssertEqual(InteractivePillButtonStyle.defaultMinHeight, 24)
+        XCTAssertEqual(defaultPill.minWidth, 24)
+        XCTAssertEqual(defaultPill.minHeight, 24)
+
+        let legacyPill = InteractivePillButtonStyle(
             cornerRadius: 8,
             tone: .accent,
             isHighlighted: true,
             minHeight: 28,
             isFocused: true
         )
+        XCTAssertEqual(legacyPill.minWidth, 24)
+        XCTAssertEqual(legacyPill.minHeight, 28)
+
+        let customPill = InteractivePillButtonStyle(
+            cornerRadius: 6,
+            tone: .neutral,
+            isHighlighted: false,
+            minWidth: 32,
+            minHeight: 26,
+            isFocused: nil
+        )
+        XCTAssertEqual(customPill.minWidth, 32)
+        XCTAssertEqual(customPill.minHeight, 26)
+
         _ = InteractiveSubtleButtonStyle()
         _ = InteractiveSubtleButtonStyle(
             cornerRadius: 6,
@@ -448,7 +467,26 @@ final class InteractiveButtonStylesTests: XCTestCase {
         _ = InteractiveIconButtonStyle(cornerRadius: 6, minWidth: 24, minHeight: 24, ringPadding: 2, isFocused: nil)
         _ = InteractiveChipButtonStyle()
         _ = InteractiveChipButtonStyle(cornerRadius: 5, minHeight: 24, isFocused: true)
-        _ = InteractiveRowButtonStyle()
-        _ = InteractiveRowButtonStyle(isSelected: true, cornerRadius: 6, prominence: .filled, isFocused: false)
+
+        let defaultRow = InteractiveRowButtonStyle()
+        XCTAssertEqual(InteractiveRowButtonStyle.defaultMinHeight, 24)
+        XCTAssertEqual(defaultRow.minHeight, 24)
+
+        let legacyRow = InteractiveRowButtonStyle(
+            isSelected: true,
+            cornerRadius: 6,
+            prominence: .filled,
+            isFocused: false
+        )
+        XCTAssertEqual(legacyRow.minHeight, 24)
+
+        let customRow = InteractiveRowButtonStyle(
+            isSelected: false,
+            cornerRadius: 6,
+            prominence: .tinted,
+            minHeight: 30,
+            isFocused: true
+        )
+        XCTAssertEqual(customRow.minHeight, 30)
     }
 }

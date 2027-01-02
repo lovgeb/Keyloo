@@ -192,7 +192,8 @@ public struct ScopePickerPopover: View {
                         Button("Open Settings") {
                             permissions.openAutomationSettings()
                         }
-                        .controlSize(.mini)
+                        .controlSize(.regular)
+                        .frame(minHeight: 24)
                     }
                 } else if permissions.isAccessibilityTrusted {
                     Image(systemName: "info.circle")

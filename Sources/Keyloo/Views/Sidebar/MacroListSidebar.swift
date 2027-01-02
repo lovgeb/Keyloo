@@ -23,30 +23,14 @@ public struct MacroListSidebar: View {
 
         VStack(spacing: 0) {
             // Search bar
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .font(KeylooTypography.controlIcon)
-                    .foregroundColor(.secondary)
-                TextField("Search name or hotkey", text: $searchStore.searchQuery)
-                    .textFieldStyle(.plain)
-                    .font(KeylooTypography.callout)
-                if !searchStore.searchQuery.isEmpty {
-                    AccessibleIconButton(
-                        systemImage: "xmark.circle.fill",
-                        label: "Clear search",
-                        help: "Clear search",
-                        iconFont: KeylooTypography.smallIcon,
-                        iconColor: .secondary
-                    ) {
-                        searchStore.searchQuery = ""
-                    }
-                    .buttonStyle(.interactiveIcon(cornerRadius: 6))
-                }
-            }
-            .frame(minHeight: 24)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .keylooInputSurface()
+            AccessibleSearchField(
+                "Search name or hotkey",
+                text: $searchStore.searchQuery,
+                accessibilityLabel: "Search macros",
+                clearButtonLabel: "Clear search",
+                clearButtonHelp: "Clear search",
+                iconFont: KeylooTypography.controlIcon
+            )
             .padding(.horizontal, 12)
             .padding(.top, 10)
             .padding(.bottom, 8)

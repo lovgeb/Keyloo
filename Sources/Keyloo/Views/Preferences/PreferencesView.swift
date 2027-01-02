@@ -407,11 +407,13 @@ private struct PermissionsTabView: View {
         if prominent {
             Button(title, action: action)
                 .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .controlSize(.regular)
+                .frame(minHeight: 24)
         } else {
             Button(title, action: action)
                 .buttonStyle(.bordered)
-                .controlSize(.small)
+                .controlSize(.regular)
+                .frame(minHeight: 24)
         }
     }
 
@@ -461,15 +463,17 @@ private struct PermissionsTabView: View {
                         if let sec = secondaryTitle, let onSec = onSecondary {
                             Button(sec, action: onSec)
                                 .buttonStyle(.bordered)
-                                .controlSize(.small)
+                                .controlSize(.regular)
+                                .frame(minHeight: 24)
                         }
                     }
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 8) {
                         primaryButton(title: primaryTitle, prominent: prominentPrimary, action: onPrimary)
                         if let sec = secondaryTitle, let onSec = onSecondary {
                             Button(sec, action: onSec)
                                 .buttonStyle(.bordered)
-                                .controlSize(.small)
+                                .controlSize(.regular)
+                                .frame(minHeight: 24)
                         }
                     }
                 }
