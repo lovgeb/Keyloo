@@ -11,6 +11,7 @@ public final class QuickLauncherPanel: FloatingHostingPanel {
             contentSize: KeylooLayoutBounds.quickLauncherIdealSize,
             styleMask: [.titled, .resizable, .fullSizeContentView],
             sizingOptions: [.minSize, .maxSize],
+            isInteractive: true,
             makePlaceholderContent: {
                 AnyView(
                     EmptyView().frame(
@@ -26,15 +27,7 @@ public final class QuickLauncherPanel: FloatingHostingPanel {
         )
         minSize = KeylooLayoutBounds.quickLauncherMinSize
         maxSize = KeylooLayoutBounds.quickLauncherMaxSize
-        titleVisibility = .hidden
-        titlebarAppearsTransparent = true
-        standardWindowButton(.closeButton)?.isHidden = true
-        standardWindowButton(.miniaturizeButton)?.isHidden = true
-        standardWindowButton(.zoomButton)?.isHidden = true
     }
-
-    public override var canBecomeKey: Bool { true }
-    public override var canBecomeMain: Bool { false }
 
     public func positionAndFocus() {
         let appState = self.appState
@@ -47,14 +40,7 @@ public final class QuickLauncherPanel: FloatingHostingPanel {
                 )
             )
         }
-        if let screen = NSScreen.main {
-            let visible = screen.visibleFrame
-            let x = visible.midX - frame.width / 2
-            let y = visible.midY + visible.height * 0.12 - frame.height / 2
-            setFrameOrigin(NSPoint(x: x, y: y))
-        }
-        makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        presentCenteredInUpperThird()
     }
 
     public override func resignKey() {
@@ -238,14 +224,7 @@ private struct QuickLauncherView: View {
             idealHeight: KeylooLayoutBounds.quickLauncherIdealSize.height,
             maxHeight: KeylooLayoutBounds.quickLauncherMaxSize.height
         )
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(.ultraThickMaterial)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(KeylooTheme.floatingPanelBorder, lineWidth: 0.8)
-        )
+        .keylooFloatingPanelSurface(cornerRadius: 16, lineWidth: 0.8)
         .onAppear {
             resetLauncherSession()
         }
