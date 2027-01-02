@@ -27,6 +27,25 @@ public struct MainWindowView: View {
                     )
                 }
             }
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        appState.showQuickLauncher()
+                    } label: {
+                        Label("Quick Launcher", systemImage: "magnifyingglass")
+                    }
+                    .help("Open Quick Launcher (⌘K)")
+                }
+
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        appState.onShowPreferences?()
+                    } label: {
+                        Label("Settings", systemImage: "gearshape")
+                    }
+                    .help("Settings (⌘,)")
+                }
+            }
 
             ToastOverlayView(feedbackStore: appState.feedbackStore)
         }
