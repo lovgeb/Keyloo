@@ -182,7 +182,7 @@ public struct ActionRowView: View, Equatable {
                     Capsule().fill(
                         hasFailure
                             ? KeylooTheme.destructiveSubtleFill
-                            : Color(NSColor.separatorColor).opacity(0.35)
+                            : Color(nsColor: NSColor.separatorColor).opacity(0.35)
                     )
                 )
                 .padding(.top, 2)
@@ -218,7 +218,7 @@ public struct ActionRowView: View, Equatable {
                         }
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Capsule().fill(Color(NSColor.separatorColor).opacity(0.25)))
+                        .background(Capsule().fill(Color(nsColor: NSColor.separatorColor).opacity(0.25)))
                     }
 
                     if action.waitBeforeSeconds > 0 {
@@ -1452,7 +1452,7 @@ public struct ActionRowView: View, Equatable {
                                 cornerRadius: KeylooTheme.CornerRadius.pill,
                                 fill: isSelected
                                     ? KeylooTheme.accentSubtleFill
-                                    : Color(NSColor.controlBackgroundColor),
+                                    : Color(nsColor: NSColor.controlBackgroundColor),
                                 isHighlighted: isSelected
                             )
                     }

@@ -277,7 +277,7 @@ private struct DetailContentContainer: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(NSColor.windowBackgroundColor))
+            .background(Color(nsColor: NSColor.windowBackgroundColor))
         }
     }
 }
@@ -676,8 +676,8 @@ private struct ImportConfirmationSheet: View {
         content()
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color(NSColor.controlBackgroundColor)))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(NSColor.separatorColor), lineWidth: 0.6))
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color(nsColor: NSColor.controlBackgroundColor)))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(nsColor: NSColor.separatorColor), lineWidth: 0.6))
     }
 
     @ViewBuilder

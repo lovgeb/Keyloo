@@ -11,7 +11,7 @@ public struct KeylooCardSurfaceModifier: ViewModifier {
     private let isHighlighted: Bool
 
     public init(
-        fill: Color = Color(NSColor.controlBackgroundColor),
+        fill: Color = Color(nsColor: NSColor.controlBackgroundColor),
         borderColor: Color? = nil,
         isHighlighted: Bool = false
     ) {
@@ -31,7 +31,7 @@ public struct KeylooCardSurfaceModifier: ViewModifier {
             }
             return colorSchemeContrast == .increased
                 ? KeylooTheme.controlBorder
-                : Color(NSColor.separatorColor).opacity(0.6)
+                : Color(nsColor: NSColor.separatorColor).opacity(0.6)
         }()
         let resolvedLineWidth =
             isHighlighted
@@ -55,7 +55,7 @@ public struct KeylooInputSurfaceModifier: ViewModifier {
 
     public init(
         cornerRadius: CGFloat = KeylooTheme.CornerRadius.control,
-        fill: Color = Color(NSColor.controlBackgroundColor),
+        fill: Color = Color(nsColor: NSColor.controlBackgroundColor),
         isHighlighted: Bool = false
     ) {
         self.cornerRadius = cornerRadius
@@ -128,7 +128,7 @@ public struct KeylooFloatingPanelSurfaceModifier: ViewModifier {
 
 extension View {
     public func keylooCardSurface(
-        fill: Color = Color(NSColor.controlBackgroundColor),
+        fill: Color = Color(nsColor: NSColor.controlBackgroundColor),
         borderColor: Color? = nil,
         isHighlighted: Bool = false
     ) -> some View {
@@ -143,7 +143,7 @@ extension View {
 
     public func keylooInputSurface(
         cornerRadius: CGFloat = KeylooTheme.CornerRadius.control,
-        fill: Color = Color(NSColor.controlBackgroundColor),
+        fill: Color = Color(nsColor: NSColor.controlBackgroundColor),
         isHighlighted: Bool = false
     ) -> some View {
         modifier(

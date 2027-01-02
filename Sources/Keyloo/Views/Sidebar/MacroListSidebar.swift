@@ -144,7 +144,7 @@ public struct MacroListSidebar: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            .background(Color(NSColor.controlBackgroundColor).opacity(0.6))
+            .background(Color(nsColor: NSColor.controlBackgroundColor).opacity(0.6))
         }
     }
 
@@ -441,7 +441,7 @@ private struct MacroSidebarRow: View {
                                 ? KeylooTheme.selectedRowPillFill
                                 : (isInactiveSelection
                                     ? KeylooTheme.inactiveSelectedRowPillFill
-                                    : Color(NSColor.textBackgroundColor))
+                                    : Color(nsColor: NSColor.textBackgroundColor))
                         )
                 )
                 .overlay(
@@ -452,7 +452,7 @@ private struct MacroSidebarRow: View {
                                     ? KeylooTheme.onAccentText.opacity(0.28)
                                     : (isInactiveSelection
                                         ? KeylooTheme.controlBorder
-                                        : Color(NSColor.separatorColor))),
+                                        : Color(nsColor: NSColor.separatorColor))),
                             lineWidth: badgeKind != nil ? 1.0 : 0.6
                         )
                 )
