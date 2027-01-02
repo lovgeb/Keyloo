@@ -162,15 +162,12 @@ public struct ActionRowView: View, Equatable {
             return nil
         }()
 
+        let disabledContentOpacity = action.isEnabled ? 1.0 : 0.55
+        let headerChromeHeight = max(24, metrics.stepBadgeSize)
+
         HStack(alignment: .top, spacing: metrics.sectionSpacing) {
             // Drag handle
-            Image(systemName: "line.3.horizontal")
-                .font(KeylooTypography.smallIcon)
-                .foregroundColor(.secondary.opacity(0.65))
-                .frame(minHeight: metrics.stepBadgeSize)
-                .padding(.top, 2)
-                .help("Drag to reorder step")
-                .accessibilityHidden(true)
+            ActionRowDragHandle(minHeight: headerChromeHeight)
 
             // Step number badge
             Text("\(index + 1)")
@@ -185,59 +182,68 @@ public struct ActionRowView: View, Equatable {
                             : Color(nsColor: NSColor.separatorColor).opacity(0.35)
                     )
                 )
-                .padding(.top, 2)
+                .frame(minHeight: headerChromeHeight)
 
             // Icon
             Image(systemName: action.kind.sfSymbolName)
                 .font(KeylooTypography.rowIcon)
                 .foregroundColor(hasFailure ? KeylooTheme.recordIcon : KeylooTheme.accentText)
-                .frame(minWidth: metrics.stepBadgeSize, minHeight: metrics.stepBadgeSize)
-                .padding(.top, 2)
+                .frame(minWidth: metrics.stepBadgeSize, minHeight: headerChromeHeight)
+                .opacity(disabledContentOpacity)
 
             // Main inline editor
             VStack(alignment: .leading, spacing: metrics.compactSpacing) {
-                HStack(spacing: metrics.controlSpacing) {
-                    Text(action.kind.categoryName)
-                        .font(KeylooTypography.footnoteSemibold)
-                        .foregroundColor(.secondary)
+                HStack(alignment: .top, spacing: metrics.controlSpacing) {
+                    WrappingHStack(
+                        horizontalSpacing: metrics.controlSpacing,
+                        verticalSpacing: metrics.compactSpacing
+                    ) {
+                        Text(action.kind.categoryName)
+                            .font(KeylooTypography.footnoteSemibold)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .opacity(disabledContentOpacity)
 
-                    if !action.isEnabled {
-                        StatusBadge(
-                            "Disabled",
-                            tone: .warning,
-                            font: KeylooTypography.captionMedium
-                        )
-                    }
-
-                    if let scope = action.appScope {
-                        HStack(spacing: 4) {
-                            AppIconView(bundleID: scope.bundleID, size: metrics.appIconInline)
-                            Text(scope.name)
-                                .font(KeylooTypography.captionMedium)
-                                .foregroundColor(.secondary)
+                        if !action.isEnabled {
+                            StatusBadge(
+                                "Disabled",
+                                tone: .warning,
+                                font: KeylooTypography.captionMedium
+                            )
                         }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(Color(nsColor: NSColor.separatorColor).opacity(0.25)))
-                    }
 
-                    if action.waitBeforeSeconds > 0 {
-                        StatusBadge(
-                            formattedWaitBadge(action.waitBeforeSeconds),
-                            tone: .accent,
-                            font: KeylooTypography.captionMedium
-                        )
-                    }
+                        if let scope = action.appScope {
+                            HStack(spacing: 4) {
+                                AppIconView(bundleID: scope.bundleID, size: metrics.appIconInline)
+                                Text(scope.name)
+                                    .font(KeylooTypography.captionMedium)
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color(nsColor: NSColor.separatorColor).opacity(0.25)))
+                        }
 
-                    if action.shouldAutoLaunchApp {
-                        StatusBadge(
-                            "Auto-launch",
-                            tone: .success,
-                            font: KeylooTypography.captionMedium
-                        )
-                    }
+                        if action.waitBeforeSeconds > 0 {
+                            StatusBadge(
+                                formattedWaitBadge(action.waitBeforeSeconds),
+                                tone: .accent,
+                                font: KeylooTypography.captionMedium
+                            )
+                        }
 
-                    Spacer(minLength: 4)
+                        if action.shouldAutoLaunchApp {
+                            StatusBadge(
+                                "Auto-launch",
+                                tone: .success,
+                                font: KeylooTypography.captionMedium
+                            )
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: headerChromeHeight, alignment: .leading)
 
                     Button {
                         showOptions.toggle()
@@ -255,12 +261,14 @@ public struct ActionRowView: View, Equatable {
                         .padding(.vertical, 2)
                     }
                     .buttonStyle(.interactiveSubtle(cornerRadius: 5, isSelected: showOptions))
+                    .frame(minHeight: headerChromeHeight)
                     .accessibilityLabel(showOptions ? "Hide step options" : "Show step options")
                     .accessibilityValue(optionsAccessibilityValue)
                     .help("Step options (wait before, auto-launch)")
                 }
 
                 editorBody
+                    .opacity(disabledContentOpacity)
 
                 if let failure = failureInfo {
                     failureBanner(failure)
@@ -272,19 +280,17 @@ public struct ActionRowView: View, Equatable {
             }
 
             // More menu
-            let menuDimension = max(24, metrics.stepBadgeSize)
             AccessibleIconMenu(
                 systemImage: "ellipsis",
                 label: "Step \(index + 1) actions",
                 iconFont: KeylooTypography.body,
                 iconColor: .secondary,
-                iconSize: CGSize(width: menuDimension, height: menuDimension)
+                iconSize: CGSize(width: headerChromeHeight, height: headerChromeHeight)
             ) {
                 rowMenuItems
             }
             .fixedSize()
         }
-        .opacity(action.isEnabled ? 1.0 : 0.55)
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .keylooCardSurface(borderColor: borderColor, isHighlighted: hasFailure || isHighlighted)
@@ -450,9 +456,7 @@ public struct ActionRowView: View, Equatable {
         switch action.kind {
         case .systemKeystroke(let keystroke):
             LabeledFieldRow(
-                "Press",
-                labelFont: KeylooTypography.body,
-                labelColor: nil,
+                "Press:",
                 spacing: metrics.controlSpacing
             ) {
                 HotkeyRecorderView(
@@ -543,8 +547,6 @@ public struct ActionRowView: View, Equatable {
         case .menuItemClick(let path):
             LabeledFieldRow(
                 "Menu path:",
-                labelFont: KeylooTypography.callout,
-                labelColor: .secondary,
                 spacing: metrics.compactSpacing
             ) {
                 BufferedMenuPathField(
@@ -560,8 +562,6 @@ public struct ActionRowView: View, Equatable {
             VStack(alignment: .leading, spacing: metrics.compactSpacing) {
                 LabeledFieldRow(
                     "Status item:",
-                    labelFont: KeylooTypography.callout,
-                    labelColor: .secondary,
                     spacing: metrics.compactSpacing
                 ) {
                     TextField(
@@ -582,8 +582,6 @@ public struct ActionRowView: View, Equatable {
 
                 LabeledFieldRow(
                     "Menu path:",
-                    labelFont: KeylooTypography.callout,
-                    labelColor: .secondary,
                     spacing: metrics.compactSpacing
                 ) {
                     BufferedMenuPathField(
@@ -619,17 +617,13 @@ public struct ActionRowView: View, Equatable {
         case .insertDate(let format):
             ViewThatFits(in: .horizontal) {
                 LabeledFieldRow(
-                    "Type current date as",
-                    labelFont: KeylooTypography.body,
-                    labelColor: nil,
+                    "Type current date as:",
                     spacing: metrics.controlSpacing
                 ) {
                     dateFormatButton(format: format)
                 }
                 LabeledFieldRow(
-                    "Type current date as",
-                    labelFont: KeylooTypography.body,
-                    labelColor: nil,
+                    "Type current date as:",
                     axis: .vertical,
                     spacing: metrics.compactSpacing
                 ) {
@@ -670,24 +664,20 @@ public struct ActionRowView: View, Equatable {
 
             ViewThatFits(in: .horizontal) {
                 LabeledFieldRow(
-                    "Wait",
-                    labelFont: KeylooTypography.body,
-                    labelColor: nil,
+                    "Wait:",
                     spacing: metrics.controlSpacing
                 ) {
                     HStack(spacing: metrics.controlSpacing) {
                         waitField
                         waitStepper
                         Text("seconds")
-                            .font(KeylooTypography.body)
+                            .font(KeylooTypography.callout)
                             .foregroundColor(.secondary)
                             .accessibilityHidden(true)
                     }
                 }
                 LabeledFieldRow(
-                    "Wait (seconds)",
-                    labelFont: KeylooTypography.body,
-                    labelColor: nil,
+                    "Wait (seconds):",
                     axis: .vertical,
                     spacing: metrics.compactSpacing
                 ) {
@@ -970,23 +960,19 @@ public struct ActionRowView: View, Equatable {
         return ViewThatFits(in: .horizontal) {
             LabeledFieldRow(
                 "Wait before:",
-                labelFont: KeylooTypography.footnote,
-                labelColor: .secondary,
                 spacing: metrics.controlSpacing
             ) {
                 HStack(spacing: metrics.compactSpacing) {
                     waitField
                     waitStepper
                     Text("seconds")
-                        .font(KeylooTypography.footnote)
+                        .font(KeylooTypography.callout)
                         .foregroundColor(.secondary)
                         .accessibilityHidden(true)
                 }
             }
             LabeledFieldRow(
                 "Wait before (seconds):",
-                labelFont: KeylooTypography.footnote,
-                labelColor: .secondary,
                 axis: .vertical,
                 spacing: metrics.compactSpacing
             ) {
@@ -1377,8 +1363,6 @@ public struct ActionRowView: View, Equatable {
     ) -> some View {
         LabeledFieldRow(
             "\(label):",
-            labelFont: KeylooTypography.footnote,
-            labelColor: .secondary,
             spacing: 4
         ) {
             TextField(
@@ -1416,8 +1400,6 @@ public struct ActionRowView: View, Equatable {
 
         return LabeledFieldRow(
             "Modifiers:",
-            labelFont: KeylooTypography.footnote,
-            labelColor: .secondary,
             spacing: metrics.compactSpacing
         ) {
             HStack(spacing: 4) {
@@ -1525,7 +1507,7 @@ public struct ActionRowView: View, Equatable {
                     .fill(KeylooTheme.accentSubtleFill)
             )
         }
-        .buttonStyle(.interactivePill(cornerRadius: 6, tone: .accent))
+        .buttonStyle(.interactivePill(cornerRadius: KeylooTheme.CornerRadius.control, tone: .accent))
         .accessibilityLabel("Date format")
         .accessibilityValue(format.format(Date()))
         .popover(isPresented: $showDatePopover, arrowEdge: .bottom) {

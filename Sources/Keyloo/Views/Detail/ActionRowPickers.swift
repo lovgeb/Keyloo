@@ -41,7 +41,7 @@ struct ActivateAppPickerView: View {
             .frame(maxWidth: metrics.wideControlMaxWidth, alignment: .leading)
             .keylooInputSurface()
         }
-        .buttonStyle(.interactivePill(cornerRadius: 7))
+        .buttonStyle(.interactivePill(cornerRadius: KeylooTheme.CornerRadius.control))
         .accessibilityLabel("Application to activate")
         .accessibilityValue(app.name)
         .popover(isPresented: $showAppPicker, arrowEdge: .bottom) {
@@ -97,8 +97,6 @@ struct OpenURLBrowserPickerView: View {
         VStack(alignment: .leading, spacing: metrics.compactSpacing) {
             LabeledFieldRow(
                 "Browser:",
-                labelFont: KeylooTypography.footnote,
-                labelColor: .secondary,
                 spacing: metrics.controlSpacing
             ) {
                 Picker(
