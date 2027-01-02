@@ -185,6 +185,8 @@ public final class AppState {
     private var wasRunning: Bool = false
     private var wasWaitingForCyborg: Bool = false
     private var lastSyncedGlobalHotkeyRevision: UInt64 = 0
+    private var lastSyncedShowMenuBarIcon: Bool = true
+    private var lastSyncedCyborgContinueHotkey: Keystroke = KeylooPreferences.defaultCyborgContinueHotkey
     private let preferencesKey = "app.keyloo.preferences.v1"
     private let userDefaults: UserDefaults
     private let urlTriggerSecretStore: any URLTriggerSecretStore
@@ -217,6 +219,8 @@ public final class AppState {
         self.pasteboard = pasteboard
         self.runner = runner ?? MacroRunner()
         loadPreferences()
+        lastSyncedShowMenuBarIcon = preferences.showMenuBarIcon
+        lastSyncedCyborgContinueHotkey = preferences.cyborgContinueHotkey
         loadMacros()
         setupPersistenceCallbacks()
         setupEngine()
@@ -379,7 +383,9 @@ public final class AppState {
             self.shortcutRecognizer.isWaitingForCyborg = isWait
             self.shortcutRecognizer.isWaitingForCyborgEnter = isWait && continueOnEnter
             self.updateHUDVisibility()
-            self.onStatusIconStateChanged?()
+            if isRec != prevRec || isRun != prevRun {
+                self.onStatusIconStateChanged?()
+            }
 
             if !prevRec && isRec {
                 if self.runner.lastFailure != nil {
@@ -466,7 +472,14 @@ public final class AppState {
                 if self.preferencesStore.globalHotkeyRevision != self.lastSyncedGlobalHotkeyRevision {
                     self.syncGlobalActionHotkeys(using: prefs)
                 }
-                self.onStatusIconStateChanged?()
+                let statusBarPrefsChanged =
+                    prefs.showMenuBarIcon != self.lastSyncedShowMenuBarIcon
+                    || prefs.cyborgContinueHotkey != self.lastSyncedCyborgContinueHotkey
+                if statusBarPrefsChanged {
+                    self.lastSyncedShowMenuBarIcon = prefs.showMenuBarIcon
+                    self.lastSyncedCyborgContinueHotkey = prefs.cyborgContinueHotkey
+                    self.onStatusIconStateChanged?()
+                }
             }
             .store(in: &cancellables)
 
@@ -567,7 +580,6 @@ public final class AppState {
         if syncMacroHotkeys {
             self.syncMacroHotkeys()
         }
-        onStatusIconStateChanged?()
         guard !isPersistenceBlocked else {
             return
         }
@@ -578,7 +590,6 @@ public final class AppState {
         if syncMacroHotkeys {
             self.syncMacroHotkeys()
         }
-        onStatusIconStateChanged?()
         guard !isPersistenceBlocked else {
             return
         }
@@ -601,7 +612,6 @@ public final class AppState {
     public func retryLoadMacros() {
         loadMacros()
         syncMacroHotkeys()
-        onStatusIconStateChanged?()
         if !isPersistenceBlocked {
             showToast("Reloaded macro library successfully")
         }
