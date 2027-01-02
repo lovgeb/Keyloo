@@ -617,6 +617,7 @@ public struct ActionRowView: View, Equatable {
             }
 
         case .insertDate(let format):
+            let formattedPreview = format.format(Date())
             ViewThatFits(in: .horizontal) {
                 LabeledFieldRow(
                     "Type current date as",
@@ -624,7 +625,7 @@ public struct ActionRowView: View, Equatable {
                     labelColor: nil,
                     spacing: metrics.controlSpacing
                 ) {
-                    dateFormatButton(format: format)
+                    dateFormatButton(format: format, preview: formattedPreview)
                 }
                 LabeledFieldRow(
                     "Type current date as",
@@ -633,7 +634,7 @@ public struct ActionRowView: View, Equatable {
                     axis: .vertical,
                     spacing: metrics.compactSpacing
                 ) {
-                    dateFormatButton(format: format)
+                    dateFormatButton(format: format, preview: formattedPreview)
                 }
             }
 
@@ -1506,12 +1507,12 @@ public struct ActionRowView: View, Equatable {
         .frame(minWidth: metrics.mediumPickerWidth, maxWidth: metrics.mediumPickerWidth * 1.4)
     }
 
-    private func dateFormatButton(format: DateFormatSpec) -> some View {
+    private func dateFormatButton(format: DateFormatSpec, preview: String) -> some View {
         Button {
             showDatePopover.toggle()
         } label: {
             HStack(spacing: 5) {
-                Text(format.format(Date()))
+                Text(preview)
                     .font(KeylooTypography.calloutMonospacedSemibold)
                     .foregroundColor(KeylooTheme.accentText)
                 Image(systemName: "chevron.down")
@@ -1527,7 +1528,7 @@ public struct ActionRowView: View, Equatable {
         }
         .buttonStyle(.interactivePill(cornerRadius: 6, tone: .accent))
         .accessibilityLabel("Date format")
-        .accessibilityValue(format.format(Date()))
+        .accessibilityValue(preview)
         .popover(isPresented: $showDatePopover, arrowEdge: .bottom) {
             DateFormatEditorPopover(
                 spec: Binding(
