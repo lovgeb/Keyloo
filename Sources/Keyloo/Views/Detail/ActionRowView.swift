@@ -154,10 +154,10 @@ public struct ActionRowView: View, Equatable {
         let hasFailure = failureInfo != nil
         let borderColor: Color? = {
             if hasFailure {
-                return Color.keylooRecordIcon
+                return KeylooTheme.recordIcon
             }
             if isHighlighted {
-                return Color.keylooAccent
+                return KeylooTheme.accentFill
             }
             return nil
         }()
@@ -190,7 +190,7 @@ public struct ActionRowView: View, Equatable {
             // Icon
             Image(systemName: action.kind.sfSymbolName)
                 .font(KeylooTypography.rowIcon)
-                .foregroundColor(hasFailure ? Color.keylooRecordIcon : KeylooTheme.accentText)
+                .foregroundColor(hasFailure ? KeylooTheme.recordIcon : KeylooTheme.accentText)
                 .frame(minWidth: metrics.stepBadgeSize, minHeight: metrics.stepBadgeSize)
                 .padding(.top, 2)
 
@@ -380,7 +380,7 @@ public struct ActionRowView: View, Equatable {
         let messageRow = HStack(alignment: .top, spacing: 6) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(KeylooTypography.smallIcon)
-                .foregroundColor(Color.keylooRecordIcon)
+                .foregroundColor(KeylooTheme.recordIcon)
                 .padding(.top, 1)
                 .accessibilityHidden(true)
             Text(failure.message)
@@ -761,7 +761,7 @@ public struct ActionRowView: View, Equatable {
                     } else if let res = compileResult {
                         HStack(alignment: .top, spacing: 4) {
                             Image(systemName: res.succeeded ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                .foregroundColor(res.succeeded ? Color.keylooStatusSuccess : Color.keylooRecordIcon)
+                                .foregroundColor(res.succeeded ? KeylooTheme.statusSuccess : KeylooTheme.recordIcon)
                                 .font(KeylooTypography.smallIcon)
                             Text(res.succeeded ? "Compiled successfully" : (res.errorMessage ?? "Compile error"))
                                 .font(KeylooTypography.footnote)
@@ -850,7 +850,7 @@ public struct ActionRowView: View, Equatable {
                     HStack(alignment: .top, spacing: 4) {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(KeylooTypography.smallIcon)
-                            .foregroundColor(Color.keylooStatusWarning)
+                            .foregroundColor(KeylooTheme.statusWarning)
                             .accessibilityHidden(true)
                         Text(
                             otherMacros.isEmpty
@@ -887,7 +887,7 @@ public struct ActionRowView: View, Equatable {
                     HStack(alignment: .top, spacing: 4) {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(KeylooTypography.smallIcon)
-                            .foregroundColor(Color.keylooStatusWarning)
+                            .foregroundColor(KeylooTheme.statusWarning)
                         Text("Only http:// and https:// URLs with a valid host are allowed.")
                             .font(KeylooTypography.footnote)
                             .foregroundColor(KeylooTheme.warningText)
@@ -1049,7 +1049,7 @@ public struct ActionRowView: View, Equatable {
                     HStack(alignment: .top, spacing: 4) {
                         Image(systemName: "exclamationmark.triangle.fill")
                             .font(KeylooTypography.smallIcon)
-                            .foregroundColor(Color.keylooStatusWarning)
+                            .foregroundColor(KeylooTheme.statusWarning)
                             .accessibilityHidden(true)
                         Text("No UI element captured. Use Re-pick or switch to Window or Screen coordinates.")
                             .font(KeylooTypography.caption)
