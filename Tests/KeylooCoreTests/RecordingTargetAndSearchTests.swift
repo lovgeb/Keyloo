@@ -134,4 +134,183 @@ final class RecordingTargetAndSearchTests: XCTestCase {
         searchStore.searchQuery = ""
         XCTAssertEqual(searchStore.filteredMacros(from: [standup, deploy]).map(\.id), [standup.id, deploy.id])
     }
+
+    func testDiscardRecordingStopsRecorderWithoutModifyingLibraryOrUndoStack() throws {
+        let existing = Macro(name: "Existing", actions: [MacroAction(kind: .typedText(text: "Keep"))])
+        let appState = try makeAppState(macros: [existing])
+        defer { appState.discardRecording() }
+
+        appState.startRecording(into: existing.id)
+        XCTAssertTrue(appState.recorder.isRecording)
+        XCTAssertEqual(appState.activeRecordingTarget, .appendToMacro(existing.id))
+
+        appState.discardRecording()
+        XCTAssertFalse(appState.recorder.isRecording)
+        XCTAssertNil(appState.activeRecordingTarget)
+        XCTAssertNil(appState.recordingStore.activeTarget)
+        XCTAssertEqual(appState.macros, [existing])
+        XCTAssertFalse(appState.canUndo)
+        XCTAssertFalse(appState.canRedo)
+        XCTAssertEqual(appState.statusMessage, "Recording discarded")
+    }
+
+    func testDoubleEscapeDuringRecordingDiscardsWithoutSaving() async throws {
+        let existing = Macro(name: "Existing")
+        let appState = try makeAppState(macros: [existing])
+        defer { appState.discardRecording() }
+
+        appState.startRecording(into: nil)
+        XCTAssertTrue(appState.recorder.isRecording)
+        XCTAssertEqual(appState.activeRecordingTarget, .newMacro)
+
+        let escape = Keystroke(key: .escape)
+        XCTAssertFalse(appState.shortcutRecognizer.handleKeystroke(escape, now: 10.0))
+        XCTAssertTrue(appState.shortcutRecognizer.handleKeystroke(escape, now: 10.1))
+
+        for _ in 0..<50 where appState.recorder.isRecording {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+
+        XCTAssertFalse(appState.recorder.isRecording)
+        XCTAssertNil(appState.activeRecordingTarget)
+        XCTAssertEqual(appState.macros, [existing])
+        XCTAssertFalse(appState.canUndo)
+        XCTAssertEqual(appState.statusMessage, "Recording discarded")
+    }
+
+    func testRecordingTargetLabelFormatsNewAndAppendTargets() {
+        let named = Macro(name: "Deploy Release")
+        let blank = Macro(name: "   ")
+
+        XCTAssertEqual(
+            FloatingHUDPanel.recordingTargetLabel(for: .newMacro, macros: [named]),
+            "New Macro"
+        )
+        XCTAssertEqual(
+            FloatingHUDPanel.recordingTargetLabel(for: nil, macros: [named]),
+            "New Macro"
+        )
+        XCTAssertEqual(
+            FloatingHUDPanel.recordingTargetLabel(for: .appendToMacro(named.id), macros: [named]),
+            "Appending to Deploy Release"
+        )
+        XCTAssertEqual(
+            FloatingHUDPanel.recordingTargetLabel(for: .appendToMacro(blank.id), macros: [blank]),
+            "Appending to Untitled Macro"
+        )
+        XCTAssertEqual(
+            FloatingHUDPanel.recordingTargetLabel(for: .appendToMacro(UUID()), macros: [named]),
+            "New Macro"
+        )
+    }
+
+    func testElementPickingShowsHUDWhenMainWindowIsKeyAndCancelsCleanly() throws {
+        let clickAction = MacroAction(
+            kind: .systemClick(
+                button: .left,
+                clickCount: 1,
+                modifiers: [],
+                strategy: .uiElement,
+                elementTarget: AXElementTarget(role: "AXButton", title: "Submit"),
+                windowRelative: nil,
+                screenPoint: nil,
+                originalWindowSize: nil
+            )
+        )
+        let macro = Macro(name: "Submit Form", actions: [clickAction])
+        let appState = try makeAppState(macros: [macro])
+        defer { appState.cancelElementPicking() }
+
+        var showHUDCount = 0
+        var statusIconUpdates = 0
+        appState.isMainWindowKey = { true }
+        appState.onShowHUD = { showHUDCount += 1 }
+        appState.onStatusIconStateChanged = { statusIconUpdates += 1 }
+
+        appState.repickClickElement(actionID: clickAction.id, in: macro.id)
+        XCTAssertTrue(appState.recorder.isPickingElement)
+        XCTAssertGreaterThan(showHUDCount, 0)
+        XCTAssertGreaterThan(statusIconUpdates, 0)
+
+        appState.cancelElementPicking()
+        XCTAssertFalse(appState.recorder.isPickingElement)
+        XCTAssertEqual(appState.macros, [macro])
+        XCTAssertFalse(appState.canUndo)
+        XCTAssertEqual(appState.statusMessage, "Element picking cancelled")
+    }
+
+    func testCanRepickFailedActionAndRepickFailedElementFlow() throws {
+        let clickAction = MacroAction(
+            kind: .systemClick(
+                button: .left,
+                clickCount: 1,
+                modifiers: [],
+                strategy: .uiElement,
+                elementTarget: AXElementTarget(role: "AXButton", title: "Save"),
+                windowRelative: nil,
+                screenPoint: nil,
+                originalWindowSize: nil
+            )
+        )
+        let textAction = MacroAction(kind: .typedText(text: "Hello"))
+        let macro = Macro(name: "Save Flow", actions: [clickAction, textAction])
+        let appState = try makeAppState(macros: [macro])
+        defer { appState.cancelElementPicking() }
+
+        let eligibleFailure = MacroRunFailure(
+            macroID: macro.id,
+            macroName: macro.name,
+            failedActionID: clickAction.id,
+            failedStepIndex: 1,
+            totalSteps: 2,
+            failedActionSummary: clickAction.summary,
+            errorKind: .elementNotFound,
+            message: "Could not find UI element Save"
+        )
+        let permissionFailure = MacroRunFailure(
+            macroID: macro.id,
+            macroName: macro.name,
+            failedActionID: clickAction.id,
+            failedStepIndex: 1,
+            totalSteps: 2,
+            failedActionSummary: clickAction.summary,
+            errorKind: .accessibilityPermissionMissing,
+            message: "Accessibility permission required"
+        )
+        let nonClickFailure = MacroRunFailure(
+            macroID: macro.id,
+            macroName: macro.name,
+            failedActionID: textAction.id,
+            failedStepIndex: 2,
+            totalSteps: 2,
+            failedActionSummary: textAction.summary,
+            errorKind: .elementNotFound,
+            message: "Element not found"
+        )
+        let otherErrorFailure = MacroRunFailure(
+            macroID: macro.id,
+            macroName: macro.name,
+            failedActionID: clickAction.id,
+            failedStepIndex: 1,
+            totalSteps: 2,
+            failedActionSummary: clickAction.summary,
+            errorKind: .appNotFound,
+            message: "App not found"
+        )
+
+        XCTAssertTrue(appState.canRepickFailedAction(for: eligibleFailure))
+        XCTAssertFalse(appState.canRepickFailedAction(for: permissionFailure))
+        XCTAssertFalse(appState.canRepickFailedAction(for: nonClickFailure))
+        XCTAssertFalse(appState.canRepickFailedAction(for: otherErrorFailure))
+
+        var showHUDCount = 0
+        appState.isMainWindowKey = { true }
+        appState.onShowHUD = { showHUDCount += 1 }
+
+        appState.repickFailedElement(eligibleFailure)
+        XCTAssertEqual(appState.selectedMacroID, macro.id)
+        XCTAssertEqual(appState.selectionStore.highlightedActionID, clickAction.id)
+        XCTAssertTrue(appState.recorder.isPickingElement)
+        XCTAssertGreaterThan(showHUDCount, 0)
+    }
 }

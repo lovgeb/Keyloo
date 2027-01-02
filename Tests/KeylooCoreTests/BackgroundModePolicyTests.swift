@@ -143,6 +143,39 @@ final class BackgroundModePolicyTests: XCTestCase {
         )
     }
 
+    func testFloatingHUDStaysVisibleWhilePickingElement() {
+        XCTAssertTrue(
+            BackgroundModePolicy.shouldShowFloatingHUD(
+                isRecording: false,
+                isPickingElement: true,
+                isRunning: false,
+                isWaitingForCyborg: false,
+                hasStatusMessage: false,
+                isMainWindowKey: true
+            )
+        )
+        XCTAssertTrue(
+            BackgroundModePolicy.shouldShowFloatingHUD(
+                isRecording: false,
+                isPickingElement: true,
+                isRunning: false,
+                isWaitingForCyborg: false,
+                hasStatusMessage: false,
+                isMainWindowKey: false
+            )
+        )
+        XCTAssertFalse(
+            BackgroundModePolicy.shouldShowFloatingHUD(
+                isRecording: false,
+                isPickingElement: false,
+                isRunning: false,
+                isWaitingForCyborg: false,
+                hasStatusMessage: true,
+                isMainWindowKey: true
+            )
+        )
+    }
+
     func testLoginItemStateEnabledOrPendingFlag() {
         XCTAssertTrue(LoginItemState.enabled.isEnabledOrPending)
         XCTAssertTrue(LoginItemState.requiresApproval.isEnabledOrPending)
