@@ -59,6 +59,16 @@ extension AppState {
         }
     }
 
+    func showDeleteUndoToast(_ message: String, preferredSelectionID: UUID, revision: UInt64) {
+        showToast(message, actionTitle: "Undo", undoRevision: revision) { [weak self] in
+            self?.performUndo(
+                showConfirmationToast: false,
+                preferredSelectionID: preferredSelectionID,
+                expectedRevision: revision
+            )
+        }
+    }
+
     public func showToast(
         _ message: String,
         priority: NSAccessibilityPriorityLevel = .medium,

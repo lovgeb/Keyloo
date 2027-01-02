@@ -223,7 +223,7 @@ final class UndoToastAndHUDNoticeTests: XCTestCase {
 
     func testAutomationBrowserScopeNoticePausesAutoDismissWhileHovered() async throws {
         let appState = try makeAppState()
-        appState.browserScopeNoticeAutoDismissDelayOverride = 0.15
+        appState.browserScopeNoticeState.autoDismissDelayOverride = 0.15
 
         appState.handleWebsiteScopeBlocked(.automationDenied(bundleID: "com.apple.Safari"))
         let notice = try XCTUnwrap(appState.feedbackStore.browserScopeNotice)
@@ -242,7 +242,7 @@ final class UndoToastAndHUDNoticeTests: XCTestCase {
 
     func testUnsupportedBrowserScopeNoticeIsNotPausedByHover() async throws {
         let appState = try makeAppState()
-        appState.browserScopeNoticeAutoDismissDelayOverride = 0.15
+        appState.browserScopeNoticeState.autoDismissDelayOverride = 0.15
 
         appState.handleWebsiteScopeBlocked(.unsupportedBrowser(bundleID: "com.example.CustomBrowser"))
         let notice = try XCTUnwrap(appState.feedbackStore.browserScopeNotice)

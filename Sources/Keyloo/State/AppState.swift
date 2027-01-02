@@ -194,10 +194,7 @@ public final class AppState {
     private let runningAppsStore: RunningAppsStore
     internal var cancellables = Set<AnyCancellable>()
     private var errorHUDDismissTask: Task<Void, Never>?
-    internal var browserScopeNoticeDismissTask: Task<Void, Never>?
-    internal var browserScopeNoticeDismissDelay: TimeInterval = AppState.browserScopeNoticeAutoDismissSeconds
-    internal var isHoveringBrowserScopeNotice: Bool = false
-    internal var browserScopeNoticeAutoDismissDelayOverride: TimeInterval?
+    internal var browserScopeNoticeState = BrowserScopeNoticeTimerState()
     private var isHoveringErrorHUD: Bool = false
     private var importTask: Task<Void, Never>?
     private var wasRecording: Bool = false
@@ -905,17 +902,7 @@ public final class AppState {
         if didRemove, let deleteRevision {
             let trimmed = macro.name.trimmingCharacters(in: .whitespacesAndNewlines)
             let label = trimmed.isEmpty ? "Untitled Macro" : trimmed
-            showToast(
-                "Deleted macro \"\(label)\"",
-                actionTitle: "Undo",
-                undoRevision: deleteRevision
-            ) { [weak self] in
-                self?.performUndo(
-                    showConfirmationToast: false,
-                    preferredSelectionID: macro.id,
-                    expectedRevision: deleteRevision
-                )
-            }
+            showDeleteUndoToast("Deleted macro \"\(label)\"", preferredSelectionID: macro.id, revision: deleteRevision)
         }
     }
 
@@ -990,19 +977,12 @@ public final class AppState {
         mutateActions(in: macroID) { actions in
             actions.removeAll { $0.id == actionID }
         }
-        let deleteRevision = undoRedo.revision
         if focusedActionID == actionID { focusedActionID = nil }
-        showToast(
+        showDeleteUndoToast(
             "Deleted step \"\(deletedAction.summary)\"",
-            actionTitle: "Undo",
-            undoRevision: deleteRevision
-        ) { [weak self] in
-            self?.performUndo(
-                showConfirmationToast: false,
-                preferredSelectionID: macroID,
-                expectedRevision: deleteRevision
-            )
-        }
+            preferredSelectionID: macroID,
+            revision: undoRedo.revision
+        )
     }
 
     public func moveActions(in macroID: UUID, from source: IndexSet, to destination: Int) {
