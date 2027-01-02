@@ -101,7 +101,9 @@ public struct MacroListSidebar: View {
                                 appState.duplicateMacro(macro)
                             }
                             Button("Copy Run URL") {
-                                appState.copyRunURL(for: macro)
+                                Task {
+                                    _ = await appState.copyRunURL(for: macro)
+                                }
                             }
                             Button("Export…") {
                                 appState.exportMacros([macro], suggestedName: macro.name)
