@@ -621,4 +621,172 @@ final class ShellScriptActionTests: XCTestCase {
         XCTAssertTrue(strippedNames.contains("Nested Shell Caller"))
         XCTAssertTrue(strippedNames.contains("External Shell Caller"))
     }
+
+    func testShellScriptServiceTerminatesBackgroundChildOnTimeoutAndCancel() async throws {
+        let timeoutPIDFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("keyloo-bg-timeout-\(UUID().uuidString).pid")
+        let cancelPIDFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("keyloo-bg-cancel-\(UUID().uuidString).pid")
+        defer {
+            try? FileManager.default.removeItem(at: timeoutPIDFile)
+            try? FileManager.default.removeItem(at: cancelPIDFile)
+        }
+
+        // 1. Timeout terminates backgrounded child (`sleep 60 & wait`)
+        let timeoutScript = "sleep 60 & echo $! > '\(timeoutPIDFile.path)'; wait"
+        do {
+            _ = try await ShellScriptService.executeUnclamped(
+                script: timeoutScript,
+                shell: .sh,
+                timeout: 0.3
+            )
+            XCTFail("Expected timeout error")
+        } catch let error as ShellScriptError {
+            XCTAssertEqual(error, .timedOut(0.3))
+        }
+
+        let timedOutChildPID = try readPID(from: timeoutPIDFile)
+        defer { _ = kill(timedOutChildPID, SIGKILL) }
+        XCTAssertEqual(kill(timedOutChildPID, 0), -1)
+        XCTAssertEqual(errno, ESRCH)
+
+        // 2. Task cancellation terminates backgrounded child (`sleep 60 & wait`)
+        let cancelScript = "sleep 60 & echo $! > '\(cancelPIDFile.path)'; wait"
+        let task = Task {
+            try await ShellScriptService.execute(
+                script: cancelScript,
+                shell: .sh,
+                timeoutSeconds: 30
+            )
+        }
+        let cancelledChildPID = try await waitForPID(from: cancelPIDFile)
+        defer { _ = kill(cancelledChildPID, SIGKILL) }
+
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("Expected CancellationError")
+        } catch is CancellationError {
+            // Expected
+        }
+
+        XCTAssertEqual(kill(cancelledChildPID, 0), -1)
+        XCTAssertEqual(errno, ESRCH)
+    }
+
+    func testShellScriptServiceEscalatesToSigkillForSigtermIgnoringScript() async throws {
+        let timeoutPIDFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("keyloo-sigterm-timeout-\(UUID().uuidString).pid")
+        let cancelPIDFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("keyloo-sigterm-cancel-\(UUID().uuidString).pid")
+        defer {
+            try? FileManager.default.removeItem(at: timeoutPIDFile)
+            try? FileManager.default.removeItem(at: cancelPIDFile)
+        }
+
+        // 1. Timeout escalates to SIGKILL for a script ignoring SIGTERM
+        let timeoutScript = "trap '' TERM; echo $$ > '\(timeoutPIDFile.path)'; sleep 60"
+        do {
+            _ = try await ShellScriptService.executeUnclamped(
+                script: timeoutScript,
+                shell: .sh,
+                timeout: 0.25
+            )
+            XCTFail("Expected timeout error")
+        } catch let error as ShellScriptError {
+            XCTAssertEqual(error, .timedOut(0.25))
+        }
+
+        let timedOutPID = try readPID(from: timeoutPIDFile)
+        defer { _ = kill(-timedOutPID, SIGKILL) }
+        XCTAssertEqual(kill(timedOutPID, 0), -1)
+        XCTAssertEqual(errno, ESRCH)
+
+        // 2. Task cancellation escalates to SIGKILL for a script ignoring SIGTERM
+        let cancelScript = "trap '' TERM; echo $$ > '\(cancelPIDFile.path)'; sleep 60"
+        let task = Task {
+            try await ShellScriptService.execute(
+                script: cancelScript,
+                shell: .sh,
+                timeoutSeconds: 30
+            )
+        }
+        let cancelledPID = try await waitForPID(from: cancelPIDFile)
+        defer { _ = kill(-cancelledPID, SIGKILL) }
+
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("Expected CancellationError")
+        } catch is CancellationError {
+            // Expected
+        }
+
+        XCTAssertEqual(kill(cancelledPID, 0), -1)
+        XCTAssertEqual(errno, ESRCH)
+    }
+
+    func testImportShellScriptWarningTruncatesLargeScriptsAndRedactsSecrets() throws {
+        let longBody = String(repeating: "echo step; ", count: 30)
+        let secretScript = """
+            export API_TOKEN=super-secret-value-12345
+            echo starting
+            \(longBody)
+            """
+        let macro = Macro(
+            name: "Secret Script Macro",
+            actions: [
+                MacroAction(
+                    kind: .executeShellScript(
+                        script: secretScript,
+                        shell: .zsh,
+                        timeoutSeconds: 10,
+                        outputMode: .ignore,
+                        trimTrailingNewline: true
+                    )
+                )
+            ]
+        )
+
+        let plan = MacroImporter.prepareImport(
+            bundle: MacroExportBundle(macros: [macro]),
+            existingMacros: [],
+            installedBundleIDs: []
+        )
+
+        let warning = try XCTUnwrap(
+            plan.securityWarnings.first {
+                $0.macroName == "Secret Script Macro" && $0.kind == .shellScript
+            }
+        )
+        XCTAssertFalse(warning.detail.contains("super-secret-value-12345"))
+        XCTAssertTrue(warning.detail.contains("[redacted sensitive line]"))
+        XCTAssertTrue(warning.detail.hasPrefix("[Zsh] "))
+        XCTAssertTrue(warning.detail.hasSuffix("…"))
+        XCTAssertLessThanOrEqual(warning.detail.count, 180)
+    }
+
+    private func readPID(from url: URL) throws -> pid_t {
+        let raw = try String(contentsOf: url, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let pid = pid_t(raw), pid > 0 else {
+            throw XCTSkip("Failed to read valid PID from \(url.path): \(raw)")
+        }
+        return pid
+    }
+
+    private func waitForPID(from url: URL, timeoutSeconds: TimeInterval = 2.0) async throws -> pid_t {
+        let deadline = Date().addingTimeInterval(timeoutSeconds)
+        while Date() < deadline {
+            if let raw = try? String(contentsOf: url, encoding: .utf8)
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+                let pid = pid_t(raw),
+                pid > 0
+            {
+                return pid
+            }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        return try readPID(from: url)
+    }
 }

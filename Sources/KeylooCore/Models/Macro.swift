@@ -651,7 +651,7 @@ public enum MacroImporter {
                         MacroImportSecurityWarning(
                             macroName: copy.name,
                             kind: .shellScript,
-                            detail: "[\(shell.displayName)] \(script)"
+                            detail: sanitizedShellScriptWarningDetail(script: script, shell: shell)
                         )
                     )
                 case .openURL(let urlString, let browserBundleID):
@@ -1142,6 +1142,51 @@ public enum MacroImporter {
         }
 
         return nil
+    }
+
+    private static let maxShellWarningDetailLength = 160
+    private static let sensitiveLineKeywords = [
+        "password",
+        "passwd",
+        "secret",
+        "token",
+        "api_key",
+        "apikey",
+        "private_key",
+        "authorization",
+        "bearer",
+        "credential",
+        "aws_secret"
+    ]
+
+    private static func sanitizedShellScriptWarningDetail(
+        script: String,
+        shell: ShellInterpreter
+    ) -> String {
+        let sanitizedLines: [String] =
+            script
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .map { line in
+                let lowered = line.lowercased()
+                let looksSensitive = sensitiveLineKeywords.contains { keyword in
+                    lowered.contains(keyword)
+                }
+                if looksSensitive && (line.contains("=") || line.contains(":")) {
+                    return "[redacted sensitive line]"
+                }
+                return line
+            }
+
+        let joined = sanitizedLines.joined(separator: "; ")
+        let preview: String
+        if joined.count > maxShellWarningDetailLength {
+            preview = String(joined.prefix(maxShellWarningDetailLength)) + "…"
+        } else {
+            preview = joined
+        }
+        return "[\(shell.displayName)] \(preview)"
     }
 
     private static func nextFreshUUID(avoiding usedIDs: Set<UUID>) -> UUID {
