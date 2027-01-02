@@ -157,6 +157,7 @@ public struct Macro: Identifiable, Codable, Hashable, Sendable {
     public var shouldConvertAllClicksToCoordinate: Bool
     public var allowURLTrigger: Bool
     public var runLogs: [MacroRunLog]
+    public var isPinned: Bool
 
     private enum CodingKeys: String, CodingKey {
         case id
@@ -172,6 +173,7 @@ public struct Macro: Identifiable, Codable, Hashable, Sendable {
         case shouldConvertAllClicksToCoordinate
         case allowURLTrigger
         case runLogs
+        case isPinned
     }
 
     public init(
@@ -187,7 +189,8 @@ public struct Macro: Identifiable, Codable, Hashable, Sendable {
         shouldResizeWindowsBeforeActions: Bool = false,
         shouldConvertAllClicksToCoordinate: Bool = false,
         allowURLTrigger: Bool = false,
-        runLogs: [MacroRunLog] = []
+        runLogs: [MacroRunLog] = [],
+        isPinned: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -202,6 +205,7 @@ public struct Macro: Identifiable, Codable, Hashable, Sendable {
         self.shouldConvertAllClicksToCoordinate = shouldConvertAllClicksToCoordinate
         self.allowURLTrigger = allowURLTrigger
         self.runLogs = runLogs
+        self.isPinned = isPinned
     }
 
     public init(from decoder: Decoder) throws {
@@ -223,6 +227,7 @@ public struct Macro: Identifiable, Codable, Hashable, Sendable {
             try container.decodeIfPresent(Bool.self, forKey: .shouldConvertAllClicksToCoordinate) ?? false
         self.allowURLTrigger = try container.decodeIfPresent(Bool.self, forKey: .allowURLTrigger) ?? false
         self.runLogs = try container.decodeIfPresent([MacroRunLog].self, forKey: .runLogs) ?? []
+        self.isPinned = try container.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
     }
 
     public mutating func appendRunLog(_ log: MacroRunLog, maxCount: Int = 25) {

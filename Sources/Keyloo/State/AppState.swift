@@ -23,7 +23,7 @@ private final class AbortableModeFlag: @unchecked Sendable {
 public final class AppState {
     public let libraryStore = MacroLibraryStore()
     public let selectionStore = MacroSelectionStore()
-    public let searchStore = MacroSearchStore()
+    public let searchStore: MacroSearchStore
     public let preferencesStore = PreferencesStore()
     public let feedbackStore = FeedbackStore()
     public let launcherStore = LauncherStore()
@@ -233,6 +233,7 @@ public final class AppState {
         self.browserHostCache = browserHostCache
         self.shortcutRecognizer = GlobalShortcutRecognizer(browserHostCache: browserHostCache)
         self.userDefaults = userDefaults
+        self.searchStore = MacroSearchStore(userDefaults: userDefaults)
         self.urlTriggerSecretStore = urlTriggerSecretStore
         self.pasteboard = pasteboard
         self.runner =
@@ -925,29 +926,38 @@ public final class AppState {
 
     public func canMoveMacro(id macroID: UUID, offset: Int) -> Bool {
         guard offset != 0,
-            searchStore.searchQuery.isEmpty,
-            let currentIndex = macros.firstIndex(where: { $0.id == macroID })
+            searchStore.canManuallyReorderMacros,
+            let sectionIDs = reorderableSectionMacroIDs(containing: macroID),
+            let currentIndex = sectionIDs.firstIndex(of: macroID)
         else {
             return false
         }
         let targetIndex = currentIndex + offset
-        return targetIndex >= 0 && targetIndex < macros.count
+        return targetIndex >= 0 && targetIndex < sectionIDs.count
     }
 
     @discardableResult
     public func moveMacro(id macroID: UUID, offset: Int) -> Bool {
         guard offset != 0,
-            let currentIndex = macros.firstIndex(where: { $0.id == macroID })
+            searchStore.canManuallyReorderMacros,
+            let sectionIDs = reorderableSectionMacroIDs(containing: macroID),
+            let currentIndex = sectionIDs.firstIndex(of: macroID)
         else {
             return false
         }
         let targetIndex = currentIndex + offset
-        guard targetIndex >= 0 && targetIndex < macros.count else {
+        guard targetIndex >= 0 && targetIndex < sectionIDs.count else {
             return false
         }
         let destination = offset > 0 ? targetIndex + 1 : targetIndex
-        moveMacros(from: IndexSet(integer: currentIndex), to: destination)
+        moveMacros(inSectionMacroIDs: sectionIDs, from: IndexSet(integer: currentIndex), to: destination)
         return true
+    }
+
+    public func togglePinMacro(id macroID: UUID) {
+        mutateMacro(id: macroID) { macro in
+            macro.isPinned.toggle()
+        }
     }
 
     public func updateMacro(_ macro: Macro, coalescingKey: String? = nil) {
@@ -1045,7 +1055,7 @@ public final class AppState {
             }
             return moved
         }
-        guard searchStore.searchQuery.isEmpty else {
+        guard searchStore.canManuallyReorderMacros else {
             return false
         }
         let macroName = macros.first(where: { $0.id == macroID })?.name ?? "Macro"

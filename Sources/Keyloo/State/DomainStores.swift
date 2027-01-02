@@ -49,21 +49,431 @@ public final class MacroSelectionStore: ObservableObject {
     }
 }
 
-/// Domain store for the sidebar search query so typing only invalidates the sidebar.
+/// Filter modes for narrowing macros displayed in the sidebar.
+public enum MacroScopeFilter: String, CaseIterable, Codable, Hashable, Identifiable, Sendable {
+    case all
+    case pinned
+    case global
+    case app
+    case website
+    case conflicts
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .all:
+            return "All"
+        case .pinned:
+            return "Pinned"
+        case .global:
+            return "Everywhere"
+        case .app:
+            return "App-Specific"
+        case .website:
+            return "Websites"
+        case .conflicts:
+            return "Conflicts"
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .all:
+            return "line.3.horizontal.decrease.circle"
+        case .pinned:
+            return "pin.fill"
+        case .global:
+            return "globe"
+        case .app:
+            return "macwindow"
+        case .website:
+            return "safari"
+        case .conflicts:
+            return "exclamationmark.triangle"
+        }
+    }
+}
+
+/// Sort orders for macros displayed in the sidebar.
+public enum MacroSortOrder: String, CaseIterable, Codable, Hashable, Identifiable, Sendable {
+    case manual
+    case nameAscending
+    case recentlyRun
+    case stepCount
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .manual:
+            return "Manual Order"
+        case .nameAscending:
+            return "Name (A–Z)"
+        case .recentlyRun:
+            return "Recently Run"
+        case .stepCount:
+            return "Step Count"
+        }
+    }
+}
+
+/// Grouping modes for organizing macros in the sidebar.
+public enum MacroGroupingMode: String, CaseIterable, Codable, Hashable, Identifiable, Sendable {
+    case byScope
+    case flat
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .byScope:
+            return "Group by Scope"
+        case .flat:
+            return "Flat List"
+        }
+    }
+}
+
+/// Deterministic sidebar section built by `MacroSearchStore.sections(from:conflictsForMacro:)`.
+public struct MacroSidebarSection: Identifiable, Equatable, Sendable {
+    public enum Kind: Equatable, Hashable, Sendable {
+        case pinned
+        case global
+        case app(bundleID: String, appName: String)
+        case website
+        case flat
+    }
+
+    public static let pinnedID = "pinned"
+    public static let globalID = "scope:global"
+    public static let websiteID = "scope:website"
+    public static let flatID = "flat"
+
+    public static func appSectionID(bundleID: String) -> String {
+        "scope:app:\(bundleID.lowercased())"
+    }
+
+    public let id: String
+    public let title: String
+    public let kind: Kind
+    public let macros: [Macro]
+    public let systemImage: String
+
+    public init(
+        id: String,
+        title: String,
+        kind: Kind,
+        macros: [Macro],
+        systemImage: String
+    ) {
+        self.id = id
+        self.title = title
+        self.kind = kind
+        self.macros = macros
+        self.systemImage = systemImage
+    }
+}
+
+/// Domain store for sidebar search, filtering, sorting, grouping, and section collapse state.
 @MainActor
 public final class MacroSearchStore: ObservableObject {
+    public static let groupingModeDefaultsKey = "app.keyloo.sidebar.groupingMode.v1"
+    public static let sortOrderDefaultsKey = "app.keyloo.sidebar.sortOrder.v1"
+    public static let collapsedSectionIDsDefaultsKey = "app.keyloo.sidebar.collapsedSectionIDs.v1"
+
+    private let userDefaults: UserDefaults
+
+    /// Session-local search query (intentionally not persisted across app launches).
     @Published public var searchQuery: String = ""
 
-    public init() {}
+    /// Session-local scope filter (intentionally not persisted across app launches).
+    @Published public var scopeFilter: MacroScopeFilter = .all
 
-    public func filteredMacros(from macros: [Macro]) -> [Macro] {
-        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        if q.isEmpty { return macros }
-        return macros.filter { macro in
-            macro.name.localizedCaseInsensitiveContains(q)
-                || (macro.keyboardShortcut?.displayString.localizedCaseInsensitiveContains(q) ?? false)
-                || macro.keyboardShortcutScope.displayName.localizedCaseInsensitiveContains(q)
+    /// Persisted sidebar sort order.
+    @Published public var sortOrder: MacroSortOrder {
+        didSet {
+            userDefaults.set(sortOrder.rawValue, forKey: Self.sortOrderDefaultsKey)
         }
+    }
+
+    /// Persisted sidebar grouping mode.
+    @Published public var groupingMode: MacroGroupingMode {
+        didSet {
+            userDefaults.set(groupingMode.rawValue, forKey: Self.groupingModeDefaultsKey)
+        }
+    }
+
+    /// Persisted set of collapsed sidebar section IDs.
+    @Published public var collapsedSectionIDs: Set<String> {
+        didSet {
+            userDefaults.set(collapsedSectionIDs.sorted(), forKey: Self.collapsedSectionIDsDefaultsKey)
+        }
+    }
+
+    public init(userDefaults: UserDefaults = .standard) {
+        self.userDefaults = userDefaults
+
+        if let rawGrouping = userDefaults.string(forKey: Self.groupingModeDefaultsKey),
+            let savedGrouping = MacroGroupingMode(rawValue: rawGrouping)
+        {
+            self.groupingMode = savedGrouping
+        } else {
+            self.groupingMode = .byScope
+        }
+
+        if let rawSort = userDefaults.string(forKey: Self.sortOrderDefaultsKey),
+            let savedSort = MacroSortOrder(rawValue: rawSort)
+        {
+            self.sortOrder = savedSort
+        } else {
+            self.sortOrder = .manual
+        }
+
+        if let savedCollapsed = userDefaults.stringArray(forKey: Self.collapsedSectionIDsDefaultsKey) {
+            self.collapsedSectionIDs = Set(savedCollapsed)
+        } else {
+            self.collapsedSectionIDs = []
+        }
+    }
+
+    public var hasActiveFilters: Bool {
+        !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || scopeFilter != .all
+    }
+
+    public var canManuallyReorderMacros: Bool {
+        searchQuery.isEmpty && scopeFilter == .all && sortOrder == .manual
+    }
+
+    public func clearFilters() {
+        searchQuery = ""
+        scopeFilter = .all
+    }
+
+    public func isSectionCollapsed(_ sectionID: String) -> Bool {
+        collapsedSectionIDs.contains(sectionID)
+    }
+
+    public func toggleSectionCollapsed(_ sectionID: String) {
+        if collapsedSectionIDs.contains(sectionID) {
+            collapsedSectionIDs.remove(sectionID)
+        } else {
+            collapsedSectionIDs.insert(sectionID)
+        }
+    }
+
+    public func filteredMacros(
+        from macros: [Macro],
+        conflictsForMacro: (Macro) -> [HotkeyConflict] = { _ in [] }
+    ) -> [Macro] {
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matched = macros.filter { macro in
+            matchesScopeFilter(macro, conflictsForMacro: conflictsForMacro)
+                && matchesSearchQuery(macro, trimmedQuery: query)
+        }
+        return sortedMacros(matched)
+    }
+
+    public func sections(
+        from macros: [Macro],
+        conflictsForMacro: (Macro) -> [HotkeyConflict] = { _ in [] }
+    ) -> [MacroSidebarSection] {
+        let sorted = filteredMacros(from: macros, conflictsForMacro: conflictsForMacro)
+        guard !sorted.isEmpty else { return [] }
+
+        let pinnedMacros = sorted.filter(\.isPinned)
+        let unpinnedMacros = sorted.filter { !$0.isPinned }
+
+        var result: [MacroSidebarSection] = []
+        if !pinnedMacros.isEmpty {
+            result.append(
+                MacroSidebarSection(
+                    id: MacroSidebarSection.pinnedID,
+                    title: "Pinned",
+                    kind: .pinned,
+                    macros: pinnedMacros,
+                    systemImage: "pin.fill"
+                )
+            )
+        }
+
+        switch groupingMode {
+        case .flat:
+            if !unpinnedMacros.isEmpty {
+                result.append(
+                    MacroSidebarSection(
+                        id: MacroSidebarSection.flatID,
+                        title: pinnedMacros.isEmpty ? "All Macros" : "Macros",
+                        kind: .flat,
+                        macros: unpinnedMacros,
+                        systemImage: "bolt.fill"
+                    )
+                )
+            }
+        case .byScope:
+            var globalMacros: [Macro] = []
+            var appBuckets: [String: (bundleID: String, appName: String, macros: [Macro])] = [:]
+            var websiteMacros: [Macro] = []
+
+            for macro in unpinnedMacros {
+                switch macro.keyboardShortcutScope {
+                case .global:
+                    globalMacros.append(macro)
+                case .app(let bundleID, let appName):
+                    let key = bundleID.lowercased()
+                    if var existing = appBuckets[key] {
+                        existing.macros.append(macro)
+                        if existing.appName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                            !appName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        {
+                            existing.appName = appName
+                        }
+                        appBuckets[key] = existing
+                    } else {
+                        appBuckets[key] = (bundleID: bundleID, appName: appName, macros: [macro])
+                    }
+                case .website:
+                    websiteMacros.append(macro)
+                }
+            }
+
+            if !globalMacros.isEmpty {
+                result.append(
+                    MacroSidebarSection(
+                        id: MacroSidebarSection.globalID,
+                        title: "Everywhere",
+                        kind: .global,
+                        macros: globalMacros,
+                        systemImage: "globe"
+                    )
+                )
+            }
+
+            let sortedAppBuckets = appBuckets.values.sorted { lhs, rhs in
+                let lhsName = Self.resolvedAppSectionName(appName: lhs.appName, bundleID: lhs.bundleID)
+                let rhsName = Self.resolvedAppSectionName(appName: rhs.appName, bundleID: rhs.bundleID)
+                let nameOrder = lhsName.localizedCaseInsensitiveCompare(rhsName)
+                if nameOrder != .orderedSame {
+                    return nameOrder == .orderedAscending
+                }
+                return lhs.bundleID.localizedCaseInsensitiveCompare(rhs.bundleID) == .orderedAscending
+            }
+
+            for bucket in sortedAppBuckets {
+                let displayName = Self.resolvedAppSectionName(appName: bucket.appName, bundleID: bucket.bundleID)
+                result.append(
+                    MacroSidebarSection(
+                        id: MacroSidebarSection.appSectionID(bundleID: bucket.bundleID),
+                        title: displayName,
+                        kind: .app(bundleID: bucket.bundleID, appName: displayName),
+                        macros: bucket.macros,
+                        systemImage: "macwindow"
+                    )
+                )
+            }
+
+            if !websiteMacros.isEmpty {
+                result.append(
+                    MacroSidebarSection(
+                        id: MacroSidebarSection.websiteID,
+                        title: "Websites",
+                        kind: .website,
+                        macros: websiteMacros,
+                        systemImage: "safari"
+                    )
+                )
+            }
+        }
+
+        return result
+    }
+
+    private func matchesScopeFilter(
+        _ macro: Macro,
+        conflictsForMacro: (Macro) -> [HotkeyConflict]
+    ) -> Bool {
+        switch scopeFilter {
+        case .all:
+            return true
+        case .pinned:
+            return macro.isPinned
+        case .global:
+            return macro.keyboardShortcutScope.isGlobal
+        case .app:
+            if case .app = macro.keyboardShortcutScope {
+                return true
+            }
+            return false
+        case .website:
+            if case .website = macro.keyboardShortcutScope {
+                return true
+            }
+            return false
+        case .conflicts:
+            return macro.keyboardShortcut != nil && !conflictsForMacro(macro).isEmpty
+        }
+    }
+
+    private func matchesSearchQuery(_ macro: Macro, trimmedQuery: String) -> Bool {
+        if trimmedQuery.isEmpty {
+            return true
+        }
+        return macro.name.localizedCaseInsensitiveContains(trimmedQuery)
+            || (macro.keyboardShortcut?.displayString.localizedCaseInsensitiveContains(trimmedQuery) ?? false)
+            || macro.keyboardShortcutScope.displayName.localizedCaseInsensitiveContains(trimmedQuery)
+    }
+
+    private func sortedMacros(_ macros: [Macro]) -> [Macro] {
+        switch sortOrder {
+        case .manual:
+            return macros
+        case .nameAscending:
+            return macros.sorted { lhs, rhs in
+                Self.compareNamesDeterministically(lhs, rhs)
+            }
+        case .recentlyRun:
+            return macros.sorted { lhs, rhs in
+                let lhsDate = Self.mostRecentRunDate(for: lhs)
+                let rhsDate = Self.mostRecentRunDate(for: rhs)
+                switch (lhsDate, rhsDate) {
+                case (let lDate?, let rDate?) where lDate != rDate:
+                    return lDate > rDate
+                case (_?, nil):
+                    return true
+                case (nil, _?):
+                    return false
+                default:
+                    return Self.compareNamesDeterministically(lhs, rhs)
+                }
+            }
+        case .stepCount:
+            return macros.sorted { lhs, rhs in
+                if lhs.actions.count != rhs.actions.count {
+                    return lhs.actions.count > rhs.actions.count
+                }
+                return Self.compareNamesDeterministically(lhs, rhs)
+            }
+        }
+    }
+
+    private static func mostRecentRunDate(for macro: Macro) -> Date? {
+        macro.runLogs.map(\.startedAt).max()
+    }
+
+    private static func compareNamesDeterministically(_ lhs: Macro, _ rhs: Macro) -> Bool {
+        let nameOrder = lhs.name.localizedCaseInsensitiveCompare(rhs.name)
+        if nameOrder != .orderedSame {
+            return nameOrder == .orderedAscending
+        }
+        if lhs.name != rhs.name {
+            return lhs.name < rhs.name
+        }
+        return lhs.id.uuidString < rhs.id.uuidString
+    }
+
+    private static func resolvedAppSectionName(appName: String, bundleID: String) -> String {
+        let trimmed = appName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? bundleID : trimmed
     }
 }
 
